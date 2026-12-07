@@ -5,7 +5,7 @@ Zero-build PWA (HTML, CSS, ES modules) for cataloging vinyl, CDs, cassettes and 
 ## Invariants (never break)
 
 1. **No build step.** No bundler, no `package.json`, no transpiling, no CSS/JS CDNs (the only external script is Google Identity Services in `index.html`). Everything must run as-is from GitHub Pages. `.nojekyll` keeps Pages from running Jekyll.
-2. **Secrets stay local.** `googleClientId` and `geminiApiKey` live only in `localStorage` (`plattenregal_settings_v1`). They must never enter the catalog object, `catalog.json` on Drive, JSON exports or Git.
+2. **Secrets stay local.** `googleClientId` and `geminiApiKey` live only in `localStorage` (`plattenregal_settings_v1`), the Drive access token only in `localStorage` (`plattenregal_gdrive_token`), the Google account email only as `driveAccountHint` in the settings. None of them may enter the catalog object, `catalog.json` on Drive, JSON exports or Git; the token and the account email also stay out of the Konfig-Code.
 3. **Service worker.** When adding, renaming or removing any app file, update `APP_SHELL` in `sw.js` and bump `CACHE_NAME` (`plattenregal-shell-vN`). Other caches must not use the `plattenregal-shell-` prefix, because `activate` deletes those.
 4. **Offline first.** Every change is saved locally first. Google Drive sync is optional and must stay defensive: conflicts are detected via Drive `modifiedTime` and never overwritten silently.
 
@@ -26,6 +26,8 @@ js/services/gemini-service.js   Photo → metadata, AI sorting suggestions (defa
 js/services/cover-service.js    JPEG compression (max 640 px), iTunes search, MusicBrainz/CAA fallback
 js/services/export-service.js   JSON export/import, Markdown export of the active view
 js/ui/*.js               catalog-view, media-modal, shelf-editor, sort-manager, settings-modal
+tests/                   Dev-only tests (*.test.mjs unit, e2e/*.py Playwright). Not in APP_SHELL, but publicly
+                         served by Pages: fake tokens, IDs and emails only
 ```
 
 ## Schema v2 (catalog object)
@@ -52,8 +54,7 @@ Sorting:
 ## Storage keys
 
 - localStorage: `plattenregal_catalog_v2` (catalog), `plattenregal_settings_v1` (settings incl. secrets, Drive IDs, `driveAccountHint` (Google account email used as `login_hint`), `driveDisconnected` (set by "Trennen"), theme, viewMode), `plattenregal_gdrive_token` (OAuth access token + `expiresAt`, kept until expiry so a relaunched PWA stays connected)
-- sessionStorage: none. A legacy `plattenregal_gdrive_token` entry there is migrated to localStorage once and then removed.
-- Token and `driveAccountHint` are device-local like the secrets: never in the catalog, the Konfig-Code or exports.
+- sessionStorage: none. A legacy `plattenregal_gdrive_token` entry from older versions is removed at startup, never adopted.
 - Cache API: `plattenregal-covers-v1` (own photos keyed `./_local_covers/<id>.jpg`), `plattenregal-shell-vN`
 - Drive: `/Plattenregal/catalog.json`, `/Plattenregal/covers/<itemId>.jpg`
 
@@ -77,9 +78,9 @@ Tests live in `tests/` (not app files, so not in `APP_SHELL`). Run both from the
 
 ```bash
 node --test tests/*.test.mjs                 # unit tests (Node 22, no package.json; `node --test tests/` does not work)
-for f in tests/e2e/*.py; do python3 -I "$f" "$PWD" || echo "FAIL $f"; done   # E2E, needs Playwright + /usr/bin/google-chrome
+for f in tests/e2e/*.py; do python3 -I "$f" "$PWD" || echo "FAIL $f"; done   # E2E, needs Playwright
 ```
 
 - Unit tests (`*.test.mjs`) import `../js/...` directly and stub browser globals (`localStorage`, `sessionStorage`, `window.google`, `fetch`).
-- E2E scripts serve the repo root on a free port, run headless Chrome with all external hosts blocked, mock Google Identity Services via `add_init_script` and fake the Drive REST endpoints via `page.route`. Each prints `E2E PASS` and exits 0 on success.
+- E2E scripts serve the repo root on a free port, run headless Chrome (`/usr/bin/google-chrome` if present, else Playwright's bundled Chromium) with all external hosts blocked, mock Google Identity Services via `add_init_script` and fake the Drive REST endpoints via `page.route`. Each prints `E2E PASS` and exits 0 on success.
 - Drive sign-in rules the tests guard: no `requestAccessToken` call without a user tap; a missing or expired token shows the badge "Neu verbinden" (warn); tapping it reconnects with `prompt: ''` and `login_hint`.
