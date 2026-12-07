@@ -65,8 +65,10 @@ export function setupSettingsModal({
   });
 
   btnConnect.addEventListener('click', async () => {
+    // Read the state before saving: "Neu anmelden" (already connected) lets the user switch accounts.
+    const { driveConnected } = getState();
     saveFormSettings();
-    await onConnectDrive();
+    await onConnectDrive({ connected: driveConnected });
     refreshView();
   });
 
