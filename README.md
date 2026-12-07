@@ -55,6 +55,7 @@ Die App ruft die Gemini API direkt aus dem Browser auf und sendet den Key im Hea
 #### Key erstellen und eintragen
 
 1. Öffne die [Google Cloud Console](https://console.cloud.google.com/) im **selben Projekt wie die OAuth-Client-ID** (Abschnitt 2) und aktiviere unter **APIs & Dienste → Bibliothek** die **Generative Language API**.
+   Für die kostenlose Stufe verlangt Google bei Projekten, die nicht in AI Studio angelegt wurden, eine [Projekt-Verifizierung](https://aistudio.google.com/docs/verification); ohne sie scheitert der Verbindungstest mit HTTP 403 `FREE_TIER_VERIFICATION_REQUIRED`. Die Verifizierung gilt pro Projekt (ein neuer Key im selben Projekt hilft nicht) und läuft über einen QR-Code, den du mit einem Android-Smartphone oder iPhone scannst – am Desktop lässt sie sich nicht abschließen. Alternativ richtest du die Abrechnung für die kostenpflichtige Stufe ein.
 2. **APIs & Dienste → Anmeldedaten → Anmeldedaten erstellen → API-Schlüssel**. Die Option, API-Aufrufe über ein Dienstkonto zu authentifizieren (engl. *Authenticate API calls through a service account*), **nicht** aktivieren.
 3. **API-Einschränkungen:** **Schlüssel einschränken** → nur **Generative Language API**.
 4. **Anwendungseinschränkungen:** **Websites** mit den Einträgen `https://<dein-github-name>.github.io` und `https://<dein-github-name>.github.io/*`. Ein Muster mit Pfad wie `…github.io/plattenregal/*` passt nicht, weil Browser bei Anfragen an eine andere Domain als `Referer` nur den Ursprung ohne Pfad senden.
