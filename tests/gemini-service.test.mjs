@@ -1,10 +1,15 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { testGeminiConnection } from '../js/services/gemini-service.js';
+import {
+  analyzeCoverImage,
+  suggestSorting,
+  testGeminiConnection
+} from '../js/services/gemini-service.js';
 
 const RAW_KEY = '  test-key-123  ';
 const KEY = 'test-key-123';
+const MODEL = 'gemini-2.5-flash';
 const originalFetch = globalThis.fetch;
 
 function stubFetch(responseFactory) {
@@ -23,6 +28,10 @@ function jsonResponse(status, body) {
   });
 }
 
+function okResponse(text) {
+  return () => jsonResponse(200, { candidates: [{ content: { parts: [{ text }] } }] });
+}
+
 function headerValue(headers, name) {
   if (!headers) return undefined;
   if (typeof headers.get === 'function') return headers.get(name) ?? undefined;
@@ -30,43 +39,58 @@ function headerValue(headers, name) {
   return entry ? entry[1] : undefined;
 }
 
+function assertKeyOnlyInHeader({ url, options }) {
+  const parsed = new URL(url);
+  assert.equal(parsed.hostname, 'generativelanguage.googleapis.com');
+  assert.equal(parsed.search, '', 'request URL must not have a query string');
+  assert.ok(!url.includes(KEY), 'request URL must not contain the key');
+  assert.equal(headerValue(options.headers, 'x-goog-api-key'), KEY);
+}
+
 afterEach(() => {
   globalThis.fetch = originalFetch;
 });
 
-test('sends the trimmed key as x-goog-api-key header, never in the URL', async () => {
-  const calls = stubFetch(() => jsonResponse(200, {
-    candidates: [{ content: { parts: [{ text: '{"ok":true}' }] } }]
-  }));
+const items = [
+  { id: 'a', artist: 'A', title: 'X', format: 'CD', year: 2000, genre: 'Rock', subgenres: [], tags: [] },
+  { id: 'b', artist: 'B', title: 'Y', format: 'Vinyl', year: 1990, genre: 'Jazz', subgenres: [], tags: [] }
+];
 
-  const ok = await testGeminiConnection({ apiKey: RAW_KEY, model: 'gemini-2.5-flash' });
+const cases = [
+  {
+    name: 'testGeminiConnection',
+    response: '{"ok":true}',
+    run: () => testGeminiConnection({ apiKey: RAW_KEY, model: MODEL })
+  },
+  {
+    name: 'analyzeCoverImage',
+    response: '{"artist":"A","title":"X"}',
+    run: () => analyzeCoverImage({ apiKey: RAW_KEY, model: MODEL, base64: 'AAAA' })
+  },
+  {
+    name: 'suggestSorting',
+    response: '{"name":"S","groups":[{"title":"G","itemIds":["a","b"]}]}',
+    run: () => suggestSorting({ apiKey: RAW_KEY, model: MODEL, items, promptText: '' })
+  }
+];
 
-  assert.equal(ok, true);
-  assert.equal(calls.length, 1);
-  const { url, options } = calls[0];
-  const parsed = new URL(url);
-  assert.equal(parsed.hostname, 'generativelanguage.googleapis.com');
-  assert.equal(parsed.search, '', 'request URL must not have a query string');
-  assert.equal(parsed.searchParams.has('key'), false);
-  assert.ok(!url.includes(KEY), 'request URL must not contain the key');
-  assert.equal(headerValue(options.headers, 'x-goog-api-key'), KEY);
-  assert.equal(options.method, 'POST');
-});
+for (const c of cases) {
+  test(`${c.name} sends the trimmed key only as x-goog-api-key header`, async () => {
+    const calls = stubFetch(okResponse(c.response));
+    await c.run();
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].options.method, 'POST');
+    assertKeyOnlyInHeader(calls[0]);
+  });
+}
 
-test('error messages never contain the key', async () => {
-  stubFetch(() => jsonResponse(400, {
-    error: { code: 400, message: 'API key not valid. Please pass a valid API key.', status: 'INVALID_ARGUMENT' }
-  }));
-
+test('a whitespace-only key is rejected before any request is sent', async () => {
+  const calls = stubFetch(okResponse('{"ok":true}'));
   await assert.rejects(
-    testGeminiConnection({ apiKey: RAW_KEY, model: 'gemini-2.5-flash' }),
-    (err) => {
-      assert.ok(err instanceof Error);
-      assert.match(err.message, /Gemini API Fehler/);
-      assert.ok(!err.message.includes(KEY), 'error message must not contain the key');
-      return true;
-    }
+    testGeminiConnection({ apiKey: '   ', model: MODEL }),
+    /Kein Gemini API-Key/
   );
+  assert.equal(calls.length, 0, 'fetch must not be called');
 });
 
 test('a key echoed by the API is redacted from the error message', async () => {
@@ -75,8 +99,9 @@ test('a key echoed by the API is redacted from the error message', async () => {
   }));
 
   await assert.rejects(
-    testGeminiConnection({ apiKey: RAW_KEY, model: 'gemini-2.5-flash' }),
+    testGeminiConnection({ apiKey: RAW_KEY, model: MODEL }),
     (err) => {
+      assert.ok(err instanceof Error);
       assert.ok(!err.message.includes(KEY), 'error message must not contain the key');
       assert.match(err.message, /blocked/);
       return true;
