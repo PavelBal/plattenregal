@@ -153,6 +153,13 @@ code {
 }
 
 /* Buttons */
+/* .btn sets display, which overrides the hidden attribute. Scoped to the Drive buttons in
+   settings, whose visibility depends on the connection state. */
+#btn-gdrive-sync-now[hidden],
+#btn-gdrive-disconnect[hidden] {
+  display: none;
+}
+
 .btn {
   display: inline-flex;
   align-items: center;
