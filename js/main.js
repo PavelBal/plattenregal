@@ -53,7 +53,8 @@ function setSyncIndicator(status, label) {
   lbl.textContent = label;
 }
 
-const RECONNECT_LABEL = 'Neu verbinden';
+// Settings that link this device to one Drive account's files. Reset when the account changes.
+const DRIVE_LINK_FIELDS = ['driveFileId', 'driveFolderId', 'driveCoversFolderId', 'lastRemoteModifiedTime'];
 
 // Drive was set up on this device and not disconnected via "Trennen", but the token is gone
 // (expired, missing after a relaunch, or rejected with 401).
@@ -66,15 +67,13 @@ function needsDriveReconnect() {
   );
 }
 
-function showReconnectBadge() {
-  setSyncIndicator('warn', RECONNECT_LABEL);
-}
-
-function updateInitialSyncBadge() {
+// The only writer of the idle badge state (connected / reconnect / disconnected / local).
+// Busy, conflict and error states are set by the sync code itself.
+function refreshSyncBadge() {
   if (driveAdapter.isConnected()) {
     setSyncIndicator('ok', 'Drive aktiv');
   } else if (needsDriveReconnect()) {
-    showReconnectBadge();
+    setSyncIndicator('warn', 'Neu verbinden');
   } else if (state.settings.googleClientId) {
     setSyncIndicator('local', 'Drive getrennt');
   } else {
@@ -104,7 +103,11 @@ async function resolveCoverUrl(item) {
       coverObjectUrls.set(item.id, url);
       return url;
     } catch (err) {
-      console.warn(`Cover für ${item.id} konnte nicht von Drive geladen werden:`, err);
+      if (err.message === 'AUTH_EXPIRED') {
+        refreshSyncBadge();
+      } else {
+        console.warn(`Cover für ${item.id} konnte nicht von Drive geladen werden:`, err);
+      }
     }
   }
 
@@ -185,16 +188,17 @@ function persistCatalog({ triggerSync = true } = {}) {
   state.catalog.revision = (state.catalog.revision || 0) + 1;
   localStore.saveCatalog(state.catalog);
 
-  if (!triggerSync || !state.settings.autoSync) return;
-  if (driveAdapter.isConnected()) {
+  if (!driveAdapter.isConnected()) {
+    // The edit is saved locally; if the token is gone, the badge shows that it is not reaching Drive.
+    refreshSyncBadge();
+    return;
+  }
+  if (triggerSync && state.settings.autoSync) {
     clearTimeout(syncDebounceTimer);
     setSyncIndicator('busy', 'Synchronisiere…');
     syncDebounceTimer = setTimeout(() => {
       pushToDrive({ silent: true });
     }, 1400);
-  } else if (needsDriveReconnect()) {
-    // The edit is saved locally; make it visible that it is not reaching Drive.
-    showReconnectBadge();
   }
 }
 
@@ -202,7 +206,17 @@ function updateSettings(patch) {
   state.settings = { ...state.settings, ...patch };
   localStore.saveSettings(state.settings);
   driveAdapter.init(state.settings.googleClientId);
-  updateInitialSyncBadge();
+}
+
+// Shared by push and pull. Conflicts are handled by the caller before this.
+function handleDriveError(err, { silent = false } = {}) {
+  if (err?.message === 'AUTH_EXPIRED') {
+    refreshSyncBadge();
+    if (!silent) notify('Google-Sitzung abgelaufen. Bitte kurz neu verbinden.', 'error');
+    return;
+  }
+  setSyncIndicator('warn', 'Sync-Fehler');
+  notify(err?.message || String(err), 'error');
 }
 
 async function uploadMissingLocalCovers() {
@@ -230,7 +244,7 @@ async function uploadMissingLocalCovers() {
 async function pushToDrive({ force = false, silent = false } = {}) {
   if (!driveAdapter.isConnected()) {
     // The token can expire between a debounced edit and this push; don't leave "Synchronisiere…".
-    updateInitialSyncBadge();
+    refreshSyncBadge();
     if (!silent) notify('Bitte zuerst mit Google Drive verbinden.', 'error');
     return;
   }
@@ -255,13 +269,7 @@ async function pushToDrive({ force = false, silent = false } = {}) {
       openConflictModal(err.remotePayload);
       return;
     }
-    if (err.message === 'AUTH_EXPIRED') {
-      showReconnectBadge();
-      if (!silent) notify('Google-Sitzung abgelaufen. Bitte kurz neu verbinden.', 'error');
-      return;
-    }
-    setSyncIndicator('warn', 'Sync-Fehler');
-    notify(err.message, 'error');
+    handleDriveError(err, { silent });
   }
 }
 
@@ -315,47 +323,56 @@ async function pullOrInitDrive({ interactive = false } = {}) {
     }
     setSyncIndicator('ok', 'Synchronisiert');
   } catch (err) {
-    if (err.message === 'AUTH_EXPIRED') {
-      showReconnectBadge();
-      return;
-    }
-    setSyncIndicator('warn', 'Sync-Fehler');
-    notify(err.message, 'error');
+    handleDriveError(err, { silent: !interactive });
   }
 }
 
 // --- Drive connection (sign-in, account hint, badge) ---
 // Kept apart from the sync internals: after sign-in it only hands over to pullOrInitDrive().
 // Must run directly from a click: signIn() opens the GIS popup before the first await.
+let connecting = false;
+
 async function connectDrive({ prompt = '' } = {}) {
-  const switchingAccount = prompt === 'select_account';
+  if (connecting) return; // ignore a second tap while the sign-in popup is pending
+  connecting = true;
   try {
-    await driveAdapter.signIn({
-      prompt,
-      loginHint: switchingAccount ? '' : state.settings.driveAccountHint
-    });
-  } catch (err) {
-    updateInitialSyncBadge();
-    notify(err.message, 'error');
-    return;
+    const switchingAccount = prompt === 'select_account';
+    const previousHint = state.settings.driveAccountHint || '';
+    try {
+      await driveAdapter.signIn({ prompt, loginHint: switchingAccount ? '' : previousHint });
+    } catch (err) {
+      refreshSyncBadge();
+      notify(err.message, 'error');
+      return;
+    }
+    const email = await driveAdapter.getAccountEmail();
+    if (!driveAdapter.isConnected()) {
+      // getAccountEmail() hit a 401
+      handleDriveError(new Error('AUTH_EXPIRED'), { silent: false });
+      return;
+    }
+    // Another account's file and folder IDs would fail with 404: forget them before syncing.
+    const accountChanged =
+      (email && previousHint && email.toLowerCase() !== previousHint.toLowerCase()) ||
+      (switchingAccount && (!email || !previousHint));
+    const patch = {
+      driveAccountHint: email || (switchingAccount ? '' : previousHint),
+      driveDisconnected: false
+    };
+    if (accountChanged) {
+      for (const field of DRIVE_LINK_FIELDS) patch[field] = null;
+    }
+    updateSettings(patch);
+    await pullOrInitDrive({ interactive: true });
+  } finally {
+    connecting = false;
   }
-  const email = await driveAdapter.getAccountEmail();
-  updateSettings({
-    driveAccountHint: email || (switchingAccount ? '' : state.settings.driveAccountHint),
-    driveDisconnected: false
-  });
-  await pullOrInitDrive({ interactive: true });
 }
 
-function disconnectDrive() {
-  driveAdapter.signOut();
-  updateSettings({ driveAccountHint: '', driveDisconnected: true });
-}
-
-// The token can expire while the app stays open; flip a stale "connected" badge.
-function refreshExpiredDriveBadge() {
+// Called when the app comes back to the foreground. The token may have expired meanwhile.
+function onAppResume() {
   if (state.syncStatus === 'ok' && !driveAdapter.isConnected()) {
-    updateInitialSyncBadge();
+    refreshSyncBadge();
   }
 }
 
@@ -534,16 +551,23 @@ const sortManager = setupSortManager({
 const settingsModal = setupSettingsModal({
   getState: () => ({
     settings: state.settings,
-    driveConnected: driveAdapter.isConnected()
+    driveConnected: driveAdapter.isConnected(),
+    driveNeedsReconnect: needsDriveReconnect()
   }),
   notify,
-  onUpdateSettings: updateSettings,
+  onUpdateSettings: (patch) => {
+    const previousClientId = state.settings.googleClientId;
+    updateSettings(patch);
+    if (state.settings.googleClientId !== previousClientId) refreshSyncBadge();
+  },
   onConnectDrive: ({ connected = false } = {}) => connectDrive({ prompt: connected ? 'select_account' : '' }),
   onSyncNow: async () => {
     await pullOrInitDrive({ interactive: true });
   },
   onDisconnectDrive: () => {
-    disconnectDrive();
+    driveAdapter.signOut();
+    updateSettings({ driveAccountHint: '', driveDisconnected: true });
+    refreshSyncBadge();
     notify('Google-Drive-Verbindung getrennt.');
   },
   onExportJson: () => exportCatalogJson(state.catalog),
@@ -588,16 +612,15 @@ document.getElementById('btn-ai-sort').addEventListener('click', () => sortManag
 document.getElementById('btn-sync-status').addEventListener('click', () => {
   if (driveAdapter.isConnected()) {
     pullOrInitDrive({ interactive: true });
-  } else if (state.settings.googleClientId && (needsDriveReconnect() || state.syncLabel === RECONNECT_LABEL)) {
+  } else if (needsDriveReconnect()) {
     connectDrive({ prompt: '' });
   } else {
     settingsModal.open();
   }
 });
 
-setInterval(refreshExpiredDriveBadge, 60 * 1000);
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') refreshExpiredDriveBadge();
+  if (document.visibilityState === 'visible') onAppResume();
 });
 
 // Close buttons for all <dialog> modals
@@ -660,5 +683,5 @@ if ('serviceWorker' in navigator) {
 }
 
 // Initial Render
-updateInitialSyncBadge();
+refreshSyncBadge();
 renderAll();

@@ -27,7 +27,7 @@ export function setupSettingsModal({
   const btnDisconnect = document.getElementById('btn-gdrive-disconnect');
 
   function refreshView() {
-    const { settings, driveConnected } = getState();
+    const { settings, driveConnected, driveNeedsReconnect } = getState();
     clientIdInput.value = settings.googleClientId || '';
     autoSyncCheck.checked = Boolean(settings.autoSync);
     geminiKeyInput.value = settings.geminiApiKey || '';
@@ -35,7 +35,8 @@ export function setupSettingsModal({
 
     btnConnect.textContent = driveConnected ? 'Neu anmelden' : 'Mit Google verbinden';
     btnSyncNow.hidden = !driveConnected;
-    btnDisconnect.hidden = !driveConnected;
+    // "Trennen" also in the reconnect state, so a device can be unlinked without signing in again.
+    btnDisconnect.hidden = !(driveConnected || driveNeedsReconnect);
 
     if (driveConnected) {
       const last = settings.lastRemoteModifiedTime
@@ -65,7 +66,7 @@ export function setupSettingsModal({
   });
 
   btnConnect.addEventListener('click', async () => {
-    // Read the state before saving: "Neu anmelden" (already connected) lets the user switch accounts.
+    // When already connected the button reads "Neu anmelden" and lets the user pick another account.
     const { driveConnected } = getState();
     saveFormSettings();
     await onConnectDrive({ connected: driveConnected });
