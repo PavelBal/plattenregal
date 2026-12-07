@@ -20,35 +20,72 @@ export class GoogleDriveAdapter {
     this.tokenClient = null;
     this.accessToken = null;
     this.tokenExpiresAt = 0;
-    this._restoreSessionToken();
+    this._restoreToken();
   }
 
-  _restoreSessionToken() {
+  // The access token lives in localStorage until it expires (~1 h), so an installed PWA that
+  // starts a new session on every launch stays connected. Older versions kept it in
+  // sessionStorage; a still-valid legacy entry is moved over once, then always removed.
+  _readStoredToken(storage) {
     try {
-      const raw = sessionStorage.getItem(TOKEN_STORAGE_KEY);
-      if (!raw) return;
+      const raw = storage.getItem(TOKEN_STORAGE_KEY);
+      if (!raw) return null;
       const parsed = JSON.parse(raw);
-      if (parsed.accessToken && parsed.expiresAt > Date.now() + 30000) {
-        this.accessToken = parsed.accessToken;
-        this.tokenExpiresAt = parsed.expiresAt;
-      } else {
-        sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+      if (parsed && typeof parsed.accessToken === 'string' && parsed.accessToken
+        && Number(parsed.expiresAt) > Date.now() + 30000) {
+        return { accessToken: parsed.accessToken, expiresAt: Number(parsed.expiresAt) };
       }
+    } catch {
+      // malformed entry: dropped below
+    }
+    try {
+      storage.removeItem(TOKEN_STORAGE_KEY);
     } catch {
       // ignore
     }
+    return null;
   }
 
-  _storeSessionToken(token, expiresInSec) {
-    this.accessToken = token;
-    this.tokenExpiresAt = Date.now() + Math.max(60, (expiresInSec || 3500) - 60) * 1000;
+  _restoreToken() {
+    const legacy = typeof sessionStorage !== 'undefined' ? this._readStoredToken(sessionStorage) : null;
     try {
-      sessionStorage.setItem(TOKEN_STORAGE_KEY, JSON.stringify({
+      sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+    const stored = this._readStoredToken(localStorage) || legacy;
+    if (!stored) return;
+    this.accessToken = stored.accessToken;
+    this.tokenExpiresAt = stored.expiresAt;
+    if (stored === legacy) this._writeToken();
+  }
+
+  _writeToken() {
+    try {
+      localStorage.setItem(TOKEN_STORAGE_KEY, JSON.stringify({
         accessToken: this.accessToken,
         expiresAt: this.tokenExpiresAt
       }));
     } catch {
-      // ignore
+      // ignore (storage full or disabled): the token still works for this session
+    }
+  }
+
+  _storeToken(token, expiresInSec) {
+    this.accessToken = token;
+    this.tokenExpiresAt = Date.now() + Math.max(60, (expiresInSec || 3500) - 60) * 1000;
+    this._writeToken();
+  }
+
+  _clearToken() {
+    this.accessToken = null;
+    this.tokenExpiresAt = 0;
+    for (const storage of [globalThis.localStorage, globalThis.sessionStorage]) {
+      try {
+        storage?.removeItem(TOKEN_STORAGE_KEY);
+      } catch {
+        // ignore
+      }
     }
   }
 
@@ -65,7 +102,9 @@ export class GoogleDriveAdapter {
     this.tokenClient = null;
   }
 
-  async signIn({ prompt = 'consent' } = {}) {
+  // Must be called directly from a user gesture (click): GIS opens a popup. prompt '' only shows
+  // the consent screen when Google needs it; 'select_account' lets the user pick another account.
+  async signIn({ prompt = '', loginHint = '' } = {}) {
     if (!this.clientId) {
       throw new Error('Bitte zuerst eine Google OAuth Client-ID in den Einstellungen eintragen.');
     }
@@ -73,8 +112,9 @@ export class GoogleDriveAdapter {
       throw new Error('Google Identity Services Script konnte nicht geladen werden (Offline oder Adblocker?).');
     }
 
+    const hint = (loginHint || '').trim();
     return new Promise((resolve, reject) => {
-      this.tokenClient = window.google.accounts.oauth2.initTokenClient({
+      const config = {
         client_id: this.clientId,
         scope: DRIVE_SCOPE,
         callback: (resp) => {
@@ -82,23 +122,27 @@ export class GoogleDriveAdapter {
             reject(new Error(`Google-Anmeldung fehlgeschlagen: ${resp.error}`));
             return;
           }
-          this._storeSessionToken(resp.access_token, Number(resp.expires_in));
+          this._storeToken(resp.access_token, Number(resp.expires_in));
           resolve(this.accessToken);
         },
         error_callback: (err) => {
           reject(new Error(`Google-Anmeldung abgebrochen oder blockiert (${err?.type || 'unbekannt'}).`));
         }
-      });
-      this.tokenClient.requestAccessToken({ prompt });
+      };
+      const overrides = { prompt };
+      if (hint) {
+        config.login_hint = hint;
+        overrides.login_hint = hint;
+      }
+      this.tokenClient = window.google.accounts.oauth2.initTokenClient(config);
+      this.tokenClient.requestAccessToken(overrides);
     });
   }
 
   signOut() {
     const token = this.accessToken;
-    this.accessToken = null;
-    this.tokenExpiresAt = 0;
-    sessionStorage.removeItem(TOKEN_STORAGE_KEY);
-    if (token && window.google?.accounts?.oauth2?.revoke) {
+    this._clearToken();
+    if (token && typeof window !== 'undefined' && window.google?.accounts?.oauth2?.revoke) {
       window.google.accounts.oauth2.revoke(token, () => {});
     }
   }
@@ -111,9 +155,7 @@ export class GoogleDriveAdapter {
     headers.set('Authorization', `Bearer ${this.accessToken}`);
     const res = await fetch(url, { ...options, headers });
     if (res.status === 401) {
-      this.accessToken = null;
-      this.tokenExpiresAt = 0;
-      sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+      this._clearToken();
       throw new Error('AUTH_EXPIRED');
     }
     if (!res.ok) {
@@ -121,6 +163,19 @@ export class GoogleDriveAdapter {
       throw new Error(`Google Drive API Fehler (${res.status}): ${errText.slice(0, 200)}`);
     }
     return res;
+  }
+
+  // Email of the signed-in Google account, used only as login_hint for a silent reconnect.
+  // Returns '' on any error (offline, missing scope, unexpected payload).
+  async getAccountEmail() {
+    try {
+      const res = await this._fetchDrive('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)');
+      const data = await res.json();
+      const email = data?.user?.emailAddress;
+      return typeof email === 'string' ? email : '';
+    } catch {
+      return '';
+    }
   }
 
   async _findFile({ name, mimeType = null, parentId = null }) {
