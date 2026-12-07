@@ -108,3 +108,19 @@ test('a key echoed by the API is redacted from the error message', async () => {
     }
   );
 });
+
+for (const [label, badKey] of [['NUL', 'test\u0000key-123'], ['newline', 'test\nkey-123'], ['non-ASCII', 'test-kéy-123']]) {
+  test(`a key with a ${label} character is rejected before any request is sent`, async () => {
+    const calls = stubFetch(okResponse('{"ok":true}'));
+    await assert.rejects(
+      testGeminiConnection({ apiKey: `  ${badKey}  `, model: MODEL }),
+      (err) => {
+        assert.equal(err.message, 'Der Gemini API-Key enthält ungültige Zeichen. Bitte in den Einstellungen neu eintragen.');
+        assert.ok(!err.message.includes(badKey), 'error message must not contain the key');
+        assert.ok(!err.message.includes('key-123'), 'error message must not contain parts of the key');
+        return true;
+      }
+    );
+    assert.equal(calls.length, 0, 'fetch must not be called');
+  });
+}

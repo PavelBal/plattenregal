@@ -20,6 +20,11 @@ async function callGemini({ apiKey, model, parts, temperature = 0.2 }) {
   if (!key) {
     throw new Error('Kein Gemini API-Key hinterlegt. Bitte in den Einstellungen eintragen.');
   }
+  // Header values must be visible ASCII. Reject anything else up front with a
+  // fixed message so the browser's own error (which may quote the value) never shows.
+  if (!/^[\x21-\x7E]+$/.test(key)) {
+    throw new Error('Der Gemini API-Key enthält ungültige Zeichen. Bitte in den Einstellungen neu eintragen.');
+  }
   const cleanModel = (model || 'gemini-2.5-flash').trim();
   // The key goes into the x-goog-api-key header, never into the URL,
   // so it stays out of server and proxy URL logs and copied request URLs.
