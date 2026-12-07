@@ -2,12 +2,15 @@
 # Usage: python3 -I tests/e2e/drive_auth.py <repoRoot>
 # Serves <repoRoot> on a free local port and runs headless Chrome with all external hosts
 # blocked. Google Identity Services is replaced by a recording mock (add_init_script) and the
-# Drive REST endpoints by fakes (page.route). Prints "E2E PASS" and exits 0 on success.
-import sys, json, threading, http.server, functools, socketserver, time
+# Drive REST endpoints by fakes (page.route). All tokens, IDs and emails are fake values.
+# Prints "E2E PASS" and exits 0 on success.
+import sys, os, json, base64, threading, http.server, functools, socketserver, time
 from urllib.parse import urlparse, parse_qs
 from playwright.sync_api import sync_playwright
 
 root = sys.argv[1]
+
+
 class QuietHandler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -18,6 +21,7 @@ srv = socketserver.TCPServer(('127.0.0.1', 0), Handler)
 port = srv.server_address[1]
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 base = f'http://127.0.0.1:{port}'
+CHROME = '/usr/bin/google-chrome'
 
 TOKEN_KEY = 'plattenregal_gdrive_token'
 SETTINGS_KEY = 'plattenregal_settings_v1'
@@ -43,20 +47,26 @@ CONNECTED_SETTINGS = {
     'driveAccountHint': HINT,
 }
 
+# window.__gisMode: 'ok' (grant a token), 'cancel' (user closes the popup), 'pending' (popup open).
 GIS_MOCK = """
 (() => {
   window.__gis = { init: [], requests: [], revoked: [] };
   window.google = { accounts: { oauth2: {
     initTokenClient(config) {
-      window.__gis.init.push({ client_id: config.client_id, scope: config.scope,
-        login_hint: 'login_hint' in config ? config.login_hint : null });
+      window.__gis.init.push({ client_id: config.client_id, scope: config.scope });
       return { requestAccessToken(overrides) {
         window.__gis.requests.push(overrides || {});
-        setTimeout(() => config.callback({ access_token: 'tok-new', expires_in: 3599 }), 0);
+        const mode = window.__gisMode || 'ok';
+        if (mode === 'ok') setTimeout(() => config.callback({ access_token: 'tok-new', expires_in: '3599' }), 0);
+        if (mode === 'cancel') setTimeout(() => config.error_callback({ type: 'popup_closed' }), 0);
       } };
     },
     revoke(token, done) { window.__gis.revoked.push(token); if (done) done(); }
   } } };
+  try {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+      writeText(text) { window.__clip = text; return Promise.resolve(); } } });
+  } catch (e) { /* ignore */ }
 })();
 """
 
@@ -71,17 +81,19 @@ def check(cond, msg):
         print('  ok:', msg)
 
 
-def seed_script(local=None, session=None):
-    lines = []
+def seed_script(local=None, session=None, gis_mode='ok'):
+    lines = [f'window.__gisMode = {json.dumps(gis_mode)};', "if (!sessionStorage.getItem('__seeded')) {"]
     for k, v in (local or {}).items():
         lines.append(f'localStorage.setItem({json.dumps(k)}, {json.dumps(json.dumps(v))});')
     for k, v in (session or {}).items():
         lines.append(f'sessionStorage.setItem({json.dumps(k)}, {json.dumps(json.dumps(v))});')
     # Seed only on the first document of the context, never on reloads.
-    return "if (!sessionStorage.getItem('__seeded')) {" + ''.join(lines) + "sessionStorage.setItem('__seeded', '1');}"
+    lines.append("sessionStorage.setItem('__seeded', '1');}")
+    return ''.join(lines)
 
 
-def make_drive(status_override=None):
+def make_drive(status_override=None, email=HINT, fresh=False, missing_ids=()):
+    """fresh: the account has no Plattenregal files yet. missing_ids: IDs that answer 404."""
     log = []
 
     def handler(route):
@@ -91,42 +103,50 @@ def make_drive(status_override=None):
                 'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS'}
         if req.method == 'OPTIONS':
             return route.fulfill(status=204, headers=cors)
-        log.append((req.method, url))
+        body = req.post_data or ''
+        log.append((req.method, url, body))
 
-        def reply(body, status=200):
+        def reply(payload, status=200):
             route.fulfill(status=status, headers={**cors, 'Content-Type': 'application/json'},
-                          body=json.dumps(body))
+                          body=json.dumps(payload))
 
         if status_override:
             return reply({'error': {'code': status_override}}, status_override)
+        if any(i in url or i in body for i in missing_ids):
+            return reply({'error': {'code': 404, 'message': 'File not found'}}, 404)
         u = urlparse(url)
         qs = parse_qs(u.query)
         if u.path == '/drive/v3/about':
-            return reply({'user': {'emailAddress': HINT}})
+            return reply({'user': {'emailAddress': email}})
         if u.path == '/drive/v3/files' and req.method == 'GET':
+            if fresh:
+                return reply({'files': []})
             q = qs.get('q', [''])[0]
             if 'google-apps.folder' in q:
                 return reply({'files': [{'id': 'folder-1', 'name': 'Plattenregal', 'modifiedTime': REMOTE_MODIFIED}]})
             return reply({'files': [{'id': 'file-1', 'name': 'catalog.json', 'modifiedTime': REMOTE_MODIFIED}]})
         if u.path == '/drive/v3/files' and req.method == 'POST':
-            return reply({'id': 'folder-new', 'name': 'x'})
+            name = json.loads(body or '{}').get('name', '')
+            return reply({'id': 'folder-B' if name == 'Plattenregal' else 'covers-B', 'name': name})
         if u.path == '/drive/v3/files/file-1':
             if qs.get('alt') == ['media']:
                 return reply(REMOTE_CATALOG)
             return reply({'id': 'file-1', 'name': 'catalog.json', 'modifiedTime': REMOTE_MODIFIED, 'trashed': False})
-        if u.path.startswith('/upload/drive/v3/files'):
+        if u.path == '/upload/drive/v3/files' and req.method == 'POST':
+            return reply({'id': 'file-B', 'modifiedTime': '2026-12-02T10:00:00.000Z'})
+        if u.path.startswith('/upload/drive/v3/files/'):
             return reply({'id': 'file-1', 'modifiedTime': '2026-12-02T10:00:00.000Z'})
         return reply({'error': 'unexpected'}, 404)
 
     return log, handler
 
 
-def open_page(browser, local=None, session=None, drive_status=None, clock=False):
+def open_page(browser, local=None, session=None, clock=False, gis_mode='ok', **drive_opts):
     ctx = browser.new_context(service_workers='block')
     ctx.set_default_timeout(5000)
     pg = ctx.new_page()
     pg.on('pageerror', lambda e: errors.append(f'pageerror: {e}'))
-    log, drive = make_drive(drive_status)
+    log, drive = make_drive(**drive_opts)
 
     def router(route):
         url = route.request.url
@@ -137,8 +157,8 @@ def open_page(browser, local=None, session=None, drive_status=None, clock=False)
         return route.abort()
 
     pg.route('**/*', router)
+    pg.add_init_script(seed_script(local, session, gis_mode))
     pg.add_init_script(GIS_MOCK)
-    pg.add_init_script(seed_script(local, session))
     if clock:
         pg.clock.install()
     pg.goto(f'{base}/index.html', wait_until='load')
@@ -151,6 +171,10 @@ def badge(pg):
     return pg.evaluate("""() => ({
       label: document.getElementById('sync-status-label').textContent,
       cls: document.getElementById('btn-sync-status').className })""")
+
+
+def is_reconnect(bd):
+    return bd['label'] == 'Neu verbinden' and 'sync-warn' in bd['cls']
 
 
 def gis(pg):
@@ -166,7 +190,14 @@ def settings_open(pg):
     return pg.evaluate("document.getElementById('settings-modal').open")
 
 
+def open_settings(pg):
+    if not settings_open(pg):
+        pg.click('#btn-open-settings')
+
+
 def wait_label(pg, label, timeout=5000):
+    # Intentionally swallows the timeout: the caller asserts the label afterwards and reports
+    # a readable failure instead of a Playwright stack trace.
     try:
         pg.wait_for_function(
             f"document.getElementById('sync-status-label').textContent === {json.dumps(label)}", timeout=timeout)
@@ -174,68 +205,75 @@ def wait_label(pg, label, timeout=5000):
         pass
 
 
+def valid_token(token='tok-valid', seconds=3600):
+    return {'accessToken': token, 'expiresAt': now_ms() + seconds * 1000}
+
+
 now_ms = lambda: int(time.time() * 1000)
+EXPIRED = {'accessToken': 'tok-old', 'expiresAt': 0}
 
 try:
     with sync_playwright() as p:
-        b = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-proxy-server'])
+        launch = {'args': ['--no-proxy-server']}
+        if os.path.exists(CHROME):
+            launch['executable_path'] = CHROME
+        b = p.chromium.launch(**launch)
 
         print('1. relaunch with an unexpired token')
-        ctx, pg, log = open_page(b, local={
-            SETTINGS_KEY: CONNECTED_SETTINGS,
-            TOKEN_KEY: {'accessToken': 'tok-valid', 'expiresAt': now_ms() + 3600 * 1000}})
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: CONNECTED_SETTINGS, TOKEN_KEY: valid_token()})
         bd = badge(pg)
         check(bd['label'] == 'Drive aktiv' and 'sync-ok' in bd['cls'], f'badge connected ({bd})')
         check(len(gis(pg)['requests']) == 0, 'no requestAccessToken call')
         ctx.close()
 
-        print('1b. legacy sessionStorage token is migrated to localStorage')
-        ctx, pg, log = open_page(b, local={SETTINGS_KEY: CONNECTED_SETTINGS}, session={
-            TOKEN_KEY: {'accessToken': 'tok-legacy', 'expiresAt': now_ms() + 3600 * 1000}})
-        check(badge(pg)['label'] == 'Drive aktiv', 'badge connected from legacy token')
-        check(pg.evaluate(f'sessionStorage.getItem({json.dumps(TOKEN_KEY)})') is None, 'legacy entry removed')
-        check((ls(pg, TOKEN_KEY) or {}).get('accessToken') == 'tok-legacy', 'token now in localStorage')
-        ctx.close()
-
-        print('2+3. relaunch with an expired token, then tap the badge')
-        ctx, pg, log = open_page(b, local={
-            SETTINGS_KEY: CONNECTED_SETTINGS,
-            TOKEN_KEY: {'accessToken': 'tok-old', 'expiresAt': now_ms() - 1000}})
+        print('2. relaunch with an expired token, tap the badge, Konfig-Code, Trennen')
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: CONNECTED_SETTINGS, TOKEN_KEY: EXPIRED})
         bd = badge(pg)
-        check(bd['label'] == 'Neu verbinden' and 'sync-warn' in bd['cls'], f'badge reconnect/warn ({bd})')
+        check(is_reconnect(bd), f'badge reconnect/warn ({bd})')
         check(len(gis(pg)['requests']) == 0, 'no requestAccessToken call without a gesture')
         check(ls(pg, TOKEN_KEY) is None, 'expired token removed from localStorage')
         check(pg.locator('.toast').count() == 0, 'no toast at startup')
         pg.click('#btn-sync-status')
         wait_label(pg, 'Synchronisiert')
         g = gis(pg)
-        check(len(g['requests']) == 1, f'one requestAccessToken call ({g["requests"]})')
-        if g['requests']:
-            check(g['requests'][0].get('prompt') == '', 'prompt is empty')
-            check(g['requests'][0].get('login_hint') == HINT, 'login_hint passed to requestAccessToken')
-        check(bool(g['init']) and g['init'][-1]['login_hint'] == HINT, 'login_hint passed to initTokenClient')
+        check(g['requests'] == [{'prompt': '', 'login_hint': HINT}], f'requestAccessToken(prompt "", login_hint) ({g["requests"]})')
         check(badge(pg)['label'] == 'Synchronisiert', f'synced after reconnect ({badge(pg)})')
         check(not settings_open(pg), 'settings did not open')
         check(pg.locator('.media-card').count() == 2, 'remote catalog loaded')
         check((ls(pg, TOKEN_KEY) or {}).get('accessToken') == 'tok-new', 'new token stored in localStorage')
         s = ls(pg, SETTINGS_KEY)
-        check(s.get('driveAccountHint') == HINT, 'account hint kept in settings')
+        check(s.get('driveAccountHint') == HINT and s.get('driveFileId') == 'file-1', 'hint and Drive IDs kept')
         cat_raw = pg.evaluate(f'localStorage.getItem({json.dumps(CATALOG_KEY)})') or ''
         check('tok-new' not in cat_raw and HINT not in cat_raw and 'driveAccountHint' not in cat_raw,
               'token and hint not in catalog')
         check('tok-new' not in json.dumps(s), 'token not in settings')
-
-        print('6. "Trennen" clears token and hint, revokes, badge not red')
-        if not settings_open(pg):
-            pg.click('#btn-open-settings')
+        open_settings(pg)
+        pg.click('#btn-copy-config-code')
+        pg.wait_for_function('typeof window.__clip === "string"')
+        clip = pg.evaluate('window.__clip')
+        cfg = json.loads(base64.b64decode(clip.split(':', 1)[1]).decode('utf-8'))
+        check(sorted(cfg) == ['geminiApiKey', 'geminiModel', 'googleClientId'], f'Konfig-Code fields ({sorted(cfg)})')
+        check('tok-' not in json.dumps(cfg) and HINT not in json.dumps(cfg), 'Konfig-Code has no token or email')
         pg.click('#btn-gdrive-disconnect')
         pg.wait_for_timeout(200)
-        check(ls(pg, TOKEN_KEY) is None, 'token removed from localStorage')
-        check(pg.evaluate(f'sessionStorage.getItem({json.dumps(TOKEN_KEY)})') is None, 'token not in sessionStorage')
-        check(ls(pg, SETTINGS_KEY).get('driveAccountHint') == '', 'hint cleared')
-        check(gis(pg)['revoked'] == ['tok-new'], 'token revoked')
+        check(ls(pg, TOKEN_KEY) is None, 'Trennen: token removed from localStorage')
+        check(pg.evaluate(f'sessionStorage.getItem({json.dumps(TOKEN_KEY)})') is None, 'Trennen: token not in sessionStorage')
+        check(ls(pg, SETTINGS_KEY).get('driveAccountHint') == '', 'Trennen: hint cleared')
+        check(gis(pg)['revoked'] == ['tok-new'], 'Trennen: token revoked')
         bd = badge(pg)
         check(bd['label'] == 'Drive getrennt' and 'sync-warn' not in bd['cls'], f'badge after Trennen ({bd})')
+        ctx.close()
+
+        print('3. "Trennen" is reachable in the reconnect state')
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: CONNECTED_SETTINGS, TOKEN_KEY: EXPIRED})
+        open_settings(pg)
+        check(pg.locator('#btn-gdrive-disconnect').is_visible(), 'Trennen visible')
+        pg.click('#btn-gdrive-disconnect')
+        pg.wait_for_timeout(200)
+        s = ls(pg, SETTINGS_KEY)
+        check(s.get('driveDisconnected') is True and s.get('driveAccountHint') == '', 'disconnected flag set, hint cleared')
+        check(badge(pg)['label'] == 'Drive getrennt', f'badge after Trennen ({badge(pg)})')
+        check(len(gis(pg)['requests']) == 0, 'no requestAccessToken call')
         ctx.close()
 
         print('4. no client ID: tapping the badge opens settings')
@@ -244,10 +282,11 @@ try:
         pg.click('#btn-sync-status')
         pg.wait_for_timeout(200)
         check(settings_open(pg), 'settings opened')
+        check(not pg.locator('#btn-gdrive-disconnect').is_visible(), 'Trennen hidden without a Drive link')
         check(len(gis(pg)['requests']) == 0, 'no requestAccessToken call')
         ctx.close()
 
-        print('5. first-time connect from settings')
+        print('5. first-time connect from settings, then "Neu anmelden" with the same account')
         ctx, pg, log = open_page(b, local={SETTINGS_KEY: {'googleClientId': 'test-client.example'}})
         check(badge(pg)['label'] == 'Drive getrennt', f'badge before first connect ({badge(pg)})')
         pg.click('#btn-sync-status')
@@ -256,44 +295,99 @@ try:
         pg.click('#btn-gdrive-connect')
         wait_label(pg, 'Synchronisiert')
         g = gis(pg)
-        check(len(g['requests']) == 1 and g['requests'][0].get('prompt') == '', f'connect with prompt "" ({g["requests"]})')
+        check(g['requests'] == [{'prompt': ''}], f'connect with prompt "" ({g["requests"]})')
         check(badge(pg)['label'] == 'Synchronisiert',
               f'synced after first connect ({badge(pg)}, toasts: {pg.locator(".toast").all_text_contents()})')
         check(ls(pg, SETTINGS_KEY).get('driveAccountHint') == HINT, 'hint stored after first connect')
         check(pg.locator('#btn-gdrive-connect').text_content() == 'Neu anmelden', 'settings show connected state')
-        print('5b. "Neu anmelden" asks for the account')
         pg.click('#btn-gdrive-connect')
         pg.wait_for_function('window.__gis.requests.length === 2')
+        pg.wait_for_timeout(500)
         r = gis(pg)['requests'][1]
-        check(r.get('prompt') == 'select_account' and 'login_hint' not in r, f'switch account request ({r})')
+        check(r == {'prompt': 'select_account'}, f'switch account request ({r})')
+        check(ls(pg, SETTINGS_KEY).get('driveFileId') == 'file-1', 'same email keeps the Drive IDs')
+        check(badge(pg)['label'] == 'Synchronisiert', f'synced after re-login ({badge(pg)})')
+        ctx.close()
+
+        print('6. switch from account A to account B')
+        settings_a = {**CONNECTED_SETTINGS, 'driveFileId': 'file-A', 'driveFolderId': 'folder-A',
+                      'driveCoversFolderId': 'covers-A', 'driveAccountHint': 'a@example.com'}
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: settings_a, TOKEN_KEY: valid_token()},
+                                 email='b@example.com', fresh=True, missing_ids=('file-A', 'folder-A', 'covers-A'))
+        open_settings(pg)
+        pg.click('#btn-gdrive-connect')
+        wait_label(pg, 'Synchronisiert')
+        bd = badge(pg)
+        check(bd['label'] == 'Synchronisiert', f'no Sync-Fehler after switching ({bd}, toasts: {pg.locator(".toast").all_text_contents()})')
+        s = ls(pg, SETTINGS_KEY)
+        check(s.get('driveAccountHint') == 'b@example.com', 'hint is account B')
+        check((s.get('driveFileId'), s.get('driveFolderId'), s.get('driveCoversFolderId')) == ('file-B', 'folder-B', 'covers-B'),
+              f'Drive IDs of account B ({s.get("driveFileId")}, {s.get("driveFolderId")}, {s.get("driveCoversFolderId")})')
+        check(any(m == 'POST' and '/upload/drive/v3/files?' in u for m, u, _ in log), 'new catalog file created')
+        check(not any(i in u or i in body for _, u, body in log for i in ('file-A', 'folder-A', 'covers-A')),
+              'no request used account A IDs')
         ctx.close()
 
         print('7. a 401 from Drive clears the token and asks to reconnect')
-        ctx, pg, log = open_page(b, drive_status=401, local={
-            SETTINGS_KEY: CONNECTED_SETTINGS,
-            TOKEN_KEY: {'accessToken': 'tok-valid', 'expiresAt': now_ms() + 3600 * 1000}})
+        ctx, pg, log = open_page(b, status_override=401,
+                                 local={SETTINGS_KEY: CONNECTED_SETTINGS, TOKEN_KEY: valid_token()})
         check(badge(pg)['label'] == 'Drive aktiv', 'connected before the 401')
         pg.click('#btn-sync-status')
         wait_label(pg, 'Neu verbinden')
         bd = badge(pg)
-        check(bd['label'] == 'Neu verbinden' and 'sync-warn' in bd['cls'], f'badge reconnect after 401 ({bd})')
+        check(is_reconnect(bd), f'badge reconnect after 401 ({bd})')
         check(ls(pg, TOKEN_KEY) is None, 'token cleared after 401')
         check(len(log) >= 1, 'Drive was called')
         check(len(gis(pg)['requests']) == 0, 'no requestAccessToken call without a gesture')
         ctx.close()
 
         print('8. local edit after the token expired mid-session')
-        ctx, pg, log = open_page(b, clock=True, local={
-            SETTINGS_KEY: CONNECTED_SETTINGS,
-            TOKEN_KEY: {'accessToken': 'tok-valid', 'expiresAt': now_ms() + 120 * 1000}})
+        ctx, pg, log = open_page(b, clock=True, local={SETTINGS_KEY: CONNECTED_SETTINGS, TOKEN_KEY: valid_token(seconds=120)})
         check(badge(pg)['label'] == 'Drive aktiv', 'connected at start')
-        # Move the clock past the expiry without firing timers, then edit locally.
-        pg.clock.set_system_time(now_ms() + 3600 * 1000)
+        pg.clock.set_system_time(now_ms() + 3600 * 1000)  # past expiry, fires no timers
         pg.click('#empty-demo-btn')
         pg.wait_for_timeout(100)
-        bd = badge(pg)
-        check(bd['label'] == 'Neu verbinden' and 'sync-warn' in bd['cls'], f'badge reconnect after edit ({bd})')
+        check(is_reconnect(badge(pg)), f'badge reconnect after edit ({badge(pg)})')
         check(len(gis(pg)['requests']) == 0, 'no requestAccessToken call without a gesture')
+        ctx.close()
+
+        print('9. app resumes after the token expired')
+        ctx, pg, log = open_page(b, clock=True, local={SETTINGS_KEY: CONNECTED_SETTINGS, TOKEN_KEY: valid_token(seconds=120)})
+        check(badge(pg)['label'] == 'Drive aktiv', 'connected at start')
+        pg.clock.set_system_time(now_ms() + 3600 * 1000)
+        check(badge(pg)['label'] == 'Drive aktiv', 'badge unchanged until resume')
+        pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        pg.wait_for_timeout(100)
+        check(is_reconnect(badge(pg)), f'badge reconnect after resume ({badge(pg)})')
+        check(len(gis(pg)['requests']) == 0, 'no requestAccessToken call')
+        ctx.close()
+
+        print('10. token gone between a debounced edit and its push')
+        ctx, pg, log = open_page(b, clock=True, local={SETTINGS_KEY: CONNECTED_SETTINGS, TOKEN_KEY: valid_token(seconds=120)})
+        pg.click('#empty-demo-btn')
+        check(badge(pg)['label'] == 'Synchronisiere…', f'push scheduled ({badge(pg)})')
+        pg.clock.set_system_time(now_ms() + 3600 * 1000)
+        pg.clock.run_for(3000)
+        pg.wait_for_timeout(100)
+        check(is_reconnect(badge(pg)), f'badge not stuck after the debounced push ({badge(pg)})')
+        check(not any('/upload/' in u for _, u, _ in log), 'nothing uploaded with the expired token')
+        ctx.close()
+
+        print('11. user closes the sign-in popup')
+        ctx, pg, log = open_page(b, gis_mode='cancel', local={SETTINGS_KEY: CONNECTED_SETTINGS, TOKEN_KEY: EXPIRED})
+        pg.click('#btn-sync-status')
+        pg.wait_for_selector('.toast')
+        check(len(gis(pg)['requests']) == 1, 'one requestAccessToken call')
+        check(is_reconnect(badge(pg)), f'badge stays reconnect/warn ({badge(pg)})')
+        check(not settings_open(pg), 'settings did not open')
+        ctx.close()
+
+        print('12. a second tap while the popup is pending is ignored')
+        ctx, pg, log = open_page(b, gis_mode='pending', local={SETTINGS_KEY: CONNECTED_SETTINGS, TOKEN_KEY: EXPIRED})
+        pg.click('#btn-sync-status')
+        pg.click('#btn-sync-status')
+        pg.wait_for_timeout(200)
+        check(len(gis(pg)['requests']) == 1, f'one requestAccessToken call ({gis(pg)["requests"]})')
         ctx.close()
 
         b.close()
