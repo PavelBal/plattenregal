@@ -61,7 +61,7 @@ Die App ruft die Gemini API direkt aus dem Browser auf und sendet den Key im Hea
 5. Für lokales Testen (`http://localhost:8000`) lieber einen zweiten Key mit eigener Website-Einschränkung anlegen, statt den Key für GitHub Pages zu erweitern.
 6. Key in der App unter **⚙ Einstellungen → Gemini API-Key** eintragen. Er wird ausschließlich lokal im `localStorage` deines Browsers gespeichert und **niemals** in `catalog.json` auf Google Drive geschrieben.
 
-> **Tipp für Smartphone & Tablet:** Nutze in den Einstellungen **Konfig-Code kopieren** am PC und **Konfig-Code einfügen** auf dem Smartphone/Tablet, um Client-ID und API-Key ohne Abtippen zu übernehmen.
+> **Tipp für Smartphone & Tablet:** Nutze in den Einstellungen **Konfig-Code kopieren** am PC und **Konfig-Code einfügen** auf dem Smartphone/Tablet, um Client-ID und API-Key ohne Abtippen zu übernehmen. Der Konfig-Code enthält den Key, der auf dem Quellgerät eingetragen ist – übertrage also den auf GitHub Pages eingeschränkten Key (nicht einen Key nur für lokales Testen) oder ersetze den Key nach dem Import auf dem Zielgerät.
 
 #### Einschränkungen prüfen
 
