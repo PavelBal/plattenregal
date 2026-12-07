@@ -19,12 +19,18 @@ async function callGemini({ apiKey, model, parts, temperature = 0.2 }) {
   if (!apiKey) {
     throw new Error('Kein Gemini API-Key hinterlegt. Bitte in den Einstellungen eintragen.');
   }
+  const key = apiKey.trim();
   const cleanModel = (model || 'gemini-2.5-flash').trim();
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModel)}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
+  // The key goes into the x-goog-api-key header, never into the URL,
+  // so it does not end up in URL logs, browser history or devtools exports.
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModel)}:generateContent`;
 
   const res = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': key
+    },
     body: JSON.stringify({
       contents: [{ role: 'user', parts }],
       generationConfig: {
@@ -36,7 +42,9 @@ async function callGemini({ apiKey, model, parts, temperature = 0.2 }) {
 
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    const msg = err?.error?.message || `HTTP ${res.status}`;
+    const rawMsg = String(err?.error?.message || `HTTP ${res.status}`);
+    // Never show the key, even if the API echoes it back.
+    const msg = key ? rawMsg.split(key).join('***') : rawMsg;
     throw new Error(`Gemini API Fehler: ${msg}`);
   }
 

@@ -68,3 +68,18 @@ test('error messages never contain the key', async () => {
     }
   );
 });
+
+test('a key echoed by the API is redacted from the error message', async () => {
+  stubFetch(() => jsonResponse(403, {
+    error: { code: 403, message: `Requests from referer <empty> are blocked for key ${KEY}.`, status: 'PERMISSION_DENIED' }
+  }));
+
+  await assert.rejects(
+    testGeminiConnection({ apiKey: RAW_KEY, model: 'gemini-2.5-flash' }),
+    (err) => {
+      assert.ok(!err.message.includes(KEY), 'error message must not contain the key');
+      assert.match(err.message, /blocked/);
+      return true;
+    }
+  );
+});
