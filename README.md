@@ -71,10 +71,12 @@ Die App ruft die Gemini API direkt aus dem Browser auf und sendet den Key im Hea
 
    ```bash
    read -rs GEMINI_KEY   # Key einfügen (bleibt unsichtbar), Enter
-   curl -i https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent \
-     -H "Content-Type: application/json" -H "x-goog-api-key: $GEMINI_KEY" \
-     -d '{"contents":[{"parts":[{"text":"Hallo"}]}]}'
+   printf 'header = "x-goog-api-key: %s"\n' "$GEMINI_KEY" | curl --config - -i \
+     https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent \
+     -H "Content-Type: application/json" -d '{"contents":[{"parts":[{"text":"Hallo"}]}]}'
    ```
+
+   Der Key geht dabei per Standardeingabe an `curl` und taucht nicht in der Prozessliste auf (`printf` ist in die Shell eingebaut).
 
 #### Grenzen dieses Schutzes
 
