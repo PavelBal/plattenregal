@@ -53,7 +53,7 @@ Sorting:
 
 ## Storage keys
 
-- localStorage: `plattenregal_catalog_v2` (catalog), `plattenregal_settings_v1` (settings incl. secrets, Drive IDs, `driveAccountHint` (Google account email used as `login_hint`), `driveDisconnected` (set by "Trennen"), theme, viewMode), `plattenregal_gdrive_token` (OAuth access token + `expiresAt`, kept until expiry so a relaunched PWA stays connected)
+- localStorage: `plattenregal_catalog_v2` (catalog), `plattenregal_settings_v1` (settings incl. secrets, Drive IDs, `driveAccountHint` (Google account email used as `login_hint`), theme, viewMode), `plattenregal_gdrive_token` (OAuth access token + `expiresAt`, kept until expiry so a relaunched PWA stays connected)
 - sessionStorage: none. A legacy `plattenregal_gdrive_token` entry from older versions is removed at startup, never adopted.
 - Cache API: `plattenregal-covers-v1` (own photos keyed `./_local_covers/<id>.jpg`), `plattenregal-shell-vN`
 - Drive: `/Plattenregal/catalog.json`, `/Plattenregal/covers/<itemId>.jpg`

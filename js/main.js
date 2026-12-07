@@ -56,13 +56,12 @@ function setSyncIndicator(status, label) {
 // Settings that link this device to one Drive account's files. Reset when the account changes.
 const DRIVE_LINK_FIELDS = ['driveFileId', 'driveFolderId', 'driveCoversFolderId', 'lastRemoteModifiedTime'];
 
-// Drive was set up on this device and not disconnected via "Trennen", but the token is gone
-// (expired, missing after a relaunch, or rejected with 401).
+// Drive is linked on this device (a catalog file ID is known; "Trennen" clears it), but the
+// token is gone (expired, missing after a relaunch, or rejected with 401).
 function needsDriveReconnect() {
   return Boolean(
     state.settings.googleClientId &&
     state.settings.driveFileId &&
-    !state.settings.driveDisconnected &&
     !driveAdapter.isConnected()
   );
 }
@@ -355,10 +354,7 @@ async function connectDrive({ prompt = '' } = {}) {
     const accountChanged =
       (email && previousHint && email.toLowerCase() !== previousHint.toLowerCase()) ||
       (switchingAccount && (!email || !previousHint));
-    const patch = {
-      driveAccountHint: email || (switchingAccount ? '' : previousHint),
-      driveDisconnected: false
-    };
+    const patch = { driveAccountHint: email || (switchingAccount ? '' : previousHint) };
     if (accountChanged) {
       for (const field of DRIVE_LINK_FIELDS) patch[field] = null;
     }
@@ -371,6 +367,8 @@ async function connectDrive({ prompt = '' } = {}) {
 
 // Called when the app comes back to the foreground. The token may have expired meanwhile.
 function onAppResume() {
+  // Safety reset: a GIS popup that never calls back must not block further taps for the session.
+  connecting = false;
   if (state.syncStatus === 'ok' && !driveAdapter.isConnected()) {
     refreshSyncBadge();
   }
@@ -566,7 +564,11 @@ const settingsModal = setupSettingsModal({
   },
   onDisconnectDrive: () => {
     driveAdapter.signOut();
-    updateSettings({ driveAccountHint: '', driveDisconnected: true });
+    // Unlink the device: the same account finds /Plattenregal/catalog.json by name on the next
+    // connect; another account must not inherit these IDs.
+    const unlink = { driveAccountHint: '' };
+    for (const field of DRIVE_LINK_FIELDS) unlink[field] = null;
+    updateSettings(unlink);
     refreshSyncBadge();
     notify('Google-Drive-Verbindung getrennt.');
   },

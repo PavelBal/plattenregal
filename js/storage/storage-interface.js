@@ -16,8 +16,6 @@ export const DEFAULT_SETTINGS = {
   // Google account email, used only as login_hint when reconnecting. Device-local, never in
   // the Konfig-Code, the catalog or exports.
   driveAccountHint: '',
-  // true after "Trennen": the badge then shows "Drive getrennt" instead of "Neu verbinden".
-  driveDisconnected: false,
   theme: 'dark',
   viewMode: 'grid'
 };
