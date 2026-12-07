@@ -105,7 +105,7 @@ def make_drive(status_override=None):
             return reply({'user': {'emailAddress': HINT}})
         if u.path == '/drive/v3/files' and req.method == 'GET':
             q = qs.get('q', [''])[0]
-            if 'folder' in q:
+            if 'google-apps.folder' in q:
                 return reply({'files': [{'id': 'folder-1', 'name': 'Plattenregal', 'modifiedTime': REMOTE_MODIFIED}]})
             return reply({'files': [{'id': 'file-1', 'name': 'catalog.json', 'modifiedTime': REMOTE_MODIFIED}]})
         if u.path == '/drive/v3/files' and req.method == 'POST':
@@ -257,7 +257,8 @@ try:
         wait_label(pg, 'Synchronisiert')
         g = gis(pg)
         check(len(g['requests']) == 1 and g['requests'][0].get('prompt') == '', f'connect with prompt "" ({g["requests"]})')
-        check(badge(pg)['label'] == 'Synchronisiert', f'synced after first connect ({badge(pg)})')
+        check(badge(pg)['label'] == 'Synchronisiert',
+              f'synced after first connect ({badge(pg)}, toasts: {pg.locator(".toast").all_text_contents()})')
         check(ls(pg, SETTINGS_KEY).get('driveAccountHint') == HINT, 'hint stored after first connect')
         check(pg.locator('#btn-gdrive-connect').text_content() == 'Neu anmelden', 'settings show connected state')
         print('5b. "Neu anmelden" asks for the account')
