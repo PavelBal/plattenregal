@@ -51,8 +51,9 @@ Sorting:
 
 ## Storage keys
 
-- localStorage: `plattenregal_catalog_v2` (catalog), `plattenregal_settings_v1` (settings incl. secrets, Drive IDs, theme, viewMode)
-- sessionStorage: `plattenregal_gdrive_token` (OAuth access token)
+- localStorage: `plattenregal_catalog_v2` (catalog), `plattenregal_settings_v1` (settings incl. secrets, Drive IDs, `driveAccountHint` (Google account email used as `login_hint`), `driveDisconnected` (set by "Trennen"), theme, viewMode), `plattenregal_gdrive_token` (OAuth access token + `expiresAt`, kept until expiry so a relaunched PWA stays connected)
+- sessionStorage: none. A legacy `plattenregal_gdrive_token` entry there is migrated to localStorage once and then removed.
+- Token and `driveAccountHint` are device-local like the secrets: never in the catalog, the Konfig-Code or exports.
 - Cache API: `plattenregal-covers-v1` (own photos keyed `./_local_covers/<id>.jpg`), `plattenregal-shell-vN`
 - Drive: `/Plattenregal/catalog.json`, `/Plattenregal/covers/<itemId>.jpg`
 
@@ -69,3 +70,16 @@ tmp=$(mktemp -d) && cp -r js "$tmp/" && echo '{"type":"module"}' > "$tmp/package
 Also confirm that every new or renamed file is in `APP_SHELL`, and that IDs used via `getElementById` exist in `index.html`. Write line breaks inside string literals as `'\r\n'` escapes, never as raw characters (multipart bodies for Drive need CRLF).
 
 Run locally with `python3 -m http.server 8000` (ES modules do not work over `file://`).
+
+## Tests
+
+Tests live in `tests/` (not app files, so not in `APP_SHELL`). Run both from the repo root:
+
+```bash
+node --test tests/*.test.mjs                 # unit tests (Node 22, no package.json; `node --test tests/` does not work)
+for f in tests/e2e/*.py; do python3 -I "$f" "$PWD" || echo "FAIL $f"; done   # E2E, needs Playwright + /usr/bin/google-chrome
+```
+
+- Unit tests (`*.test.mjs`) import `../js/...` directly and stub browser globals (`localStorage`, `sessionStorage`, `window.google`, `fetch`).
+- E2E scripts serve the repo root on a free port, run headless Chrome with all external hosts blocked, mock Google Identity Services via `add_init_script` and fake the Drive REST endpoints via `page.route`. Each prints `E2E PASS` and exits 0 on success.
+- Drive sign-in rules the tests guard: no `requestAccessToken` call without a user tap; a missing or expired token shows the badge "Neu verbinden" (warn); tapping it reconnects with `prompt: ''` and `login_hint`.
