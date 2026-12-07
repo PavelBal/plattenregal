@@ -1,0 +1,334 @@
+export const SCHEMA_VERSION = 2;
+
+export const FORMAT_OPTIONS = ['Vinyl', 'CD', 'Kassette', 'Sonstiges'];
+export const CONDITION_OPTIONS = ['', 'M (Mint)', 'NM (Near Mint)', 'VG+ (Very Good+)', 'VG (Very Good)', 'G (Good)'];
+
+export const SORT_FIELD_LABELS = {
+  artist: 'Interpret',
+  title: 'Albumtitel',
+  year: 'Erscheinungsjahr',
+  genre: 'Genre',
+  format: 'Format',
+  addedAt: 'Hinzugefügt am',
+  rating: 'Bewertung'
+};
+
+export const GROUP_BY_LABELS = {
+  none: 'Keine Gruppierung',
+  genre: 'Nach Genre',
+  format: 'Nach Format (Vinyl/CD)',
+  decade: 'Nach Jahrzehnt',
+  artistLetter: 'Nach Anfangsbuchstabe (Interpret)',
+  rating: 'Nach Bewertung'
+};
+
+export function generateId(prefix = 'id') {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}-${crypto.randomUUID()}`;
+  }
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
+}
+
+export function getDefaultSortings() {
+  return [
+    {
+      id: 'builtin-shelf',
+      name: 'Mein Regal',
+      type: 'shelf',
+      builtin: true,
+      description: 'Physische Anordnung genau wie in deinem Regal'
+    },
+    {
+      id: 'builtin-artist',
+      name: 'Interpret A–Z',
+      type: 'rules',
+      builtin: true,
+      description: 'Alphabetisch nach Interpret, dann Erscheinungsjahr',
+      groupBy: 'none',
+      criteria: [
+        { field: 'artist', direction: 'asc' },
+        { field: 'year', direction: 'asc' },
+        { field: 'title', direction: 'asc' }
+      ]
+    },
+    {
+      id: 'builtin-genre-year',
+      name: 'Genre & Jahr',
+      type: 'rules',
+      builtin: true,
+      description: 'Gruppiert nach Genre, innerhalb chronologisch',
+      groupBy: 'genre',
+      criteria: [
+        { field: 'year', direction: 'asc' },
+        { field: 'artist', direction: 'asc' }
+      ]
+    },
+    {
+      id: 'builtin-recent',
+      name: 'Neuzugänge',
+      type: 'rules',
+      builtin: true,
+      description: 'Zuletzt hinzugefügte Medien zuerst',
+      groupBy: 'none',
+      criteria: [
+        { field: 'addedAt', direction: 'desc' }
+      ]
+    }
+  ];
+}
+
+export function createEmptyCatalog() {
+  const now = new Date().toISOString();
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    updatedAt: now,
+    revision: 1,
+    items: [],
+    shelf: {
+      sections: [
+        { id: 'sec-1', name: 'Fach 1 – Vinyl', itemIds: [] },
+        { id: 'sec-2', name: 'Fach 2 – CDs', itemIds: [] }
+      ]
+    },
+    sortings: getDefaultSortings(),
+    activeSortingId: 'builtin-shelf'
+  };
+}
+
+export function normalizeItem(raw = {}) {
+  const now = new Date().toISOString();
+  const parsedYear = raw.year !== null && raw.year !== undefined && raw.year !== ''
+    ? parseInt(raw.year, 10)
+    : null;
+  const parsedRating = raw.rating !== null && raw.rating !== undefined && raw.rating !== ''
+    ? Math.max(0, Math.min(5, parseInt(raw.rating, 10)))
+    : 0;
+
+  return {
+    id: String(raw.id || generateId('med')),
+    artist: String(raw.artist || '').trim() || 'Unbekannter Interpret',
+    title: String(raw.title || '').trim() || 'Unbekanntes Album',
+    format: FORMAT_OPTIONS.includes(raw.format) ? raw.format : 'Vinyl',
+    year: Number.isFinite(parsedYear) ? parsedYear : null,
+    genre: String(raw.genre || '').trim() || 'Sonstiges',
+    subgenres: Array.isArray(raw.subgenres)
+      ? raw.subgenres.map((s) => String(s).trim()).filter(Boolean)
+      : (typeof raw.subgenres === 'string'
+        ? raw.subgenres.split(',').map((s) => s.trim()).filter(Boolean)
+        : []),
+    label: String(raw.label || '').trim(),
+    catalogNumber: String(raw.catalogNumber || '').trim(),
+    condition: String(raw.condition || '').trim(),
+    rating: Number.isFinite(parsedRating) ? parsedRating : 0,
+    notes: String(raw.notes || '').trim(),
+    tags: Array.isArray(raw.tags)
+      ? raw.tags.map((t) => String(t).trim()).filter(Boolean)
+      : (typeof raw.tags === 'string'
+        ? raw.tags.split(',').map((t) => t.trim()).filter(Boolean)
+        : []),
+    coverUrl: String(raw.coverUrl || '').trim(),
+    coverDriveFileId: raw.coverDriveFileId ? String(raw.coverDriveFileId) : null,
+    hasLocalCover: Boolean(raw.hasLocalCover),
+    addedAt: raw.addedAt || now,
+    updatedAt: raw.updatedAt || now
+  };
+}
+
+export function migrateCatalog(raw) {
+  if (!raw) return createEmptyCatalog();
+
+  // Support plain array export (v0 / simple list)
+  let source = Array.isArray(raw) ? { items: raw } : { ...raw };
+  const items = Array.isArray(source.items) ? source.items.map(normalizeItem) : [];
+  const validIds = new Set(items.map((i) => i.id));
+
+  // Normalize shelf sections & strip stale/duplicate IDs
+  const seenInShelf = new Set();
+  let sections = [];
+  if (source.shelf && Array.isArray(source.shelf.sections) && source.shelf.sections.length > 0) {
+    sections = source.shelf.sections.map((sec, idx) => {
+      const cleanIds = [];
+      for (const id of (Array.isArray(sec.itemIds) ? sec.itemIds : [])) {
+        if (validIds.has(id) && !seenInShelf.has(id)) {
+          seenInShelf.add(id);
+          cleanIds.push(id);
+        }
+      }
+      return {
+        id: String(sec.id || generateId(`sec${idx + 1}`)),
+        name: String(sec.name || `Fach ${idx + 1}`).trim(),
+        itemIds: cleanIds
+      };
+    });
+  } else {
+    sections = [
+      { id: 'sec-1', name: 'Fach 1 – Vinyl', itemIds: items.filter((i) => i.format === 'Vinyl').map((i) => i.id) },
+      { id: 'sec-2', name: 'Fach 2 – CDs', itemIds: items.filter((i) => i.format !== 'Vinyl').map((i) => i.id) }
+    ];
+  }
+
+  // Merge builtin sortings with user-saved sortings
+  const defaults = getDefaultSortings();
+  const defaultIds = new Set(defaults.map((s) => s.id));
+  const customSortings = Array.isArray(source.sortings)
+    ? source.sortings
+        .filter((s) => s && s.id && !defaultIds.has(s.id))
+        .map((s) => {
+          if (s.type === 'ai') {
+            return {
+              id: String(s.id),
+              name: String(s.name || 'KI-Sortierung').trim(),
+              type: 'ai',
+              builtin: false,
+              description: String(s.description || '').trim(),
+              prompt: String(s.prompt || '').trim(),
+              createdAt: s.createdAt || new Date().toISOString(),
+              groups: Array.isArray(s.groups)
+                ? s.groups.map((g, i) => ({
+                    id: String(g.id || `g-${i}`),
+                    title: String(g.title || `Gruppe ${i + 1}`).trim(),
+                    rationale: String(g.rationale || '').trim(),
+                    itemIds: Array.isArray(g.itemIds) ? g.itemIds.filter((id) => validIds.has(id)) : []
+                  }))
+                : []
+            };
+          }
+          return {
+            id: String(s.id),
+            name: String(s.name || 'Eigene Sortierung').trim(),
+            type: 'rules',
+            builtin: false,
+            description: String(s.description || '').trim(),
+            groupBy: GROUP_BY_LABELS[s.groupBy] ? s.groupBy : 'none',
+            criteria: Array.isArray(s.criteria) && s.criteria.length > 0
+              ? s.criteria
+                  .filter((c) => c && SORT_FIELD_LABELS[c.field])
+                  .slice(0, 3)
+                  .map((c) => ({
+                    field: c.field,
+                    direction: c.direction === 'desc' ? 'desc' : 'asc'
+                  }))
+              : [{ field: 'artist', direction: 'asc' }]
+          };
+        })
+    : [];
+
+  const sortings = [...defaults, ...customSortings];
+  const activeSortingId = sortings.some((s) => s.id === source.activeSortingId)
+    ? source.activeSortingId
+    : 'builtin-shelf';
+
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    updatedAt: source.updatedAt || new Date().toISOString(),
+    revision: Number.isFinite(source.revision) ? source.revision : 1,
+    items,
+    shelf: { sections },
+    sortings,
+    activeSortingId
+  };
+}
+
+export function createDemoCatalog() {
+  const catalog = createEmptyCatalog();
+  const now = Date.now();
+  const demos = [
+    {
+      id: 'demo-1',
+      artist: 'Kendrick Lamar',
+      title: 'To Pimp a Butterfly',
+      format: 'Vinyl',
+      year: 2015,
+      genre: 'Hip-Hop',
+      subgenres: ['Jazz Rap', 'Conscious Hip-Hop'],
+      label: 'Top Dawg Entertainment',
+      condition: 'NM (Near Mint)',
+      rating: 5,
+      notes: '2LP Gatefold Pressung',
+      tags: ['Favorit', 'Abend'],
+      addedAt: new Date(now - 86400000 * 6).toISOString()
+    },
+    {
+      id: 'demo-2',
+      artist: 'System of a Down',
+      title: 'Toxicity',
+      format: 'CD',
+      year: 2001,
+      genre: 'Rock / Metal',
+      subgenres: ['Alternative Metal'],
+      label: 'American Recordings',
+      condition: 'VG+ (Very Good+)',
+      rating: 5,
+      notes: 'Erstauflage Jewelcase',
+      tags: ['Klassiker', 'Energie'],
+      addedAt: new Date(now - 86400000 * 5).toISOString()
+    },
+    {
+      id: 'demo-3',
+      artist: 'Ólafur Arnalds',
+      title: 're:member',
+      format: 'Vinyl',
+      year: 2018,
+      genre: 'Neoklassik / Ambient',
+      subgenres: ['Modern Classical', 'Electronic'],
+      label: 'Mercury KX',
+      condition: 'M (Mint)',
+      rating: 5,
+      notes: '180g Pressung, extrem sauberer Klang',
+      tags: ['Entspannung', 'Fokus'],
+      addedAt: new Date(now - 86400000 * 4).toISOString()
+    },
+    {
+      id: 'demo-4',
+      artist: 'Christian Löffler',
+      title: 'Mare',
+      format: 'Vinyl',
+      year: 2016,
+      genre: 'Electronic',
+      subgenres: ['Melodic Techno', 'Deep House'],
+      label: 'Ki Records',
+      condition: 'NM (Near Mint)',
+      rating: 4,
+      notes: '2LP inkl. Artwork-Beilage',
+      tags: ['Abend', 'Atmosphäre'],
+      addedAt: new Date(now - 86400000 * 3).toISOString()
+    },
+    {
+      id: 'demo-5',
+      artist: 'Miles Davis',
+      title: 'Kind of Blue',
+      format: 'Vinyl',
+      year: 1959,
+      genre: 'Jazz',
+      subgenres: ['Modal Jazz'],
+      label: 'Columbia',
+      condition: 'NM (Near Mint)',
+      rating: 5,
+      notes: 'Reissue 180g Mono',
+      tags: ['Klassiker', 'Abend'],
+      addedAt: new Date(now - 86400000 * 2).toISOString()
+    },
+    {
+      id: 'demo-6',
+      artist: 'Daft Punk',
+      title: 'Random Access Memories',
+      format: 'CD',
+      year: 2013,
+      genre: 'Electronic',
+      subgenres: ['Disco', 'Funk'],
+      label: 'Columbia',
+      condition: 'NM (Near Mint)',
+      rating: 5,
+      notes: 'Digipak mit Booklet',
+      tags: ['Favorit'],
+      addedAt: new Date(now - 86400000 * 1).toISOString()
+    }
+  ].map(normalizeItem);
+
+  catalog.items = demos;
+  catalog.shelf.sections = [
+    { id: 'sec-1', name: 'Fach 1 – Vinyl (Wohnzimmer links)', itemIds: ['demo-1', 'demo-3', 'demo-4', 'demo-5'] },
+    { id: 'sec-2', name: 'Fach 2 – CDs (Sideboard)', itemIds: ['demo-2', 'demo-6'] }
+  ];
+  return catalog;
+}

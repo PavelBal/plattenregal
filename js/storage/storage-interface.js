@@ -1,0 +1,82 @@
+import { migrateCatalog } from '../schema.js';
+
+const CATALOG_KEY = 'plattenregal_catalog_v2';
+const SETTINGS_KEY = 'plattenregal_settings_v1';
+const COVER_CACHE_NAME = 'plattenregal-covers-v1';
+
+export const DEFAULT_SETTINGS = {
+  googleClientId: '',
+  geminiApiKey: '',
+  geminiModel: 'gemini-2.5-flash',
+  autoSync: true,
+  driveFileId: null,
+  driveFolderId: null,
+  driveCoversFolderId: null,
+  lastRemoteModifiedTime: null,
+  theme: 'dark',
+  viewMode: 'grid'
+};
+
+export class LocalStorageAdapter {
+  loadCatalog() {
+    try {
+      const raw = localStorage.getItem(CATALOG_KEY);
+      if (!raw) return null;
+      return migrateCatalog(JSON.parse(raw));
+    } catch (err) {
+      console.error('Fehler beim Laden des lokalen Katalogs:', err);
+      return null;
+    }
+  }
+
+  saveCatalog(catalog) {
+    localStorage.setItem(CATALOG_KEY, JSON.stringify(catalog));
+  }
+
+  clearCatalog() {
+    localStorage.removeItem(CATALOG_KEY);
+  }
+
+  loadSettings() {
+    try {
+      const raw = localStorage.getItem(SETTINGS_KEY);
+      if (!raw) return { ...DEFAULT_SETTINGS };
+      return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    } catch {
+      return { ...DEFAULT_SETTINGS };
+    }
+  }
+
+  saveSettings(settings) {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  }
+
+  // Local binary cover storage using Browser Cache API (avoids 5MB localStorage limit)
+  _coverCacheUrl(itemId) {
+    return new URL(`./_local_covers/${encodeURIComponent(itemId)}.jpg`, window.location.href).href;
+  }
+
+  async saveCoverBlob(itemId, blob) {
+    if (!('caches' in window)) return false;
+    const cache = await caches.open(COVER_CACHE_NAME);
+    const resp = new Response(blob, {
+      headers: { 'Content-Type': blob.type || 'image/jpeg' }
+    });
+    await cache.put(this._coverCacheUrl(itemId), resp);
+    return true;
+  }
+
+  async getCoverBlob(itemId) {
+    if (!('caches' in window)) return null;
+    const cache = await caches.open(COVER_CACHE_NAME);
+    const resp = await cache.match(this._coverCacheUrl(itemId));
+    if (!resp) return null;
+    return await resp.blob();
+  }
+
+  async deleteCoverBlob(itemId) {
+    if (!('caches' in window)) return;
+    const cache = await caches.open(COVER_CACHE_NAME);
+    await cache.delete(this._coverCacheUrl(itemId));
+  }
+}

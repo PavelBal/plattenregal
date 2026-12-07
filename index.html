@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="de" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Plattenregal – CD &amp; Vinyl Katalog</title>
+  <meta name="theme-color" content="#18181b" />
+  <meta name="description" content="Persönlicher Musik-Katalog für CDs und Schallplatten mit Foto-Erkennung, KI-Sortierung und Google-Drive-Sync." />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+  <link rel="stylesheet" href="./css/styles.css" />
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand">
+        <img src="./icons/icon.svg" alt="" class="brand-icon" width="32" height="32" />
+        <div>
+          <h1 class="brand-title">Plattenregal</h1>
+          <span class="brand-sub" id="catalog-stats">0 Medien</span>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <button type="button" id="btn-sync-status" class="sync-pill sync-local" title="Synchronisierungsstatus">
+          <span class="sync-dot"></span>
+          <span id="sync-status-label">Lokal</span>
+        </button>
+        <button type="button" id="btn-add-media" class="btn btn-primary">
+          <span aria-hidden="true">+</span> Medium
+        </button>
+        <button type="button" id="btn-open-settings" class="btn btn-icon" title="Einstellungen &amp; Google Drive" aria-label="Einstellungen">
+          ⚙
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="app-main">
+    <!-- Sortings Bar -->
+    <section class="toolbar-section" aria-label="Sortierungen">
+      <div class="sortings-row">
+        <div id="sortings-pills" class="pills-scroll"></div>
+        <div class="sortings-actions">
+          <button type="button" id="btn-edit-shelf" class="btn btn-secondary btn-sm">Regal bearbeiten</button>
+          <button type="button" id="btn-manage-sortings" class="btn btn-secondary btn-sm">+ Sortierung</button>
+          <button type="button" id="btn-ai-sort" class="btn btn-accent btn-sm">✦ KI-Sortierung</button>
+        </div>
+      </div>
+      <p id="active-sorting-desc" class="sorting-desc"></p>
+    </section>
+
+    <!-- Search & Filter Bar -->
+    <section class="filter-bar" aria-label="Suche und Filter">
+      <div class="search-wrap">
+        <input type="search" id="search-input" class="input" placeholder="Suche nach Interpret, Album, Genre, Label, Notizen…" autocomplete="off" />
+      </div>
+      <div class="filter-controls">
+        <div class="format-chips" id="format-chips">
+          <button type="button" class="chip active" data-format="all">Alle</button>
+          <button type="button" class="chip" data-format="Vinyl">Vinyl</button>
+          <button type="button" class="chip" data-format="CD">CD</button>
+          <button type="button" class="chip" data-format="Kassette">Kassette</button>
+          <button type="button" class="chip" data-format="Sonstiges">Sonstiges</button>
+        </div>
+        <select id="genre-filter" class="select select-sm" aria-label="Nach Genre filtern">
+          <option value="all">Alle Genres</option>
+        </select>
+        <div class="view-toggle" role="group" aria-label="Ansicht wechseln">
+          <button type="button" id="btn-view-grid" class="btn btn-sm active" title="Kachelansicht">▦</button>
+          <button type="button" id="btn-view-list" class="btn btn-sm" title="Listenansicht">☰</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Main Catalog Output -->
+    <section id="catalog-root" class="catalog-root" aria-live="polite"></section>
+  </main>
+
+  <!-- 1. Media Add / Edit Modal -->
+  <dialog id="media-modal" class="modal modal-lg">
+    <form id="media-form" method="dialog" class="modal-card">
+      <div class="modal-header">
+        <h2 id="media-modal-title">Neues Medium hinzufügen</h2>
+        <button type="button" class="btn btn-icon modal-close" data-close-modal="media-modal" aria-label="Schließen">✕</button>
+      </div>
+
+      <div class="modal-body media-modal-grid">
+        <!-- Left column: Photo & Cover -->
+        <div class="cover-column">
+          <div class="cover-preview-box" id="media-cover-preview">
+            <div class="cover-placeholder">Kein Cover</div>
+          </div>
+
+          <div class="cover-buttons">
+            <label class="btn btn-secondary btn-block file-btn">
+              📷 Foto aufnehmen / wählen
+              <input type="file" id="media-photo-input" accept="image/*" capture="environment" hidden />
+            </label>
+            <button type="button" id="btn-ai-analyze" class="btn btn-accent btn-block" disabled>
+              ✦ Mit KI aus Foto erkennen
+            </button>
+            <button type="button" id="btn-search-cover" class="btn btn-secondary btn-block">
+              🔎 Offizielles Cover suchen
+            </button>
+            <button type="button" id="btn-remove-cover" class="btn btn-ghost btn-sm btn-block" hidden>
+              Cover entfernen
+            </button>
+          </div>
+          <p id="media-ai-status" class="hint-text"></p>
+          <div id="cover-search-results" class="cover-results" hidden></div>
+        </div>
+
+        <!-- Right column: Metadata -->
+        <div class="fields-column">
+          <input type="hidden" id="field-id" />
+
+          <div class="form-row">
+            <label class="field">
+              <span>Interpret *</span>
+              <input type="text" id="field-artist" class="input" required placeholder="z. B. Kendrick Lamar" />
+            </label>
+            <label class="field">
+              <span>Albumtitel *</span>
+              <input type="text" id="field-title" class="input" required placeholder="z. B. To Pimp a Butterfly" />
+            </label>
+          </div>
+
+          <div class="form-row form-row-3">
+            <label class="field">
+              <span>Format</span>
+              <select id="field-format" class="select">
+                <option value="Vinyl">Vinyl</option>
+                <option value="CD">CD</option>
+                <option value="Kassette">Kassette</option>
+                <option value="Sonstiges">Sonstiges</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Jahr</span>
+              <input type="number" id="field-year" class="input" min="1900" max="2099" placeholder="2015" />
+            </label>
+            <label class="field">
+              <span>Bewertung</span>
+              <select id="field-rating" class="select">
+                <option value="0">Keine</option>
+                <option value="5">★★★★★ (5)</option>
+                <option value="4">★★★★☆ (4)</option>
+                <option value="3">★★★☆☆ (3)</option>
+                <option value="2">★★☆☆☆ (2)</option>
+                <option value="1">★☆☆☆☆ (1)</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="form-row">
+            <label class="field">
+              <span>Hauptgenre</span>
+              <input type="text" id="field-genre" class="input" placeholder="z. B. Hip-Hop, Jazz, Electronic" />
+            </label>
+            <label class="field">
+              <span>Subgenres (kommagetrennt)</span>
+              <input type="text" id="field-subgenres" class="input" placeholder="z. B. Jazz Rap, Conscious" />
+            </label>
+          </div>
+
+          <div class="form-row">
+            <label class="field">
+              <span>Plattenlabel</span>
+              <input type="text" id="field-label" class="input" placeholder="z. B. Columbia" />
+            </label>
+            <label class="field">
+              <span>Katalognummer</span>
+              <input type="text" id="field-catalog-number" class="input" placeholder="z. B. MOVLP123" />
+            </label>
+          </div>
+
+          <div class="form-row">
+            <label class="field">
+              <span>Zustand</span>
+              <select id="field-condition" class="select">
+                <option value="">– Keine Angabe –</option>
+                <option value="M (Mint)">M (Mint)</option>
+                <option value="NM (Near Mint)">NM (Near Mint)</option>
+                <option value="VG+ (Very Good+)">VG+ (Very Good+)</option>
+                <option value="VG (Very Good)">VG (Very Good)</option>
+                <option value="G (Good)">G (Good)</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Regalfach („Mein Regal“)</span>
+              <select id="field-shelf-section" class="select"></select>
+            </label>
+          </div>
+
+          <label class="field">
+            <span>Tags (kommagetrennt)</span>
+            <input type="text" id="field-tags" class="input" placeholder="z. B. Favorit, Abend, 180g" />
+          </label>
+
+          <label class="field">
+            <span>Notizen</span>
+            <textarea id="field-notes" class="textarea" rows="3" placeholder="Pressung, Besonderheiten, Erinnerungen…"></textarea>
+          </label>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" id="btn-delete-media" class="btn btn-danger" hidden>Löschen</button>
+        <div class="spacer"></div>
+        <button type="button" class="btn btn-ghost" data-close-modal="media-modal">Abbrechen</button>
+        <button type="submit" id="btn-save-media" class="btn btn-primary">Speichern</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 2. "Mein Regal" Shelf Editor Modal -->
+  <dialog id="shelf-modal" class="modal modal-lg">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>Mein Regal bearbeiten</h2>
+        <button type="button" class="btn btn-icon modal-close" data-close-modal="shelf-modal" aria-label="Schließen">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="shelf-toolbar">
+          <div class="shelf-add-section">
+            <input type="text" id="new-section-name" class="input" placeholder="Neues Fach (z. B. Fach 3 – Jazz &amp; Soul)" />
+            <button type="button" id="btn-add-section" class="btn btn-secondary">+ Fach anlegen</button>
+          </div>
+
+          <div class="shelf-adopt-box">
+            <select id="adopt-sorting-select" class="select select-sm" aria-label="Sortierung ins Regal übernehmen"></select>
+            <button type="button" id="btn-adopt-sorting" class="btn btn-secondary btn-sm">Ins Regal übernehmen</button>
+          </div>
+        </div>
+
+        <p class="hint-text">Ziehe Medien per Drag &amp; Drop an die gewünschte Position oder nutze auf Smartphone/Tablet die Pfeile und das Fach-Menü.</p>
+
+        <div id="shelf-editor-sections" class="shelf-editor-list"></div>
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" class="btn btn-primary" data-close-modal="shelf-modal">Fertig</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 3. Custom Sortings Manager Modal -->
+  <dialog id="sort-modal" class="modal modal-md">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>Sortierungen verwalten</h2>
+        <button type="button" class="btn btn-icon modal-close" data-close-modal="sort-modal" aria-label="Schließen">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <form id="custom-sort-form" class="card-inset">
+          <h3 id="sort-form-heading">Neue Regel-Sortierung erstellen</h3>
+          <input type="hidden" id="sort-edit-id" />
+
+          <div class="form-row">
+            <label class="field">
+              <span>Name *</span>
+              <input type="text" id="sort-name" class="input" required placeholder="z. B. Chronologisch nach Format" />
+            </label>
+            <label class="field">
+              <span>Gruppierung</span>
+              <select id="sort-group-by" class="select">
+                <option value="none">Keine Gruppierung</option>
+                <option value="genre">Nach Genre</option>
+                <option value="format">Nach Format (Vinyl/CD)</option>
+                <option value="decade">Nach Jahrzehnt</option>
+                <option value="artistLetter">Nach Anfangsbuchstabe</option>
+                <option value="rating">Nach Bewertung</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="criteria-grid">
+            <label class="field">
+              <span>1. Sortieren nach</span>
+              <div class="inline-pair">
+                <select id="sort-c1-field" class="select"></select>
+                <select id="sort-c1-dir" class="select select-dir">
+                  <option value="asc">Aufsteigend (A–Z / Alt→Neu)</option>
+                  <option value="desc">Absteigend (Z–A / Neu→Alt)</option>
+                </select>
+              </div>
+            </label>
+
+            <label class="field">
+              <span>2. Dann nach (optional)</span>
+              <div class="inline-pair">
+                <select id="sort-c2-field" class="select"></select>
+                <select id="sort-c2-dir" class="select select-dir">
+                  <option value="asc">Aufsteigend</option>
+                  <option value="desc">Absteigend</option>
+                </select>
+              </div>
+            </label>
+
+            <label class="field">
+              <span>3. Dann nach (optional)</span>
+              <div class="inline-pair">
+                <select id="sort-c3-field" class="select"></select>
+                <select id="sort-c3-dir" class="select select-dir">
+                  <option value="asc">Aufsteigend</option>
+                  <option value="desc">Absteigend</option>
+                </select>
+              </div>
+            </label>
+          </div>
+
+          <div class="form-actions-inline">
+            <button type="submit" class="btn btn-primary btn-sm">Sortierung speichern</button>
+            <button type="button" id="btn-sort-reset" class="btn btn-ghost btn-sm" hidden>Bearbeitung abbrechen</button>
+          </div>
+        </form>
+
+        <h3 class="section-subhead">Gespeicherte eigene &amp; KI-Sortierungen</h3>
+        <div id="saved-sortings-list" class="saved-sortings-list"></div>
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" data-close-modal="sort-modal">Schließen</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 4. AI Sorting Modal -->
+  <dialog id="ai-sort-modal" class="modal modal-md">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>✦ KI-Sortiervorschlag</h2>
+        <button type="button" class="btn btn-icon modal-close" data-close-modal="ai-sort-modal" aria-label="Schließen">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <p class="hint-text">Lass Gemini eine neue Gruppierung für deine Sammlung vorschlagen. Du kannst den Vorschlag als eigene Sortierung abspeichern oder direkt in „Mein Regal“ übernehmen.</p>
+
+        <div class="preset-chips" id="ai-presets">
+          <button type="button" class="chip" data-prompt="Gruppiere nach Stimmung und Tageszeit (z. B. Fokus, entspannter Abend, Energie)">Stimmung &amp; Tageszeit</button>
+          <button type="button" class="chip" data-prompt="Strukturiere die Sammlung für 4 physische Regalfächer nach klanglicher Verwandtschaft">4 Regalfächer (Klangwelt)</button>
+          <button type="button" class="chip" data-prompt="Trenne Vinyl und CDs und gruppiere innerhalb sinnvoll nach Stilrichtungen und Epochen">Vinyl/CD + Epochen</button>
+          <button type="button" class="chip" data-prompt="Erstelle eine musikgeschichtliche Reise von ältesten Einflüssen zu modernen Sounds">Musikgeschichte</button>
+        </div>
+
+        <label class="field">
+          <span>Dein Sortierwunsch</span>
+          <textarea id="ai-sort-prompt" class="textarea" rows="3" placeholder="z. B. Sortiere für 3 Regalfächer nach Stimmung…"></textarea>
+        </label>
+
+        <div class="form-actions-inline">
+          <button type="button" id="btn-run-ai-sort" class="btn btn-accent">✦ Vorschlag generieren</button>
+          <span id="ai-sort-status" class="hint-text"></span>
+        </div>
+
+        <div id="ai-sort-preview" class="ai-preview" hidden>
+          <div class="ai-preview-header">
+            <label class="field">
+              <span>Name zum Speichern</span>
+              <input type="text" id="ai-result-name" class="input" />
+            </label>
+            <p id="ai-result-desc" class="hint-text"></p>
+          </div>
+          <div id="ai-result-groups" class="ai-groups-list"></div>
+          <div class="form-actions-inline">
+            <button type="button" id="btn-save-ai-sort" class="btn btn-primary">Als Sortierung speichern</button>
+            <button type="button" id="btn-apply-ai-to-shelf" class="btn btn-secondary">Direkt in „Mein Regal“ übernehmen</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" data-close-modal="ai-sort-modal">Schließen</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 5. Settings & Google Drive Modal -->
+  <dialog id="settings-modal" class="modal modal-md">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>Einstellungen &amp; Datenbank</h2>
+        <button type="button" class="btn btn-icon modal-close" data-close-modal="settings-modal" aria-label="Schließen">✕</button>
+      </div>
+
+      <div class="modal-body settings-stack">
+        <!-- Google Drive -->
+        <section class="card-inset">
+          <h3>Google Drive Synchronisation</h3>
+          <p class="hint-text">Legt im eigenen Drive-Ordner <code>/Plattenregal/catalog.json</code> (plus <code>/covers/</code> für Eigenfotos) an. Die App sieht ausschließlich ihre eigenen Dateien (Scope <code>drive.file</code>).</p>
+
+          <label class="field">
+            <span>Google OAuth Client-ID (Webanwendung)</span>
+            <input type="text" id="setting-client-id" class="input" placeholder="123456789-xxxx.apps.googleusercontent.com" />
+          </label>
+
+          <label class="checkbox-row">
+            <input type="checkbox" id="setting-auto-sync" />
+            <span>Änderungen automatisch mit Google Drive synchronisieren</span>
+          </label>
+
+          <div class="form-actions-inline">
+            <button type="button" id="btn-gdrive-connect" class="btn btn-primary btn-sm">Mit Google verbinden</button>
+            <button type="button" id="btn-gdrive-sync-now" class="btn btn-secondary btn-sm" hidden>Jetzt synchronisieren</button>
+            <button type="button" id="btn-gdrive-disconnect" class="btn btn-ghost btn-sm" hidden>Trennen</button>
+          </div>
+          <p id="gdrive-status-detail" class="hint-text"></p>
+        </section>
+
+        <!-- Gemini API -->
+        <section class="card-inset">
+          <h3>Gemini KI (Foto-Erkennung &amp; Sortiervorschläge)</h3>
+          <p class="hint-text">Der API-Key bleibt ausschließlich lokal im Browser dieses Geräts gespeichert und wird niemals auf Google Drive hochgeladen.</p>
+
+          <div class="form-row">
+            <label class="field">
+              <span>Gemini API-Key</span>
+              <input type="password" id="setting-gemini-key" class="input" placeholder="AIzaSy…" autocomplete="off" />
+            </label>
+            <label class="field">
+              <span>Modell</span>
+              <input type="text" id="setting-gemini-model" class="input" list="gemini-models" value="gemini-2.5-flash" />
+              <datalist id="gemini-models">
+                <option value="gemini-2.5-flash"></option>
+                <option value="gemini-2.5-pro"></option>
+                <option value="gemini-2.5-flash-lite"></option>
+              </datalist>
+            </label>
+          </div>
+
+          <div class="form-actions-inline">
+            <button type="button" id="btn-save-settings" class="btn btn-primary btn-sm">Einstellungen speichern</button>
+            <button type="button" id="btn-test-gemini" class="btn btn-secondary btn-sm">KI-Verbindung testen</button>
+            <span id="gemini-test-result" class="hint-text"></span>
+          </div>
+        </section>
+
+        <!-- Device Setup Transfer -->
+        <section class="card-inset">
+          <h3>Geräte-Setup übertragen (Smartphone / Tablet / PC)</h3>
+          <p class="hint-text">Kopiert Client-ID, API-Key und Modell als kompakten Konfig-Code, damit du sie auf einem anderen Gerät nicht abtippen musst.</p>
+          <div class="form-actions-inline">
+            <button type="button" id="btn-copy-config-code" class="btn btn-secondary btn-sm">Konfig-Code kopieren</button>
+            <button type="button" id="btn-import-config-code" class="btn btn-secondary btn-sm">Konfig-Code einfügen</button>
+          </div>
+        </section>
+
+        <!-- Import / Export / Theme -->
+        <section class="card-inset">
+          <h3>Datenbank Export / Import &amp; Darstellung</h3>
+          <div class="form-actions-inline">
+            <button type="button" id="btn-export-json" class="btn btn-secondary btn-sm">JSON exportieren</button>
+            <button type="button" id="btn-export-md" class="btn btn-secondary btn-sm">Markdown exportieren</button>
+            <label class="btn btn-secondary btn-sm file-btn">
+              JSON importieren
+              <input type="file" id="import-json-input" accept=".json,application/json" hidden />
+            </label>
+            <button type="button" id="btn-toggle-theme" class="btn btn-ghost btn-sm">Hell / Dunkel</button>
+          </div>
+          <div class="form-actions-inline" style="margin-top: 0.75rem;">
+            <button type="button" id="btn-load-demo" class="btn btn-ghost btn-sm">Demo-Sammlung laden</button>
+            <button type="button" id="btn-clear-local" class="btn btn-danger btn-sm">Lokalen Katalog leeren</button>
+          </div>
+        </section>
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" data-close-modal="settings-modal">Schließen</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 6. Sync Conflict Modal -->
+  <dialog id="conflict-modal" class="modal modal-sm">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>Synchronisations-Konflikt</h2>
+      </div>
+      <div class="modal-body">
+        <p>Die Datei <code>catalog.json</code> auf Google Drive wurde seit dem letzten Abgleich auf einem anderen Gerät verändert.</p>
+        <div id="conflict-summary" class="card-inset"></div>
+        <p class="hint-text">Wie möchtest du fortfahren?</p>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="btn-conflict-remote" class="btn btn-secondary">Drive-Version übernehmen</button>
+        <button type="button" id="btn-conflict-local" class="btn btn-primary">Lokale Version hochladen</button>
+      </div>
+    </div>
+  </dialog>
+
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>

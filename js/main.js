@@ -1,0 +1,601 @@
+import { createEmptyCatalog, createDemoCatalog } from './schema.js';
+import { LocalStorageAdapter } from './storage/storage-interface.js';
+import { GoogleDriveAdapter, SyncConflictError } from './storage/google-drive-adapter.js';
+import { applySorting } from './core/sorting-engine.js';
+import { exportCatalogJson, exportActiveViewMarkdown, readImportedJsonFile } from './services/export-service.js';
+import { renderSortingsBar, renderGenreFilterOptions, renderCatalog, escapeHtml } from './ui/catalog-view.js';
+import { setupMediaModal } from './ui/media-modal.js';
+import { setupShelfEditor } from './ui/shelf-editor.js';
+import { setupSortManager } from './ui/sort-manager.js';
+import { setupSettingsModal } from './ui/settings-modal.js';
+
+const localStore = new LocalStorageAdapter();
+const driveAdapter = new GoogleDriveAdapter();
+
+const state = {
+  settings: localStore.loadSettings(),
+  catalog: localStore.loadCatalog() || createEmptyCatalog(),
+  filters: {
+    search: '',
+    format: 'all',
+    genre: 'all'
+  },
+  syncStatus: 'local', // local | ok | busy | warn
+  syncLabel: 'Lokal'
+};
+
+// Runtime ObjectURL cache for binary covers
+const coverObjectUrls = new Map();
+let syncDebounceTimer = null;
+let pendingConflictRemote = null;
+
+// Apply initial theme & view mode
+document.documentElement.dataset.theme = state.settings.theme || 'dark';
+driveAdapter.init(state.settings.googleClientId);
+
+// --- Toast Notifications ---
+function notify(message, type = 'info') {
+  const container = document.getElementById('toast-container');
+  const el = document.createElement('div');
+  el.className = `toast toast-${type}`;
+  el.textContent = message;
+  container.appendChild(el);
+  setTimeout(() => el.remove(), 4200);
+}
+
+// --- Sync Status Indicator ---
+function setSyncIndicator(status, label) {
+  state.syncStatus = status;
+  state.syncLabel = label;
+  const pill = document.getElementById('btn-sync-status');
+  const lbl = document.getElementById('sync-status-label');
+  pill.className = `sync-pill sync-${status}`;
+  lbl.textContent = label;
+}
+
+function updateInitialSyncBadge() {
+  if (driveAdapter.isConnected()) {
+    setSyncIndicator('ok', 'Drive aktiv');
+  } else if (state.settings.googleClientId) {
+    setSyncIndicator('local', 'Drive getrennt');
+  } else {
+    setSyncIndicator('local', 'Lokal');
+  }
+}
+
+// --- Cover Resolver (Official URL -> Local Cache -> Google Drive Private Cover) ---
+async function resolveCoverUrl(item) {
+  if (item.coverUrl) return item.coverUrl;
+  if (coverObjectUrls.has(item.id)) return coverObjectUrls.get(item.id);
+
+  // 1. Check local Browser Cache Storage
+  const localBlob = await localStore.getCoverBlob(item.id);
+  if (localBlob) {
+    const url = URL.createObjectURL(localBlob);
+    coverObjectUrls.set(item.id, url);
+    return url;
+  }
+
+  // 2. Fetch private cover from Google Drive if available & connected
+  if (item.coverDriveFileId && driveAdapter.isConnected()) {
+    try {
+      const blob = await driveAdapter.downloadCover(item.coverDriveFileId);
+      await localStore.saveCoverBlob(item.id, blob);
+      const url = URL.createObjectURL(blob);
+      coverObjectUrls.set(item.id, url);
+      return url;
+    } catch (err) {
+      console.warn(`Cover für ${item.id} konnte nicht von Drive geladen werden:`, err);
+    }
+  }
+
+  return null;
+}
+
+// --- Filtering & Rendering ---
+function getFilteredItems() {
+  const q = state.filters.search.trim().toLowerCase();
+  return state.catalog.items.filter((item) => {
+    if (state.filters.format !== 'all' && item.format !== state.filters.format) return false;
+    if (state.filters.genre !== 'all' && item.genre !== state.filters.genre) return false;
+    if (!q) return true;
+    const hay = [
+      item.artist,
+      item.title,
+      item.genre,
+      item.label,
+      item.catalogNumber,
+      item.notes,
+      ...(item.subgenres || []),
+      ...(item.tags || []),
+      String(item.year || '')
+    ]
+      .join(' ')
+      .toLowerCase();
+    return hay.includes(q);
+  });
+}
+
+function getActiveSorting() {
+  return (
+    state.catalog.sortings.find((s) => s.id === state.catalog.activeSortingId) ||
+    state.catalog.sortings[0]
+  );
+}
+
+function renderAll() {
+  const activeSorting = getActiveSorting();
+  const filtered = getFilteredItems();
+  const isFiltered =
+    Boolean(state.filters.search.trim()) ||
+    state.filters.format !== 'all' ||
+    state.filters.genre !== 'all';
+
+  renderSortingsBar({
+    catalog: state.catalog,
+    onSelectSorting: (sortId) => {
+      state.catalog.activeSortingId = sortId;
+      persistCatalog({ triggerSync: true });
+      renderAll();
+    }
+  });
+
+  renderGenreFilterOptions(state.catalog.items, state.filters.genre);
+
+  const groups = applySorting(state.catalog, activeSorting, filtered);
+  renderCatalog({
+    catalog: state.catalog,
+    groups,
+    viewMode: state.settings.viewMode || 'grid',
+    isFiltered,
+    resolveCoverUrl,
+    onOpenItem: (id) => mediaModal.open(id),
+    onOpenAdd: () => mediaModal.open(null),
+    onLoadDemo: loadDemoData,
+    onOpenShelfEditor: () => shelfEditor.open()
+  });
+
+  // Update view toggle active buttons
+  document.getElementById('btn-view-grid').classList.toggle('active', state.settings.viewMode !== 'list');
+  document.getElementById('btn-view-list').classList.toggle('active', state.settings.viewMode === 'list');
+}
+
+// --- Persistence & Google Drive Sync ---
+function persistCatalog({ triggerSync = true } = {}) {
+  state.catalog.updatedAt = new Date().toISOString();
+  state.catalog.revision = (state.catalog.revision || 0) + 1;
+  localStore.saveCatalog(state.catalog);
+
+  if (triggerSync && state.settings.autoSync && driveAdapter.isConnected()) {
+    clearTimeout(syncDebounceTimer);
+    setSyncIndicator('busy', 'Synchronisiere…');
+    syncDebounceTimer = setTimeout(() => {
+      pushToDrive({ silent: true });
+    }, 1400);
+  }
+}
+
+function updateSettings(patch) {
+  state.settings = { ...state.settings, ...patch };
+  localStore.saveSettings(state.settings);
+  driveAdapter.init(state.settings.googleClientId);
+  updateInitialSyncBadge();
+}
+
+async function uploadMissingLocalCovers() {
+  if (!driveAdapter.isConnected()) return;
+  let changed = false;
+  for (const item of state.catalog.items) {
+    if (!item.coverUrl && item.hasLocalCover && !item.coverDriveFileId) {
+      const blob = await localStore.getCoverBlob(item.id);
+      if (blob) {
+        try {
+          const driveId = await driveAdapter.uploadCover(item.id, blob, { cached: state.settings });
+          item.coverDriveFileId = driveId;
+          changed = true;
+        } catch (err) {
+          console.warn('Eigenfoto konnte nicht auf Drive hochgeladen werden:', err);
+        }
+      }
+    }
+  }
+  if (changed) {
+    localStore.saveCatalog(state.catalog);
+  }
+}
+
+async function pushToDrive({ force = false, silent = false } = {}) {
+  if (!driveAdapter.isConnected()) {
+    if (!silent) notify('Bitte zuerst mit Google Drive verbinden.', 'error');
+    return;
+  }
+  setSyncIndicator('busy', 'Synchronisiere…');
+  try {
+    await uploadMissingLocalCovers();
+    const res = await driveAdapter.pushCatalog(state.catalog, {
+      cached: state.settings,
+      force
+    });
+    updateSettings({
+      driveFileId: res.fileId,
+      driveFolderId: res.folderId,
+      driveCoversFolderId: res.coversFolderId,
+      lastRemoteModifiedTime: res.modifiedTime
+    });
+    setSyncIndicator('ok', 'Synchronisiert');
+    if (!silent) notify('Katalog auf Google Drive gespeichert.', 'success');
+  } catch (err) {
+    if (err instanceof SyncConflictError) {
+      setSyncIndicator('warn', 'Konflikt');
+      openConflictModal(err.remotePayload);
+      return;
+    }
+    if (err.message === 'AUTH_EXPIRED') {
+      setSyncIndicator('warn', 'Sitzung abgelaufen');
+      notify('Google-Sitzung abgelaufen. Bitte kurz neu verbinden.', 'error');
+      return;
+    }
+    setSyncIndicator('warn', 'Sync-Fehler');
+    notify(err.message, 'error');
+  }
+}
+
+async function pullOrInitDrive({ interactive = false } = {}) {
+  setSyncIndicator('busy', 'Prüfe Drive…');
+  try {
+    const remote = await driveAdapter.pullCatalog(state.settings);
+    updateSettings({
+      driveFolderId: remote.folderId,
+      driveCoversFolderId: remote.coversFolderId,
+      driveFileId: remote.fileId,
+      lastRemoteModifiedTime: remote.modifiedTime
+    });
+
+    if (!remote.exists) {
+      // First connection: push current local catalog to Drive
+      await pushToDrive({ force: true, silent: true });
+      notify('Ordner /Plattenregal/catalog.json auf Google Drive angelegt.', 'success');
+      return;
+    }
+
+    const localHasItems = state.catalog.items.length > 0;
+    const remoteHasItems = remote.catalog.items.length > 0;
+
+    if (!localHasItems && remoteHasItems) {
+      state.catalog = remote.catalog;
+      localStore.saveCatalog(state.catalog);
+      renderAll();
+      setSyncIndicator('ok', 'Synchronisiert');
+      notify(`${remote.catalog.items.length} Medien von Google Drive geladen.`, 'success');
+      return;
+    }
+
+    if (remote.catalog.updatedAt !== state.catalog.updatedAt && localHasItems && remoteHasItems) {
+      if (interactive) {
+        openConflictModal(remote);
+        setSyncIndicator('warn', 'Abgleich nötig');
+      } else {
+        await pushToDrive({ force: false, silent: true });
+      }
+      return;
+    }
+
+    // Same timestamp or remote empty
+    if (remoteHasItems) {
+      state.catalog = remote.catalog;
+      localStore.saveCatalog(state.catalog);
+      renderAll();
+    } else if (localHasItems) {
+      await pushToDrive({ force: true, silent: true });
+    }
+    setSyncIndicator('ok', 'Synchronisiert');
+  } catch (err) {
+    setSyncIndicator('warn', 'Sync-Fehler');
+    notify(err.message, 'error');
+  }
+}
+
+function openConflictModal(remotePayload) {
+  pendingConflictRemote = remotePayload;
+  const dialog = document.getElementById('conflict-modal');
+  const summary = document.getElementById('conflict-summary');
+  const localDate = new Date(state.catalog.updatedAt).toLocaleString('de-DE');
+  const remoteDate = new Date(remotePayload.catalog.updatedAt).toLocaleString('de-DE');
+
+  summary.innerHTML = `
+    <div><strong>Lokal:</strong> ${state.catalog.items.length} Medien (Stand: ${escapeHtml(localDate)})</div>
+    <div><strong>Google Drive:</strong> ${remotePayload.catalog.items.length} Medien (Stand: ${escapeHtml(remoteDate)})</div>
+  `;
+  dialog.showModal();
+}
+
+document.getElementById('btn-conflict-remote').addEventListener('click', () => {
+  if (!pendingConflictRemote) return;
+  state.catalog = pendingConflictRemote.catalog;
+  localStore.saveCatalog(state.catalog);
+  updateSettings({
+    driveFileId: pendingConflictRemote.fileId,
+    driveFolderId: pendingConflictRemote.folderId,
+    driveCoversFolderId: pendingConflictRemote.coversFolderId,
+    lastRemoteModifiedTime: pendingConflictRemote.modifiedTime
+  });
+  pendingConflictRemote = null;
+  document.getElementById('conflict-modal').close();
+  setSyncIndicator('ok', 'Synchronisiert');
+  renderAll();
+  notify('Google-Drive-Version übernommen.', 'success');
+});
+
+document.getElementById('btn-conflict-local').addEventListener('click', async () => {
+  document.getElementById('conflict-modal').close();
+  pendingConflictRemote = null;
+  await pushToDrive({ force: true, silent: false });
+});
+
+function loadDemoData() {
+  if (state.catalog.items.length > 0 && !confirm('Demo-Sammlung laden? Aktuelle Einträge werden ersetzt.')) {
+    return;
+  }
+  state.catalog = createDemoCatalog();
+  persistCatalog({ triggerSync: true });
+  renderAll();
+  notify('Demo-Sammlung geladen.', 'success');
+}
+
+// --- Initialize Modals ---
+const mediaModal = setupMediaModal({
+  getState: () => ({ catalog: state.catalog, settings: state.settings }),
+  resolveCoverUrl,
+  notify,
+  onSaveItem: async ({ item, isNew, targetShelfSectionId, pendingPhotoBlob, previousDriveCoverId, removedCover }) => {
+    // Handle local photo storage
+    if (pendingPhotoBlob) {
+      await localStore.saveCoverBlob(item.id, pendingPhotoBlob);
+      if (coverObjectUrls.has(item.id)) {
+        URL.revokeObjectURL(coverObjectUrls.get(item.id));
+        coverObjectUrls.delete(item.id);
+      }
+      // Drop the old Drive file ID until the new photo is actually uploaded; otherwise an
+      // offline save would keep pointing at the stale Drive photo and never re-upload it.
+      // uploadMissingLocalCovers() later finds the existing <id>.jpg by name and overwrites it.
+      item.coverDriveFileId = null;
+      if (driveAdapter.isConnected()) {
+        try {
+          item.coverDriveFileId = await driveAdapter.uploadCover(item.id, pendingPhotoBlob, {
+            cached: state.settings,
+            existingDriveFileId: previousDriveCoverId
+          });
+        } catch (err) {
+          console.warn('Cover-Upload auf Drive verzögert:', err);
+        }
+      }
+    } else if (removedCover) {
+      await localStore.deleteCoverBlob(item.id);
+      if (coverObjectUrls.has(item.id)) {
+        URL.revokeObjectURL(coverObjectUrls.get(item.id));
+        coverObjectUrls.delete(item.id);
+      }
+      if (previousDriveCoverId && driveAdapter.isConnected()) {
+        driveAdapter.deleteCover(previousDriveCoverId);
+      }
+    }
+
+    if (isNew) {
+      state.catalog.items.push(item);
+    } else {
+      const idx = state.catalog.items.findIndex((i) => i.id === item.id);
+      if (idx !== -1) state.catalog.items[idx] = item;
+    }
+
+    // Update shelf placement
+    state.catalog.shelf.sections.forEach((sec) => {
+      sec.itemIds = sec.itemIds.filter((id) => id !== item.id);
+    });
+    if (targetShelfSectionId) {
+      const sec = state.catalog.shelf.sections.find((s) => s.id === targetShelfSectionId);
+      if (sec) sec.itemIds.push(item.id);
+    }
+
+    persistCatalog({ triggerSync: true });
+    renderAll();
+    notify(isNew ? 'Medium hinzugefügt.' : 'Änderungen gespeichert.', 'success');
+  },
+  onDeleteItem: async (id) => {
+    const existing = state.catalog.items.find((i) => i.id === id);
+    state.catalog.items = state.catalog.items.filter((i) => i.id !== id);
+    state.catalog.shelf.sections.forEach((sec) => {
+      sec.itemIds = sec.itemIds.filter((x) => x !== id);
+    });
+    state.catalog.sortings.forEach((s) => {
+      if (s.type === 'ai' && Array.isArray(s.groups)) {
+        s.groups.forEach((g) => {
+          g.itemIds = g.itemIds.filter((x) => x !== id);
+        });
+      }
+    });
+    await localStore.deleteCoverBlob(id);
+    if (existing?.coverDriveFileId && driveAdapter.isConnected()) {
+      driveAdapter.deleteCover(existing.coverDriveFileId);
+    }
+    persistCatalog({ triggerSync: true });
+    renderAll();
+    notify('Medium gelöscht.');
+  }
+});
+
+const shelfEditor = setupShelfEditor({
+  getState: () => ({ catalog: state.catalog }),
+  notify,
+  onUpdateShelf: (newSections) => {
+    state.catalog.shelf.sections = newSections;
+    persistCatalog({ triggerSync: true });
+    renderAll();
+  }
+});
+
+const sortManager = setupSortManager({
+  getState: () => ({ catalog: state.catalog, settings: state.settings }),
+  notify,
+  onSaveSorting: (sorting, activate) => {
+    const idx = state.catalog.sortings.findIndex((s) => s.id === sorting.id);
+    if (idx !== -1) {
+      state.catalog.sortings[idx] = sorting;
+    } else {
+      state.catalog.sortings.push(sorting);
+    }
+    if (activate) state.catalog.activeSortingId = sorting.id;
+    persistCatalog({ triggerSync: true });
+    renderAll();
+  },
+  onDeleteSorting: (id) => {
+    state.catalog.sortings = state.catalog.sortings.filter((s) => s.id !== id || s.builtin);
+    if (state.catalog.activeSortingId === id) {
+      state.catalog.activeSortingId = 'builtin-shelf';
+    }
+    persistCatalog({ triggerSync: true });
+    renderAll();
+  },
+  onSelectSorting: (id) => {
+    state.catalog.activeSortingId = id;
+    persistCatalog({ triggerSync: true });
+    renderAll();
+  },
+  onUpdateShelf: (newSections) => {
+    state.catalog.shelf.sections = newSections;
+    persistCatalog({ triggerSync: true });
+    renderAll();
+  }
+});
+
+const settingsModal = setupSettingsModal({
+  getState: () => ({
+    settings: state.settings,
+    driveConnected: driveAdapter.isConnected()
+  }),
+  notify,
+  onUpdateSettings: updateSettings,
+  onConnectDrive: async () => {
+    try {
+      await driveAdapter.signIn({ prompt: 'consent' });
+      await pullOrInitDrive({ interactive: true });
+    } catch (err) {
+      notify(err.message, 'error');
+    }
+  },
+  onSyncNow: async () => {
+    await pullOrInitDrive({ interactive: true });
+  },
+  onDisconnectDrive: () => {
+    driveAdapter.signOut();
+    updateInitialSyncBadge();
+    notify('Google-Drive-Verbindung getrennt.');
+  },
+  onExportJson: () => exportCatalogJson(state.catalog),
+  onExportMarkdown: () => {
+    const active = getActiveSorting();
+    const groups = applySorting(state.catalog, active, getFilteredItems());
+    exportActiveViewMarkdown(state.catalog, groups, active.name);
+  },
+  onImportJsonFile: async (file) => {
+    try {
+      const imported = await readImportedJsonFile(file);
+      if (!confirm(`${imported.items.length} Medien importieren und den lokalen Katalog ersetzen?`)) return;
+      state.catalog = imported;
+      persistCatalog({ triggerSync: true });
+      renderAll();
+      notify(`${imported.items.length} Medien importiert.`, 'success');
+    } catch (err) {
+      notify(`Import fehlgeschlagen: ${err.message}`, 'error');
+    }
+  },
+  onToggleTheme: () => {
+    const next = state.settings.theme === 'dark' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = next;
+    updateSettings({ theme: next });
+  },
+  onLoadDemo: loadDemoData,
+  onClearLocal: () => {
+    state.catalog = createEmptyCatalog();
+    localStore.saveCatalog(state.catalog);
+    renderAll();
+    notify('Lokaler Katalog geleert.');
+  }
+});
+
+// --- Global Event Listeners ---
+document.getElementById('btn-add-media').addEventListener('click', () => mediaModal.open(null));
+document.getElementById('btn-open-settings').addEventListener('click', () => settingsModal.open());
+document.getElementById('btn-edit-shelf').addEventListener('click', () => shelfEditor.open());
+document.getElementById('btn-manage-sortings').addEventListener('click', () => sortManager.openSortManager());
+document.getElementById('btn-ai-sort').addEventListener('click', () => sortManager.openAiSort());
+
+document.getElementById('btn-sync-status').addEventListener('click', () => {
+  if (driveAdapter.isConnected()) {
+    pullOrInitDrive({ interactive: true });
+  } else {
+    settingsModal.open();
+  }
+});
+
+// Close buttons for all <dialog> modals
+document.querySelectorAll('[data-close-modal]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const modal = document.getElementById(btn.dataset.closeModal);
+    modal?.close();
+  });
+});
+
+// Search & Filter controls
+document.getElementById('search-input').addEventListener('input', (e) => {
+  state.filters.search = e.target.value;
+  renderAll();
+});
+
+document.querySelectorAll('#format-chips .chip').forEach((chip) => {
+  chip.addEventListener('click', () => {
+    document.querySelectorAll('#format-chips .chip').forEach((c) => c.classList.remove('active'));
+    chip.classList.add('active');
+    state.filters.format = chip.dataset.format;
+    renderAll();
+  });
+});
+
+document.getElementById('genre-filter').addEventListener('change', (e) => {
+  state.filters.genre = e.target.value;
+  renderAll();
+});
+
+document.getElementById('btn-view-grid').addEventListener('click', () => {
+  updateSettings({ viewMode: 'grid' });
+  renderAll();
+});
+
+document.getElementById('btn-view-list').addEventListener('click', () => {
+  updateSettings({ viewMode: 'list' });
+  renderAll();
+});
+
+// Keyboard shortcuts
+document.addEventListener('keydown', (e) => {
+  if (e.target.matches('input, textarea, select') || document.querySelector('dialog[open]')) return;
+  if (e.key === '/') {
+    e.preventDefault();
+    document.getElementById('search-input').focus();
+  } else if (e.key === 'n') {
+    e.preventDefault();
+    mediaModal.open(null);
+  }
+});
+
+// Register Service Worker for offline PWA support
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch((err) => {
+      console.warn('Service Worker Registrierung übersprungen:', err);
+    });
+  });
+}
+
+// Initial Render
+updateInitialSyncBadge();
+renderAll();
