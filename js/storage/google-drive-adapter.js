@@ -24,69 +24,69 @@ export class GoogleDriveAdapter {
   }
 
   // The access token lives in localStorage until it expires (~1 h), so an installed PWA that
-  // starts a new session on every launch stays connected. Older versions kept it in
-  // sessionStorage; a still-valid legacy entry is moved over once, then always removed.
-  _readStoredToken(storage) {
+  // starts a new session on every launch stays connected. Every storage access is guarded:
+  // blocked storage (privacy modes, SecurityError on the global itself) must not break the app.
+  _restoreToken() {
+    // Older versions kept the token in sessionStorage; such an entry is removed, never adopted.
     try {
-      const raw = storage.getItem(TOKEN_STORAGE_KEY);
-      if (!raw) return null;
+      globalThis.sessionStorage?.removeItem(TOKEN_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+    try {
+      const raw = globalThis.localStorage?.getItem(TOKEN_STORAGE_KEY);
+      if (!raw) return;
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed.accessToken === 'string' && parsed.accessToken
         && Number(parsed.expiresAt) > Date.now() + 30000) {
-        return { accessToken: parsed.accessToken, expiresAt: Number(parsed.expiresAt) };
+        this.accessToken = parsed.accessToken;
+        this.tokenExpiresAt = Number(parsed.expiresAt);
+        return;
       }
     } catch {
-      // malformed entry: dropped below
+      // malformed entry or blocked storage: dropped below
     }
-    try {
-      storage.removeItem(TOKEN_STORAGE_KEY);
-    } catch {
-      // ignore
-    }
-    return null;
+    this._removeStoredToken();
   }
 
-  _restoreToken() {
-    const legacy = typeof sessionStorage !== 'undefined' ? this._readStoredToken(sessionStorage) : null;
+  _readStoredAccessToken() {
     try {
-      sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+      const raw = globalThis.localStorage?.getItem(TOKEN_STORAGE_KEY);
+      return raw ? JSON.parse(raw)?.accessToken || null : null;
     } catch {
-      // ignore
+      return null;
     }
-    const stored = this._readStoredToken(localStorage) || legacy;
-    if (!stored) return;
-    this.accessToken = stored.accessToken;
-    this.tokenExpiresAt = stored.expiresAt;
-    if (stored === legacy) this._writeToken();
   }
 
-  _writeToken() {
+  _removeStoredToken() {
     try {
-      localStorage.setItem(TOKEN_STORAGE_KEY, JSON.stringify({
-        accessToken: this.accessToken,
-        expiresAt: this.tokenExpiresAt
-      }));
+      globalThis.localStorage?.removeItem(TOKEN_STORAGE_KEY);
     } catch {
-      // ignore (storage full or disabled): the token still works for this session
+      // ignore
     }
   }
 
   _storeToken(token, expiresInSec) {
     this.accessToken = token;
-    this.tokenExpiresAt = Date.now() + Math.max(60, (expiresInSec || 3500) - 60) * 1000;
-    this._writeToken();
+    this.tokenExpiresAt = Date.now() + Math.max(60, (Number(expiresInSec) || 3500) - 60) * 1000;
+    try {
+      globalThis.localStorage?.setItem(TOKEN_STORAGE_KEY, JSON.stringify({
+        accessToken: this.accessToken,
+        expiresAt: this.tokenExpiresAt
+      }));
+    } catch {
+      // ignore (storage full or blocked): the token still works for this session
+    }
   }
 
-  _clearToken() {
+  // onlyIfOwn: leave the stored token alone when another tab has already replaced it
+  // (used on 401, where this tab's token may simply be older than the stored one).
+  _clearToken({ onlyIfOwn = false } = {}) {
+    const own = this.accessToken;
     this.accessToken = null;
     this.tokenExpiresAt = 0;
-    for (const storage of [globalThis.localStorage, globalThis.sessionStorage]) {
-      try {
-        storage?.removeItem(TOKEN_STORAGE_KEY);
-      } catch {
-        // ignore
-      }
-    }
+    if (onlyIfOwn && this._readStoredAccessToken() !== own) return;
+    this._removeStoredToken();
   }
 
   isGisLoaded() {
@@ -122,7 +122,7 @@ export class GoogleDriveAdapter {
             reject(new Error(`Google-Anmeldung fehlgeschlagen: ${resp.error}`));
             return;
           }
-          this._storeToken(resp.access_token, Number(resp.expires_in));
+          this._storeToken(resp.access_token, resp.expires_in);
           resolve(this.accessToken);
         },
         error_callback: (err) => {
@@ -130,10 +130,7 @@ export class GoogleDriveAdapter {
         }
       };
       const overrides = { prompt };
-      if (hint) {
-        config.login_hint = hint;
-        overrides.login_hint = hint;
-      }
+      if (hint) overrides.login_hint = hint;
       this.tokenClient = window.google.accounts.oauth2.initTokenClient(config);
       this.tokenClient.requestAccessToken(overrides);
     });
@@ -155,7 +152,7 @@ export class GoogleDriveAdapter {
     headers.set('Authorization', `Bearer ${this.accessToken}`);
     const res = await fetch(url, { ...options, headers });
     if (res.status === 401) {
-      this._clearToken();
+      this._clearToken({ onlyIfOwn: true });
       throw new Error('AUTH_EXPIRED');
     }
     if (!res.ok) {

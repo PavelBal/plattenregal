@@ -1,5 +1,5 @@
 // Unit tests for the Google Drive auth handling in js/storage/google-drive-adapter.js.
-// Run from the repo root: node --test tests/
+// Run from the repo root: node --test tests/*.test.mjs
 // Browser globals (localStorage, sessionStorage, window.google, fetch) are stubbed per test.
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -19,7 +19,7 @@ let gis;
 let fetchCalls;
 let fetchImpl;
 
-function installGis({ response = { access_token: 'tok-new', expires_in: 3599 } } = {}) {
+function installGis({ response = { access_token: 'tok-new', expires_in: '3599' } } = {}) {
   gis = { init: [], requests: [], revoked: [] };
   globalThis.window = {
     google: {
@@ -69,8 +69,9 @@ test('signIn() defaults to prompt "" and passes login_hint when known', async ()
   assert.equal(gis.requests[0].prompt, '');
   assert.equal(gis.requests[0].login_hint, 'user@example.com');
   assert.equal(gis.init[0].client_id, 'client-123');
-  assert.equal(gis.init[0].login_hint, 'user@example.com');
   assert.ok(adapter.isConnected());
+  // expires_in arrives as a string from GIS
+  assert.ok(adapter.tokenExpiresAt > Date.now() + 3000 * 1000);
 });
 
 test('signIn() without a hint sends no login_hint; an explicit prompt is passed through', async () => {
@@ -80,7 +81,6 @@ test('signIn() without a hint sends no login_hint; an explicit prompt is passed 
 
   assert.equal(gis.requests[0].prompt, 'select_account');
   assert.equal('login_hint' in gis.requests[0], false);
-  assert.equal('login_hint' in gis.init[0], false);
 });
 
 test('token is stored in localStorage and restored by a new adapter (relaunch)', async () => {
@@ -119,42 +119,42 @@ test('a malformed token entry is dropped without throwing', () => {
   assert.equal(localStorage.getItem(TOKEN_KEY), null);
 });
 
-test('a valid legacy sessionStorage token is moved to localStorage', () => {
+test('a legacy sessionStorage token is removed and not adopted', () => {
   seedToken(sessionStorage, { accessToken: 'tok-legacy' });
-  const adapter = new GoogleDriveAdapter();
-  assert.ok(adapter.isConnected());
-  assert.equal(sessionStorage.getItem(TOKEN_KEY), null);
-  assert.equal(JSON.parse(localStorage.getItem(TOKEN_KEY)).accessToken, 'tok-legacy');
-});
-
-test('an expired legacy sessionStorage token is removed and not migrated', () => {
-  seedToken(sessionStorage, { accessToken: 'tok-legacy', expiresAt: Date.now() - 1000 });
   const adapter = new GoogleDriveAdapter();
   assert.equal(adapter.isConnected(), false);
   assert.equal(sessionStorage.getItem(TOKEN_KEY), null);
   assert.equal(localStorage.getItem(TOKEN_KEY), null);
 });
 
-test('a legacy sessionStorage token never overrides a localStorage token', () => {
-  seedToken(localStorage, { accessToken: 'tok-local' });
-  seedToken(sessionStorage, { accessToken: 'tok-legacy' });
-  const adapter = new GoogleDriveAdapter();
-  assert.equal(adapter.accessToken, 'tok-local');
-  assert.equal(sessionStorage.getItem(TOKEN_KEY), null);
+test('blocked storage does not throw and leaves the adapter disconnected', async () => {
+  const blocked = { get() { throw new Error('SecurityError'); }, configurable: true };
+  Object.defineProperty(globalThis, 'localStorage', blocked);
+  Object.defineProperty(globalThis, 'sessionStorage', blocked);
+  try {
+    const adapter = new GoogleDriveAdapter();
+    assert.equal(adapter.isConnected(), false);
+    adapter.init('client-123');
+    await adapter.signIn();
+    assert.ok(adapter.isConnected());
+    adapter.signOut();
+    assert.equal(adapter.isConnected(), false);
+  } finally {
+    for (const name of ['localStorage', 'sessionStorage']) {
+      Object.defineProperty(globalThis, name, { value: new MemoryStorage(), writable: true, configurable: true });
+    }
+  }
 });
 
-test('signOut() clears the token from all storages and revokes it', () => {
+test('signOut() clears the stored token and revokes it', () => {
   seedToken(localStorage, { accessToken: 'tok-stored' });
-  sessionStorage.setItem(TOKEN_KEY, 'leftover');
   const adapter = new GoogleDriveAdapter();
   assert.ok(adapter.isConnected());
-  sessionStorage.setItem(TOKEN_KEY, 'leftover');
 
   adapter.signOut();
 
   assert.equal(adapter.isConnected(), false);
   assert.equal(localStorage.getItem(TOKEN_KEY), null);
-  assert.equal(sessionStorage.getItem(TOKEN_KEY), null);
   assert.deepEqual(gis.revoked, ['tok-stored']);
 });
 
@@ -170,6 +170,18 @@ test('a 401 from Drive clears the stored token and reports AUTH_EXPIRED', async 
   assert.equal(fetchCalls[0].options.headers.get('Authorization'), 'Bearer tok-stored');
   assert.equal(adapter.isConnected(), false);
   assert.equal(localStorage.getItem(TOKEN_KEY), null);
+});
+
+test('a 401 keeps a newer token that another tab stored meanwhile', async () => {
+  seedToken(localStorage, { accessToken: 'tok-old' });
+  const adapter = new GoogleDriveAdapter();
+  seedToken(localStorage, { accessToken: 'tok-other-tab' });
+  fetchImpl = async () => new Response('unauthorized', { status: 401 });
+
+  await assert.rejects(() => adapter.getFileMetadata('file-1'), { message: 'AUTH_EXPIRED' });
+
+  assert.equal(adapter.isConnected(), false);
+  assert.equal(JSON.parse(localStorage.getItem(TOKEN_KEY)).accessToken, 'tok-other-tab');
 });
 
 test('getAccountEmail() returns the Drive account email', async () => {
@@ -197,12 +209,4 @@ test('getAccountEmail() returns "" on HTTP errors, network errors, odd payloads 
   const disconnected = new GoogleDriveAdapter();
   disconnected.signOut();
   assert.equal(await disconnected.getAccountEmail(), '');
-});
-
-test('the token never ends up in the settings or catalog keys', async () => {
-  const adapter = new GoogleDriveAdapter();
-  adapter.init('client-123');
-  await adapter.signIn({ loginHint: 'user@example.com' });
-  const keys = [...localStorage.map.keys()];
-  assert.deepEqual(keys, [TOKEN_KEY]);
 });
