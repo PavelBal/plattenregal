@@ -92,8 +92,9 @@ def seed_script(local=None, session=None, gis_mode='ok'):
     return ''.join(lines)
 
 
-def make_drive(status_override=None, email=HINT, fresh=False, missing_ids=()):
-    """fresh: the account has no Plattenregal files yet. missing_ids: IDs that answer 404."""
+def make_drive(status_override=None, email=HINT, fresh=False, missing_ids=(), about_status=200):
+    """fresh: the account has no Plattenregal files yet. missing_ids: IDs that answer 404.
+    about_status: HTTP status of the about endpoint (account email lookup)."""
     log = []
 
     def handler(route):
@@ -117,6 +118,8 @@ def make_drive(status_override=None, email=HINT, fresh=False, missing_ids=()):
         u = urlparse(url)
         qs = parse_qs(u.query)
         if u.path == '/drive/v3/about':
+            if about_status != 200:
+                return reply({'error': {'code': about_status}}, about_status)
             return reply({'user': {'emailAddress': email}})
         if u.path == '/drive/v3/files' and req.method == 'GET':
             if fresh:
@@ -205,6 +208,15 @@ def wait_label(pg, label, timeout=5000):
         pass
 
 
+def name_lookups(log):
+    """Drive list queries (lookups by name). Absent when the stored Drive IDs were reused."""
+    return [u for m, u, _ in log if m == 'GET' and urlparse(u).path == '/drive/v3/files']
+
+
+def used_ids(log, ids):
+    return [u for _, u, body in log if any(i in u or i in body for i in ids)]
+
+
 def valid_token(token='tok-valid', seconds=3600):
     return {'accessToken': token, 'expiresAt': now_ms() + seconds * 1000}
 
@@ -271,7 +283,9 @@ try:
         pg.click('#btn-gdrive-disconnect')
         pg.wait_for_timeout(200)
         s = ls(pg, SETTINGS_KEY)
-        check(s.get('driveDisconnected') is True and s.get('driveAccountHint') == '', 'disconnected flag set, hint cleared')
+        check(s.get('driveAccountHint') == '', 'hint cleared')
+        check(all(s.get(k) is None for k in ('driveFileId', 'driveFolderId', 'driveCoversFolderId', 'lastRemoteModifiedTime')),
+              'Drive link fields cleared')
         check(badge(pg)['label'] == 'Drive getrennt', f'badge after Trennen ({badge(pg)})')
         check(len(gis(pg)['requests']) == 0, 'no requestAccessToken call')
         ctx.close()
@@ -284,6 +298,11 @@ try:
         check(settings_open(pg), 'settings opened')
         check(not pg.locator('#btn-gdrive-disconnect').is_visible(), 'Trennen hidden without a Drive link')
         check(len(gis(pg)['requests']) == 0, 'no requestAccessToken call')
+        pg.click('[data-close-modal="settings-modal"]')
+        pg.click('#btn-add-media')
+        check(pg.evaluate("document.getElementById('media-modal')?.open") is True, 'add-media dialog open')
+        check(not pg.locator('#btn-delete-media').is_visible(), '"Löschen" hidden for a new item')
+        check(not pg.locator('#btn-remove-cover').is_visible(), '"Cover entfernen" hidden without a cover')
         ctx.close()
 
         print('5. first-time connect from settings, then "Neu anmelden" with the same account')
@@ -300,12 +319,17 @@ try:
               f'synced after first connect ({badge(pg)}, toasts: {pg.locator(".toast").all_text_contents()})')
         check(ls(pg, SETTINGS_KEY).get('driveAccountHint') == HINT, 'hint stored after first connect')
         check(pg.locator('#btn-gdrive-connect').text_content() == 'Neu anmelden', 'settings show connected state')
+        link_fields = ('driveFileId', 'driveFolderId', 'driveCoversFolderId')
+        before = [ls(pg, SETTINGS_KEY).get(k) for k in link_fields]
+        lookups_before = len(name_lookups(log))
         pg.click('#btn-gdrive-connect')
         pg.wait_for_function('window.__gis.requests.length === 2')
         pg.wait_for_timeout(500)
         r = gis(pg)['requests'][1]
         check(r == {'prompt': 'select_account'}, f'switch account request ({r})')
-        check(ls(pg, SETTINGS_KEY).get('driveFileId') == 'file-1', 'same email keeps the Drive IDs')
+        after = [ls(pg, SETTINGS_KEY).get(k) for k in link_fields]
+        check(after == before and len(name_lookups(log)) == lookups_before,
+              f'same email keeps and reuses the Drive IDs ({before} -> {after})')
         check(badge(pg)['label'] == 'Synchronisiert', f'synced after re-login ({badge(pg)})')
         ctx.close()
 
@@ -388,6 +412,63 @@ try:
         pg.click('#btn-sync-status')
         pg.wait_for_timeout(200)
         check(len(gis(pg)['requests']) == 1, f'one requestAccessToken call ({gis(pg)["requests"]})')
+        pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        pg.click('#btn-sync-status')
+        pg.wait_for_timeout(200)
+        check(len(gis(pg)['requests']) == 2, 'a tap after resume is not blocked by a popup that never answered')
+        ctx.close()
+
+        a_ids = ('file-A', 'folder-A', 'covers-A')
+
+        print('13. "Trennen" with account A, then connect as account B')
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: settings_a, TOKEN_KEY: valid_token()},
+                                 email='b@example.com', fresh=True, missing_ids=a_ids)
+        open_settings(pg)
+        pg.click('#btn-gdrive-disconnect')
+        pg.wait_for_timeout(200)
+        check(badge(pg)['label'] == 'Drive getrennt', f'badge after Trennen ({badge(pg)})')
+        pg.click('#btn-gdrive-connect')
+        wait_label(pg, 'Synchronisiert')
+        check(gis(pg)['requests'] == [{'prompt': ''}], f'connect with prompt "" and no hint ({gis(pg)["requests"]})')
+        check(badge(pg)['label'] == 'Synchronisiert', f'synced as account B ({badge(pg)}, toasts: {pg.locator(".toast").all_text_contents()})')
+        check(not used_ids(log, a_ids), 'no request used account A IDs')
+        s = ls(pg, SETTINGS_KEY)
+        check((s.get('driveFileId'), s.get('driveAccountHint')) == ('file-B', 'b@example.com'), 'linked to account B')
+        ctx.close()
+
+        print('14. "Neu anmelden" (select_account) while the account email cannot be read')
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: settings_a, TOKEN_KEY: valid_token()},
+                                 about_status=500, fresh=True, missing_ids=a_ids)
+        open_settings(pg)
+        pg.click('#btn-gdrive-connect')
+        wait_label(pg, 'Synchronisiert')
+        check(gis(pg)['requests'] == [{'prompt': 'select_account'}], f'select_account ({gis(pg)["requests"]})')
+        check(badge(pg)['label'] == 'Synchronisiert', f'synced ({badge(pg)}, toasts: {pg.locator(".toast").all_text_contents()})')
+        s = ls(pg, SETTINGS_KEY)
+        check(s.get('driveAccountHint') == '', 'hint cleared')
+        check(not used_ids(log, a_ids) and s.get('driveFileId') == 'file-B', 'Drive IDs reset and relinked')
+        ctx.close()
+
+        print('15. badge reconnect while the account email cannot be read')
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: CONNECTED_SETTINGS, TOKEN_KEY: EXPIRED}, about_status=500)
+        pg.click('#btn-sync-status')
+        wait_label(pg, 'Synchronisiert')
+        check(gis(pg)['requests'] == [{'prompt': '', 'login_hint': HINT}], f'reconnect with hint ({gis(pg)["requests"]})')
+        check(badge(pg)['label'] == 'Synchronisiert', f'synced ({badge(pg)})')
+        s = ls(pg, SETTINGS_KEY)
+        check(s.get('driveAccountHint') == HINT, 'hint kept')
+        check(s.get('driveFileId') == 'file-1' and not name_lookups(log), 'Drive IDs kept and reused')
+        ctx.close()
+
+        print('16. stored hint differs from the Drive email only in case')
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: {**CONNECTED_SETTINGS, 'driveAccountHint': 'User@Example.com'},
+                                           TOKEN_KEY: EXPIRED})
+        pg.click('#btn-sync-status')
+        wait_label(pg, 'Synchronisiert')
+        check(badge(pg)['label'] == 'Synchronisiert', f'synced ({badge(pg)})')
+        s = ls(pg, SETTINGS_KEY)
+        check(s.get('driveFileId') == 'file-1' and not name_lookups(log), 'Drive IDs kept and reused')
+        check(s.get('driveAccountHint') == HINT, 'hint updated to the Drive email')
         ctx.close()
 
         b.close()
