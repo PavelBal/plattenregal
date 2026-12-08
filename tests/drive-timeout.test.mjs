@@ -159,3 +159,18 @@ test('abortInFlight({ includeWrites: true }) also aborts an upload', async () =>
   adapter.abortInFlight({ includeWrites: true });
   await assert.rejects(push, (err) => err.code === 'ABORTED');
 });
+
+test('a body that finishes only after the deadline fired still rejects with TIMEOUT', async () => {
+  const adapter = new GoogleDriveAdapter();
+  // The body ignores the abort and resolves 5 s after the 20 s deadline.
+  respond = () => Promise.resolve({
+    ok: true,
+    status: 200,
+    json: () => new Promise((resolve) => setTimeout(() => resolve({ id: 'late' }), 25000))
+  });
+  const pending = adapter.getFileMetadata('file-1');
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+  mock.timers.tick(20000);
+  mock.timers.tick(5000);
+  await assert.rejects(pending, (err) => err.code === 'TIMEOUT');
+});

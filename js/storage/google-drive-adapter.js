@@ -194,9 +194,12 @@ export class GoogleDriveAdapter {
         err.status = res.status;
         throw err;
       }
-      if (parse === 'json') return await res.json();
-      if (parse === 'blob') return await res.blob();
-      return null;
+      let body = null;
+      if (parse === 'json') body = await res.json();
+      else if (parse === 'blob') body = await res.blob();
+      // A deadline that fired while the body was parsed still counts.
+      if (stopped) throw new Error(stopped);
+      return body;
     } catch (err) {
       if (stopped === 'TIMEOUT') throw requestError('TIMEOUT', 'Google Drive antwortet nicht (Zeitüberschreitung).');
       if (stopped === 'ABORTED') throw requestError('ABORTED', 'Google-Drive-Anfrage abgebrochen.');

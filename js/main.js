@@ -302,7 +302,8 @@ function isNetworkError(err) {
 // Shared by push and pull. Conflicts are handled by the caller before this.
 // silent: automatic run; no toast for an expired session or a missing connection.
 function handleDriveError(err, { silent = false } = {}) {
-  // Aborted on purpose ("Trennen", account switch, clear): no toast, no error badge.
+  // Aborted on purpose ("Trennen", account switch, clear): no toast, no error badge. Defensive
+  // only: every abort comes with an epoch change, and callers drop old-epoch errors first.
   if (err?.code === 'ABORTED') {
     refreshSyncBadge();
     return;
@@ -322,7 +323,8 @@ function handleDriveError(err, { silent = false } = {}) {
 }
 
 // A missing connection or a missed deadline ends the sync pass (the remaining photos go with
-// the next sync); other errors skip the photo. Photos uploaded so far are kept either way.
+// the next sync), as does an abort; other errors skip the photo. Photos uploaded so far are kept,
+// unless the epoch changed (Rule 1: old-epoch work writes nothing).
 async function uploadMissingLocalCovers(epoch = syncEpoch) {
   if (!driveAdapter.isConnected()) return;
   let changed = false;
@@ -338,14 +340,14 @@ async function uploadMissingLocalCovers(epoch = syncEpoch) {
             item.coverDriveFileId = driveId;
             changed = true;
           } catch (err) {
-            if (isNetworkError(err)) throw err;
+            if (isNetworkError(err) || err?.code === 'ABORTED') throw err;
             console.warn('Eigenfoto konnte nicht auf Drive hochgeladen werden:', err);
           }
         }
       }
     }
   } finally {
-    if (changed) localStore.saveCatalog(state.catalog);
+    if (changed && epoch === syncEpoch) localStore.saveCatalog(state.catalog);
   }
 }
 
