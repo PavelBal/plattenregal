@@ -537,6 +537,20 @@ try:
         check(ls(pg, SETTINGS_KEY).get('driveFileId') == 'file-1', 'linked after the reconnect')
         ctx.close()
 
+        print('20. settings from an older version (Drive IDs, no hint), reconnect as account B')
+        legacy_a = {k: v for k, v in settings_a.items() if k != 'driveAccountHint'}
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: legacy_a, TOKEN_KEY: EXPIRED},
+                                 email='b@example.com', fresh=True, missing_ids=a_ids)
+        check(is_reconnect(badge(pg)), f'badge reconnect/warn ({badge(pg)})')
+        pg.click('#btn-sync-status')
+        wait_label(pg, 'Synchronisiert')
+        check(gis(pg)['requests'] == [{'prompt': ''}], f'reconnect without a hint ({gis(pg)["requests"]})')
+        check(badge(pg)['label'] == 'Synchronisiert', f'synced as account B ({badge(pg)})')
+        check(not used_ids(log, a_ids), 'no request used account A IDs')
+        s = ls(pg, SETTINGS_KEY)
+        check((s.get('driveFileId'), s.get('driveAccountHint')) == ('file-B', 'b@example.com'), 'relinked to account B')
+        ctx.close()
+
         b.close()
 except Exception as exc:
     failures.append(f'exception: {exc}')

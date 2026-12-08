@@ -352,8 +352,16 @@ async function connectDrive({ prompt = '' } = {}) {
       return;
     }
     // Another account's file and folder IDs would fail with 404: forget them before syncing.
+    // Reset when the account differs, or cannot be confirmed as the same one: IDs without a
+    // stored hint (settings from older versions) or an account picker without a known email.
+    // The same account finds its files by name again. An unknown email on a plain reconnect
+    // keeps the IDs, because the email lookup may never work under the drive.file scope.
+    const hasLinkIds = Boolean(
+      state.settings.driveFileId || state.settings.driveFolderId || state.settings.driveCoversFolderId
+    );
     const accountChanged =
       (email && previousHint && email.toLowerCase() !== previousHint.toLowerCase()) ||
+      (email && !previousHint && hasLinkIds) ||
       (switchingAccount && (!email || !previousHint));
     const patch = { driveAccountHint: email || (switchingAccount ? '' : previousHint) };
     if (accountChanged) {
