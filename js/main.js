@@ -865,9 +865,8 @@ const sortManager = setupSortManager({
   onDeleteSorting: (id) => {
     if (!state.catalog.sortings.some((s) => s.id === id && !s.builtin)) return;
     state.catalog.sortings = state.catalog.sortings.filter((s) => s.id !== id || s.builtin);
-    if (state.settings.activeSortingId === id) updateSettings({ activeSortingId: null });
     persistCatalog({ triggerSync: true });
-    renderAll();
+    renderAll(); // also clears this device's view setting if it was the deleted sorting
   },
   onSelectSorting: (id) => {
     updateSettings({ activeSortingId: id });
