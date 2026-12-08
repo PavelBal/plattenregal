@@ -524,7 +524,7 @@ async function connectDrive({ prompt = '' } = {}) {
   }
 }
 
-// Startup and resume: sync on its own only with a valid token and auto-sync on.
+// Startup, resume and a deferred automatic sync: only with a valid token and auto-sync on.
 function maybeAutoSync() {
   if (!state.settings.autoSync || !driveAdapter.isConnected()) return false;
   lastAutoSyncAt = Date.now();
@@ -533,13 +533,17 @@ function maybeAutoSync() {
 }
 
 // Called when the app comes back to the foreground. The token may have expired meanwhile.
-// Syncs at most once per minute and never while a dialog is open (an open editor keeps its state).
+// Syncs at most once per minute. With a dialog open (an open editor keeps its state) the sync
+// is deferred and runs when the last dialog closes; lastAutoSyncAt is set when it starts.
 function onAppResume() {
   // Safety reset: a GIS popup that never calls back must not block further taps for the session.
   connecting = false;
-  if (!isAnyDialogOpen() && Date.now() - lastAutoSyncAt >= AUTO_SYNC_MIN_INTERVAL_MS && maybeAutoSync()) {
+  const due = Date.now() - lastAutoSyncAt >= AUTO_SYNC_MIN_INTERVAL_MS;
+  if (due && isAnyDialogOpen() && state.settings.autoSync && driveAdapter.isConnected()) {
+    autoSyncAfterDialog = true;
     return;
   }
+  if (due && maybeAutoSync()) return;
   // Also replaces a stale warn state such as "Sync-Fehler"; a running operation sets its own.
   if (state.syncStatus !== 'busy' && !driveAdapter.isConnected()) {
     refreshSyncBadge();
@@ -848,7 +852,7 @@ document.querySelectorAll('dialog').forEach((dialog) => {
   dialog.addEventListener('close', () => {
     if (!autoSyncAfterDialog || isAnyDialogOpen()) return;
     autoSyncAfterDialog = false;
-    if (state.settings.autoSync && driveAdapter.isConnected()) syncWithDrive({ interactive: false });
+    maybeAutoSync();
   });
 });
 
