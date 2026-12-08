@@ -523,6 +523,20 @@ try:
         check(badge(pg)['label'] == 'Konflikt', f'badge ({badge(pg)})')
         ctx.close()
 
+        print('19. signed in before, but the first sync never stored a file ID')
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: {'googleClientId': 'test-client.example', 'driveAccountHint': HINT},
+                                           TOKEN_KEY: EXPIRED})
+        check(is_reconnect(badge(pg)), f'badge reconnect/warn ({badge(pg)})')
+        open_settings(pg)
+        check(pg.locator('#btn-gdrive-disconnect').is_visible(), 'Trennen visible')
+        pg.click('[data-close-modal="settings-modal"]')
+        pg.click('#btn-sync-status')
+        wait_label(pg, 'Synchronisiert')
+        check(gis(pg)['requests'] == [{'prompt': '', 'login_hint': HINT}], f'reconnect from the badge ({gis(pg)["requests"]})')
+        check(not settings_open(pg), 'settings did not open')
+        check(ls(pg, SETTINGS_KEY).get('driveFileId') == 'file-1', 'linked after the reconnect')
+        ctx.close()
+
         b.close()
 except Exception as exc:
     failures.append(f'exception: {exc}')

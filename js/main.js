@@ -56,12 +56,13 @@ function setSyncIndicator(status, label) {
 // Settings that link this device to one Drive account's files. Reset when the account changes.
 const DRIVE_LINK_FIELDS = ['driveFileId', 'driveFolderId', 'driveCoversFolderId', 'lastRemoteModifiedTime'];
 
-// Drive is linked on this device (a catalog file ID is known; "Trennen" clears it), but the
-// token is gone (expired, missing after a relaunch, or rejected with 401).
+// Drive is linked on this device, but the token is gone (expired, missing after a relaunch, or
+// rejected with 401). A catalog file ID or a stored account hint counts as a link: the hint is
+// saved right after sign-in, even when the first sync then fails. "Trennen" clears both.
 function needsDriveReconnect() {
   return Boolean(
     state.settings.googleClientId &&
-    state.settings.driveFileId &&
+    (state.settings.driveFileId || state.settings.driveAccountHint) &&
     !driveAdapter.isConnected()
   );
 }
