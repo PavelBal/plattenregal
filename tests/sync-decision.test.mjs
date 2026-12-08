@@ -2,7 +2,7 @@
 // Run from the repo root: node --test tests/*.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { decideSyncAction } from '../js/core/sync-decision.js';
+import { decideSyncAction, needsRemoteCatalog, conflictReason } from '../js/core/sync-decision.js';
 
 // A linked device with a baseline, both catalogs non-empty and different updatedAt values.
 const base = {
@@ -86,4 +86,44 @@ test('every input combination yields one of the known actions', () => {
       assert.notEqual(action, 'push', JSON.stringify(input));
     }
   }
+});
+
+test('every decision that reads remote content gets it (needsRemoteCatalog ties to decideSyncAction)', () => {
+  const keys = ['hasBaseline', 'localDirty', 'remoteExists', 'remoteChanged', 'localHasItems'];
+  const contentActions = new Set(['pull', 'conflict', 'adopt-baseline']);
+  for (let mask = 0; mask < 1 << keys.length; mask++) {
+    const input = Object.fromEntries(keys.map((k, i) => [k, Boolean(mask & (1 << i))]));
+    // Where the catalog is downloaded, the table tests above pin the result down.
+    if (!needsRemoteCatalog(input)) {
+      const action = decideSyncAction({ ...input, remoteHasItems: null, sameUpdatedAt: null });
+      assert.ok(!contentActions.has(action), `${JSON.stringify(input)} -> ${action} without the remote catalog`);
+    }
+  }
+});
+
+test('a branch that needs unknown remote content answers conflict, never push or pull', () => {
+  assert.equal(decide({ hasBaseline: false, remoteHasItems: null, sameUpdatedAt: null }), 'conflict');
+  assert.equal(decide({ hasBaseline: false, localHasItems: false, remoteHasItems: null, sameUpdatedAt: null }), 'conflict');
+  assert.equal(decide({ localDirty: false, remoteChanged: true, remoteHasItems: null }), 'conflict');
+  assert.equal(decide({ localDirty: true, localHasItems: false, remoteHasItems: null }), 'conflict');
+  // Branches that do not read the content are unaffected.
+  assert.equal(decide({ localDirty: false, remoteChanged: false, remoteHasItems: null, sameUpdatedAt: null }), 'noop');
+  assert.equal(decide({ localDirty: true, remoteChanged: false, remoteHasItems: null, sameUpdatedAt: null }), 'push');
+});
+
+test('needsRemoteCatalog(): metadata only for no-op and a plain push', () => {
+  const n = (patch) => needsRemoteCatalog({ ...base, ...patch });
+  assert.equal(n({ localDirty: false, remoteChanged: false }), false);
+  assert.equal(n({ localDirty: true, remoteChanged: false }), false);
+  assert.equal(n({ localDirty: true, remoteChanged: false, localHasItems: false }), true);
+  assert.equal(n({ remoteChanged: true }), true);
+  assert.equal(n({ hasBaseline: false }), true);
+  assert.equal(n({ remoteExists: false, hasBaseline: false }), false);
+});
+
+test('conflictReason() selects the dialog text', () => {
+  assert.equal(conflictReason({ hasBaseline: false, localHasItems: true, remoteHasItems: true }), 'no-baseline');
+  assert.equal(conflictReason({ hasBaseline: true, localHasItems: false, remoteHasItems: true }), 'local-emptied');
+  assert.equal(conflictReason({ hasBaseline: true, localHasItems: true, remoteHasItems: true }), 'remote-changed');
+  assert.equal(conflictReason({ hasBaseline: true, localHasItems: false, remoteHasItems: false }), 'remote-changed');
 });
