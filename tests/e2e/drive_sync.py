@@ -901,6 +901,29 @@ try:
             check(cards(pg) == 2 and local_stamp(pg) == stamp, 'catalog not wiped')
             check('Lokaler Katalog geleert.' not in toasts(pg), f'no clear toast ({toasts(pg)})')
 
+        with scenario('32. "Lokalen Katalog leeren" while a conflict download is held: no empty upload'):
+            d = FakeDrive(remote=REMOTE_OTHER, modified=M1, hold={'download': 1})
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: LOCAL_EDITED}, settle=False)
+            check(wait_py(pg, lambda: len(d.held) == 1), 'conflict download held')
+            pg.click('#btn-open-settings')
+            pg.click('#btn-clear-local')  # confirm() is accepted; the clear waits for the sync
+            d.release()
+            wait_cards(pg, 0)
+            wait_idle(pg)
+            if conflict_open(pg):  # only reachable if the old conflict survived the clear
+                pg.click('#btn-conflict-local')
+                quiet(pg)
+            check(not conflict_open(pg), 'conflict about the cleared catalog closed')
+            check(not d.uploaded, f'no upload of the empty catalog ({len(d.uploaded)})')
+            check(cards(pg) == 0 and baseline(pg) == (None, None), f'cleared, no baseline ({baseline(pg)})')
+            check(label(pg) != 'Abgleich nötig', f'badge ({label(pg)})')
+            pg.evaluate('window.__nowOffset = 61000')
+            resume(pg)
+            check(wait_cards(pg, 3), f'next sync pulls from Drive ({cards(pg)} cards)')
+            wait_idle(pg)
+            check(not d.uploaded and not conflict_open(pg), 'pulled without upload or dialog')
+            check(baseline(pg) == (M1, U1), f'baseline after the pull ({baseline(pg)})')
+
         b.close()
 except Exception as exc:
     failures.append(f'exception: {exc}')

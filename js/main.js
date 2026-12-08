@@ -841,8 +841,19 @@ function clearLocalCatalog() {
   state.catalog = createEmptyCatalog();
   localStore.saveCatalog(state.catalog);
   recordBaseline(null, null);
+  dropPendingConflict();
   renderAll();
   notify('Lokaler Katalog geleert.');
+}
+
+// A conflict shown or waiting for a dialog to close refers to a catalog that is gone: drop it,
+// so none of its choices can upload the empty catalog. Without a baseline the next sync pulls.
+function dropPendingConflict() {
+  pendingConflictRemote = null;
+  autoSyncAfterDialog = false;
+  const dialog = document.getElementById('conflict-modal');
+  if (dialog.open) dialog.close();
+  if (state.syncLabel === 'Abgleich nötig') refreshSyncBadge();
 }
 
 // --- Global Event Listeners ---
