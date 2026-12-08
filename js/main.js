@@ -33,6 +33,7 @@ let pendingConflictSession = 0; // driveSessionId when the conflict dialog was f
 let syncLock = Promise.resolve(); // serializes syncs and the conflict dialog's actions
 let queuedSyncRun = null; // { interactive, promise } of a sync waiting for the lock
 let autoSyncAfterDialog = false; // an automatic sync waits for the open dialogs to close
+let manualRecheckSession = null; // driveSessionId of a conflict choice waiting for dialogs to close
 let conflictChoicePending = false; // a conflict choice waits for the sync lock
 let lastAutoSyncAt = 0;
 const AUTO_SYNC_MIN_INTERVAL_MS = 60 * 1000;
@@ -628,10 +629,16 @@ function runConflictChoice(action) {
 // choice (Escape, Back) records nothing, so the next sync finds the same conflict again.
 document.getElementById('btn-conflict-remote').addEventListener('click', () => {
   runConflictChoice((remote, choiceStamp) => {
-    // Edited, or an editor opened, while the choice waited for a sync: never discard that work
-    // silently. Ask again (deferred like an automatic conflict while a dialog is open).
-    if (state.catalog.updatedAt !== choiceStamp || isAnyDialogOpen()) {
-      showConflict(remote, 'remote-changed', { automatic: true });
+    // An editor (or other dialog) opened while the choice waited for a sync keeps its state:
+    // check again once the last dialog closes, also with auto-sync off (the user asked).
+    if (isAnyDialogOpen()) {
+      manualRecheckSession = driveSessionId;
+      setSyncIndicator('warn', 'Abgleich nötig');
+      return;
+    }
+    // Edited while the choice waited: never discard that work silently, ask again.
+    if (state.catalog.updatedAt !== choiceStamp) {
+      showConflict(remote, 'remote-changed');
       return;
     }
     applyRemoteCatalog(remote);
@@ -864,6 +871,7 @@ function clearLocalCatalog() {
 function dropPendingConflict() {
   pendingConflictRemote = null;
   autoSyncAfterDialog = false;
+  manualRecheckSession = null;
   const dialog = document.getElementById('conflict-modal');
   if (dialog.open) dialog.close();
   if (state.syncLabel === 'Abgleich nötig') refreshSyncBadge();
@@ -890,11 +898,20 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') onAppResume();
 });
 
-// An automatic sync that found a pull or a conflict while a dialog was open runs again as soon
-// as the last open dialog closes.
+// Deferred work runs as soon as the last open dialog closes: a conflict choice that found a
+// dialog open is checked again as a manual sync for the same Drive link (no auto-sync needed);
+// an automatic sync that found a pull or a conflict runs again only with auto-sync on.
 document.querySelectorAll('dialog').forEach((dialog) => {
   dialog.addEventListener('close', () => {
-    if (!autoSyncAfterDialog || isAnyDialogOpen()) return;
+    if (isAnyDialogOpen()) return;
+    const recheck = manualRecheckSession;
+    manualRecheckSession = null;
+    if (recheck !== null && recheck === driveSessionId && driveAdapter.isConnected()) {
+      autoSyncAfterDialog = false; // covered by this sync
+      syncWithDrive({ interactive: true });
+      return;
+    }
+    if (!autoSyncAfterDialog) return;
     autoSyncAfterDialog = false;
     maybeAutoSync();
   });

@@ -963,6 +963,28 @@ try:
             check('l0' not in ids, f'deletion kept ({ids})')
             check('Katalog von Google Drive aktualisiert (2 Medien).' not in toasts(pg), f'no pull ({toasts(pg)})')
 
+        with scenario('35. auto-sync off: a conflict choice deferred by an open editor is rechecked on close'):
+            d = FakeDrive(remote=REMOTE_OTHER, modified=M1, hold={'download': 2})
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: {**BASELINE, 'autoSync': False}, TOKEN_KEY: valid_token(),
+                                       CATALOG_KEY: LOCAL_EDITED})
+            pg.click('#btn-sync-status')  # manual sync A
+            check(wait_py(pg, lambda: len(d.held) == 1), 'download of sync A held')
+            pg.click('#btn-sync-status')  # manual sync B, queued behind A
+            d.release()
+            check(wait_conflict(pg), 'conflict dialog from sync A')
+            check(wait_py(pg, lambda: len(d.held) == 1), 'sync B holds the lock (download held)')
+            pg.click('#btn-conflict-remote')  # waits for sync B
+            open_editor(pg)
+            d.release()
+            wait_label(pg, 'Abgleich nötig')
+            quiet(pg)
+            check(pg.evaluate("document.getElementById('media-modal').open") is True and not conflict_open(pg),
+                  'choice deferred while the editor is open')
+            check(cards(pg) == 2, 'Drive version not applied')
+            pg.keyboard.press('Escape')
+            check(wait_conflict(pg), 'rechecked when the editor closed, without auto-sync')
+            check(not d.uploaded, 'nothing uploaded')
+
         b.close()
 except Exception as exc:
     failures.append(f'exception: {exc}')
