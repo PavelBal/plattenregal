@@ -1313,6 +1313,7 @@ try:
             ctx, pg = open_page(b, d, {SETTINGS_KEY: settings, TOKEN_KEY: valid_token(), CATALOG_KEY: local})
             check(cards(pg) == 3, f'pulled ({cards(pg)} cards)')
             check(active_pill(pg) == 'builtin-shelf', f'falls back to "Mein Regal" ({active_pill(pg)})')
+            check(setting(pg, 'activeSortingId') is None, 'fallback sticks: setting cleared')
 
         with scenario('51. JSON export and Konfig-Code carry no view; Markdown exports this device\'s view'):
             ctx, pg = open_page(b, FakeDrive(), {SETTINGS_KEY: {'activeSortingId': 'builtin-artist'},
