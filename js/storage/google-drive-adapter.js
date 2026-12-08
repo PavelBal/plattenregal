@@ -6,11 +6,14 @@ const COVERS_SUBFOLDER = 'covers';
 const CATALOG_FILENAME = 'catalog.json';
 const TOKEN_STORAGE_KEY = 'plattenregal_gdrive_token';
 
+// The Drive file changed since the state the caller decided on. Carries only that file's
+// metadata; the caller decides again with a fresh sync instead of using a downloaded catalog.
 export class SyncConflictError extends Error {
-  constructor(remotePayload) {
+  constructor({ fileId, modifiedTime }) {
     super('Die Datenbank auf Google Drive wurde zwischenzeitlich von einem anderen Gerät geändert.');
     this.name = 'SyncConflictError';
-    this.remotePayload = remotePayload;
+    this.fileId = fileId;
+    this.modifiedTime = modifiedTime;
   }
 }
 
@@ -241,69 +244,54 @@ export class GoogleDriveAdapter {
     return await res.json();
   }
 
-  async pullCatalog(cached = {}) {
+  // Metadata of the live catalog.json, or null. A deleted (404) or trashed cached file counts as
+  // missing and the file is looked up by name instead (the lookup skips trashed files). Other
+  // errors propagate: without the remote state no sync decision or conflict check can run.
+  async _resolveCatalogFile(cachedFileId, folderId) {
+    if (cachedFileId) {
+      const meta = await this.getFileMetadata(cachedFileId).catch((err) => {
+        if (err?.status === 404) return null;
+        throw err;
+      });
+      if (meta && !meta.trashed) return meta;
+    }
+    return await this._findFile({ name: CATALOG_FILENAME, parentId: folderId });
+  }
+
+  // Resolves folder and catalog file and returns metadata only (no catalog download), so a sync
+  // where nothing changed costs no transfer.
+  async getRemoteState(cached = {}) {
     const { folderId, coversFolderId } = await this.ensureFolderStructure(cached);
-
-    let fileMeta = null;
-    if (cached.driveFileId) {
-      try {
-        const meta = await this.getFileMetadata(cached.driveFileId);
-        if (meta && !meta.trashed) fileMeta = meta;
-      } catch {
-        fileMeta = null;
-      }
-    }
-    if (!fileMeta) {
-      fileMeta = await this._findFile({ name: CATALOG_FILENAME, parentId: folderId });
-    }
-    if (!fileMeta) {
-      return {
-        exists: false,
-        catalog: null,
-        fileId: null,
-        modifiedTime: null,
-        folderId,
-        coversFolderId
-      };
-    }
-
-    const res = await this._fetchDrive(
-      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileMeta.id)}?alt=media`
-    );
-    const json = await res.json();
+    const fileMeta = await this._resolveCatalogFile(cached.driveFileId, folderId);
     return {
-      exists: true,
-      catalog: migrateCatalog(json),
-      fileId: fileMeta.id,
-      modifiedTime: fileMeta.modifiedTime,
+      exists: Boolean(fileMeta),
+      fileId: fileMeta?.id || null,
+      modifiedTime: fileMeta?.modifiedTime || null,
       folderId,
       coversFolderId
     };
   }
 
+  async downloadCatalog(fileId) {
+    const res = await this._fetchDrive(
+      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`
+    );
+    return migrateCatalog(await res.json());
+  }
+
   async pushCatalog(catalog, { cached = {}, force = false } = {}) {
     const { folderId, coversFolderId } = await this.ensureFolderStructure(cached);
 
-    let fileId = cached.driveFileId || null;
-    if (!fileId) {
-      const existing = await this._findFile({ name: CATALOG_FILENAME, parentId: folderId });
-      if (existing) fileId = existing.id;
-    }
+    // Resolved right before the upload, also with force: a trashed file is never patched.
+    const remoteMeta = await this._resolveCatalogFile(cached.driveFileId, folderId);
+    const fileId = remoteMeta?.id || null;
 
-    // Conflict check before overwriting an existing file. A missing baseline (first connect,
-    // after "Trennen" or an account switch, or a failed first pull) never matches the remote
-    // modifiedTime, so an unseen remote file raises a conflict instead of being overwritten.
-    if (fileId && !force) {
-      // Without the remote state the check cannot run: abort instead of overwriting blindly.
-      // Only "not found" continues (the update below then fails the same way).
-      const remoteMeta = await this.getFileMetadata(fileId).catch((err) => {
-        if (err?.status === 404) return null;
-        throw err;
-      });
-      if (remoteMeta && !remoteMeta.trashed && remoteMeta.modifiedTime !== cached.lastRemoteModifiedTime) {
-        const remote = await this.pullCatalog({ ...cached, driveFileId: fileId, driveFolderId: folderId, driveCoversFolderId: coversFolderId });
-        throw new SyncConflictError(remote);
-      }
+    // Conflict check before overwriting an existing file (force skips only this comparison).
+    // cached.lastRemoteModifiedTime is the remote state the caller decided on: the baseline, or
+    // the modifiedTime the sync or the conflict dialog saw. A missing value (first connect, after
+    // "Trennen" or an account switch) never matches, so an unseen remote file raises a conflict.
+    if (fileId && !force && remoteMeta.modifiedTime !== cached.lastRemoteModifiedTime) {
+      throw new SyncConflictError({ fileId, modifiedTime: remoteMeta.modifiedTime });
     }
 
     const boundary = `plattenregal_${Date.now().toString(36)}`;

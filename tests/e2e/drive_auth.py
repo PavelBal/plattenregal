@@ -37,15 +37,18 @@ REMOTE_CATALOG = {
         {'id': 'r2', 'artist': 'Remote Artist', 'title': 'Remote Two', 'format': 'CD'},
     ],
 }
+# Auto-sync is off in the default fixture: since issue #2 a valid token with auto-sync on syncs
+# at startup, which would run before the auth path under test. AUTO_SYNC opts in.
 CONNECTED_SETTINGS = {
     'googleClientId': 'test-client.example',
-    'autoSync': True,
+    'autoSync': False,
     'driveFileId': 'file-1',
     'driveFolderId': 'folder-1',
     'driveCoversFolderId': 'covers-1',
     'lastRemoteModifiedTime': REMOTE_MODIFIED,
     'driveAccountHint': HINT,
 }
+AUTO_SYNC = {**CONNECTED_SETTINGS, 'autoSync': True}
 
 # window.__gisMode: 'ok' (grant a token), 'cancel' (user closes the popup), 'pending' (popup open).
 GIS_MOCK = """
@@ -92,6 +95,14 @@ def seed_script(local=None, session=None, gis_mode='ok'):
     return ''.join(lines)
 
 
+class RequestLog(list):
+    """(method, url, body) per answered Drive request; tokens[i] is its Authorization header."""
+
+    def __init__(self):
+        super().__init__()
+        self.tokens = []
+
+
 def make_drive(status_override=None, email=HINT, fresh=False, missing_ids=(), about_status=200, media_failures=0,
                held=None, hold_if=None):
     """fresh: the account has no Plattenregal files yet. missing_ids: IDs that answer 404.
@@ -100,7 +111,7 @@ def make_drive(status_override=None, email=HINT, fresh=False, missing_ids=(), ab
     held: if a list, catalog downloads are not answered; a callable that answers is appended.
     hold_if: optional predicate (method, url, body); matching requests are held in `held` instead
     and answered normally when the callable is invoked."""
-    log = []
+    log = RequestLog()
     media_left = [media_failures]
 
     def handler(route):
@@ -120,6 +131,7 @@ def make_drive(status_override=None, email=HINT, fresh=False, missing_ids=(), ab
         cors = {'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*',
                 'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS'}
         log.append((req.method, url, body))
+        log.tokens.append(req.headers.get('authorization', ''))
 
         def reply(payload, status=200):
             route.fulfill(status=status, headers={**cors, 'Content-Type': 'application/json'},
@@ -252,6 +264,14 @@ def poll_label(pg, label, timeout=5.0):
         time.sleep(0.05)
 
 
+def poll(pg, cond, timeout=5.0):
+    # Python-side polling for conditions on the fake Drive (its requests are answered here).
+    end = time.time() + timeout
+    while time.time() < end and not cond():
+        pg.wait_for_timeout(50)
+    return cond()
+
+
 def valid_token(token='tok-valid', seconds=3600):
     return {'accessToken': token, 'expiresAt': now_ms() + seconds * 1000}
 
@@ -267,9 +287,10 @@ try:
         b = p.chromium.launch(**launch)
 
         print('1. relaunch with an unexpired token')
-        ctx, pg, log = open_page(b, local={SETTINGS_KEY: CONNECTED_SETTINGS, TOKEN_KEY: valid_token()})
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: AUTO_SYNC, TOKEN_KEY: valid_token()})
+        wait_label(pg, 'Synchronisiert')  # issue #2: the startup sync runs with the restored token
         bd = badge(pg)
-        check(bd['label'] == 'Drive aktiv' and 'sync-ok' in bd['cls'], f'badge connected ({bd})')
+        check(bd['label'] == 'Synchronisiert' and 'sync-ok' in bd['cls'], f'badge connected and synced ({bd})')
         check(len(gis(pg)['requests']) == 0, 'no requestAccessToken call')
         ctx.close()
 
@@ -312,14 +333,16 @@ try:
         ctx.close()
 
         print('3. "Trennen" is reachable in the reconnect state')
-        ctx, pg, log = open_page(b, local={SETTINGS_KEY: CONNECTED_SETTINGS, TOKEN_KEY: EXPIRED})
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: {**CONNECTED_SETTINGS, 'lastSyncedLocalUpdatedAt': REMOTE_MODIFIED},
+                                           TOKEN_KEY: EXPIRED})
         open_settings(pg)
         check(pg.locator('#btn-gdrive-disconnect').is_visible(), 'Trennen visible')
         pg.click('#btn-gdrive-disconnect')
         pg.wait_for_timeout(200)
         s = ls(pg, SETTINGS_KEY)
         check(s.get('driveAccountHint') == '', 'hint cleared')
-        check(all(s.get(k) is None for k in ('driveFileId', 'driveFolderId', 'driveCoversFolderId', 'lastRemoteModifiedTime')),
+        check(all(s.get(k) is None for k in ('driveFileId', 'driveFolderId', 'driveCoversFolderId', 'lastRemoteModifiedTime',
+                                       'lastSyncedLocalUpdatedAt')),
               'Drive link fields cleared')
         check(badge(pg)['label'] == 'Drive getrennt', f'badge after Trennen ({badge(pg)})')
         check(len(gis(pg)['requests']) == 0, 'no requestAccessToken call')
@@ -422,7 +445,12 @@ try:
         ctx.close()
 
         print('10. token gone between a debounced edit and its push')
-        ctx, pg, log = open_page(b, clock=True, local={SETTINGS_KEY: CONNECTED_SETTINGS, TOKEN_KEY: valid_token(seconds=120)})
+        # Synced baseline and an empty local catalog: the startup sync is a no-op (issue #2).
+        synced_empty = {'schemaVersion': 2, 'updatedAt': '2026-12-01T09:00:00.000Z', 'revision': 1, 'items': []}
+        ctx, pg, log = open_page(b, clock=True, local={
+            SETTINGS_KEY: {**AUTO_SYNC, 'lastSyncedLocalUpdatedAt': synced_empty['updatedAt']},
+            TOKEN_KEY: valid_token(seconds=120), CATALOG_KEY: synced_empty})
+        check(not any('alt=media' in u for _, u, _ in log), 'startup sync downloaded nothing')
         pg.click('#empty-demo-btn')
         check(badge(pg)['label'] == 'Synchronisiere…', f'push scheduled ({badge(pg)})')
         pg.clock.set_system_time(now_ms() + 3600 * 1000)
@@ -525,15 +553,19 @@ try:
         ctx.close()
 
         print('18. "Trennen", reconnect with a failing first pull, then a local edit')
+        # Auto-sync on for the edit's auto-push; an expired token keeps the startup sync from
+        # consuming the failing download.
         ctx, pg, log = open_page(b, media_failures=1,
-                                 local={SETTINGS_KEY: CONNECTED_SETTINGS, TOKEN_KEY: valid_token(), CATALOG_KEY: local_cat})
+                                 local={SETTINGS_KEY: AUTO_SYNC, TOKEN_KEY: EXPIRED, CATALOG_KEY: local_cat})
         open_settings(pg)
         pg.click('#btn-gdrive-disconnect')
         pg.wait_for_timeout(200)
         pg.click('#btn-gdrive-connect')
         wait_label(pg, 'Sync-Fehler')
         check(badge(pg)['label'] == 'Sync-Fehler', f'first pull failed ({badge(pg)})')
-        check(ls(pg, SETTINGS_KEY).get('lastRemoteModifiedTime') is None, 'no baseline after the failed pull')
+        s = ls(pg, SETTINGS_KEY)
+        check(s.get('lastRemoteModifiedTime') is None and s.get('lastSyncedLocalUpdatedAt') is None,
+              'no baseline after the failed pull')
         pg.click('[data-close-modal="settings-modal"]')
         pg.click('.sort-pill:not(.active)')  # selecting another sorting persists the catalog
         try:
@@ -542,7 +574,8 @@ try:
             pass  # asserted below
         check(not uploads(log), f'remote catalog not overwritten ({uploads(log)})')
         check(conflict_open(pg) is True, 'conflict dialog open')
-        check(badge(pg)['label'] == 'Konflikt', f'badge ({badge(pg)})')
+        # issue #2: the auto-push runs a full sync, which finds the conflict before uploading.
+        check(badge(pg)['label'] == 'Abgleich nötig', f'badge ({badge(pg)})')
         ctx.close()
 
         print('19. signed in before, but the first sync never stored a file ID')
@@ -609,35 +642,47 @@ try:
         ctx.close()
 
         print('23. "Trennen" and connect account B while an old push uploads a cover')
+        # Since issue #2 the push runs inside a sync: account A's startup sync finds no catalog
+        # file (fresh Drive) and creates one, uploading the cover first. Syncs run one at a time,
+        # so account B's sync waits for the old one: the held cover lookup is answered after the
+        # connect, and the old push must stop before writing a catalog.
         held = []
         cover_cat = {'schemaVersion': 2, 'updatedAt': '2026-12-05T10:00:00.000Z', 'revision': 9,
                      'items': [{'id': 'c1', 'artist': 'Cover', 'title': 'Own Photo', 'format': 'Vinyl', 'hasLocalCover': True}]}
-        ctx, pg, log = open_page(b, held=held, hold_if=lambda m, u, body: 'covers-A' in u,
-                                 email='b@example.com', fresh=True, missing_ids=a_ids,
+        ctx, pg, log = open_page(b, held=held, hold_if=lambda m, u, body: 'covers-A' in u and not held,
+                                 email='b@example.com', fresh=True,
                                  local={SETTINGS_KEY: settings_a, TOKEN_KEY: valid_token(), CATALOG_KEY: cover_cat})
-        pg.evaluate('''() => caches.open('plattenregal-covers-v1').then((c) => c.put(
-          new URL('./_local_covers/c1.jpg', location.href).href,
-          new Response(new Blob(['fake-jpeg'], { type: 'image/jpeg' }), { headers: { 'Content-Type': 'image/jpeg' } })))''')
-        pg.click('.sort-pill:not(.active)')  # local edit: debounced push as account A
-        for _ in range(100):
-            if held:
-                break
-            pg.wait_for_timeout(50)
-        check(len(held) == 1, 'cover upload of the old push in flight')
+        # First load with auto-sync off: store the cover photo and wait for it, then turn the
+        # startup sync on and reload.
+        pg.evaluate('''async () => {
+          const cache = await caches.open('plattenregal-covers-v1');
+          await cache.put(new URL('./_local_covers/c1.jpg', location.href).href,
+            new Response(new Blob(['fake-jpeg'], { type: 'image/jpeg' }), { headers: { 'Content-Type': 'image/jpeg' } }));
+        }''')
+        pg.evaluate(f'''() => {{
+          const s = JSON.parse(localStorage.getItem({json.dumps(SETTINGS_KEY)}));
+          localStorage.setItem({json.dumps(SETTINGS_KEY)}, JSON.stringify({{ ...s, autoSync: true }}));
+        }}''')
+        check(not log, 'no Drive request before the reload')
+        pg.reload(wait_until='load')
+        check(poll(pg, lambda: len(held) == 1), 'cover upload of the old push in flight')
         open_settings(pg)
         pg.click('#btn-gdrive-disconnect')
-        pg.wait_for_timeout(100)
+        wait_label(pg, 'Drive getrennt')
         pg.click('#btn-gdrive-connect')
-        wait_label(pg, 'Synchronisiert')
-        check(ls(pg, SETTINGS_KEY).get('driveFileId') == 'file-B', 'connected as account B')
-        catalog_writes = lambda: [(m, u) for m, u, body in log if '/upload/' in u and 'catalog.json' in body]
-        writes_before = len(catalog_writes())
+        check(poll(pg, lambda: any('/drive/v3/about' in u for _, u, _ in log)), 'signed in as account B')
+        catalog_writes = lambda: [(m, u, body) for m, u, body in log if '/upload/' in u and 'catalog.json' in body]
+        check(not catalog_writes(), 'no catalog upload while the old push is held')
         for answer in held:
             answer()
-        pg.wait_for_timeout(1000)
-        check(len(catalog_writes()) == writes_before, f'no catalog upload from the old push ({catalog_writes()[writes_before:]})')
+        wait_label(pg, 'Synchronisiert')
+        check(ls(pg, SETTINGS_KEY).get('driveFileId') == 'file-B', 'connected as account B')
+        writes = catalog_writes()
+        check(len(writes) == 1 and 'folder-A' not in writes[0][2] and 'file-A' not in writes[0][1],
+              f'only account B\'s catalog was written ({[(m, u) for m, u, _ in writes]})')
+        write_tokens = [log.tokens[i] for i, (m, u, body) in enumerate(log) if '/upload/' in u and 'catalog.json' in body]
+        check(write_tokens == ['Bearer tok-new'], f'the only catalog write carries account B\'s token ({write_tokens})')
         check(badge(pg)['label'] == 'Synchronisiert', f'badge ({badge(pg)})')
-        check(ls(pg, SETTINGS_KEY).get('driveFileId') == 'file-B', 'still linked to account B')
         ctx.close()
 
         b.close()

@@ -8,7 +8,7 @@ Eine leichtgewichtige, serverlose **Progressive Web App (PWA)** zum Katalogisier
   - **Mein Regal:** Bildet deine exakte physische Fächer- und Reihenfolge ab (Drag & Drop am PC, Pfeil-Buttons & Fach-Dropdown mobil).
   - **Regel-Sortierungen:** Eigene Sortierkriterien (Gruppierung + bis zu 3 Sortierstufen) anlegen, speichern und umschalten.
   - **KI-Sortiervorschläge:** Gruppierungen von Gemini vorschlagen lassen, als Sortierung abspeichern oder direkt in „Mein Regal“ übernehmen.
-- **Google-Drive-Datenbank (JSON):** Speichert deine gesamte Datenbank als `catalog.json` (Schema v2) in `/Plattenregal/` auf deinem Google Drive mit Konflikterkennung und Offline-Cache.
+- **Google-Drive-Datenbank (JSON):** Speichert deine gesamte Datenbank als `catalog.json` (Schema v2) in `/Plattenregal/` auf deinem Google Drive mit Offline-Cache. Ist „Änderungen automatisch mit Google Drive synchronisieren“ an und die Google-Sitzung gültig, gleicht die App beim Start und bei der Rückkehr in die App (höchstens einmal pro Minute) automatisch ab: Änderungen eines anderen Geräts werden übernommen, eigene hochgeladen. Sie fragt nach, wenn beide Seiten geändert wurden, wenn der lokale Katalog geleert wurde, während auf Google Drive noch Medien liegen, und beim ersten Abgleich eines Geräts, wenn sich die Kataloge unterscheiden.
 - **Zero-Build-Architektur:** Reines HTML, CSS und ES Modules – kein Node.js, kein Build-Step, direkt auf GitHub Pages lauffähig.
 
 ---
@@ -109,7 +109,8 @@ plattenregal/
     ├── main.js                     # App-State, Orchestrierung & Sync-Lifecycle
     ├── schema.js                   # Schema v2, Validierung, Migration v1→v2
     ├── core/
-    │   └── sorting-engine.js       # Mein Regal, Regel-Sortierungen & KI-Snapshots
+    │   ├── sorting-engine.js       # Mein Regal, Regel-Sortierungen & KI-Snapshots
+    │   └── sync-decision.js        # Drive-Abgleich: Pull, Push oder Konflikt seit dem letzten Sync
     ├── storage/
     │   ├── storage-interface.js    # LocalStorage + Cache-API Cover-Speicher
     │   └── google-drive-adapter.js # GIS OAuth 2.0 + Drive REST API v3 + Konfliktcheck
