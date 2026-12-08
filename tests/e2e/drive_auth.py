@@ -167,7 +167,7 @@ def make_drive(status_override=None, email=HINT, fresh=False, missing_ids=(), ab
     return log, handler
 
 
-def open_page(browser, local=None, session=None, clock=False, gis_mode='ok', **drive_opts):
+def open_page(browser, local=None, session=None, clock=False, gis_mode='ok', init_script=None, **drive_opts):
     ctx = browser.new_context(service_workers='block')
     ctx.set_default_timeout(5000)
     pg = ctx.new_page()
@@ -185,6 +185,8 @@ def open_page(browser, local=None, session=None, clock=False, gis_mode='ok', **d
     pg.route('**/*', router)
     pg.add_init_script(seed_script(local, session, gis_mode))
     pg.add_init_script(GIS_MOCK)
+    if init_script:
+        pg.add_init_script(init_script)
     if clock:
         pg.clock.install()
     pg.goto(f'{base}/index.html', wait_until='load')
@@ -625,16 +627,20 @@ try:
         ctx.close()
 
         print('23. "Trennen" and connect account B while an old push uploads a cover')
+        # Since issue #2 the push runs inside a sync: account A's startup sync finds no catalog
+        # file (fresh Drive) and creates one, uploading the cover first. Syncs run one at a time,
+        # so account B's sync waits for the old one: the held cover lookup is answered after the
+        # connect, and the old push must stop before writing a catalog.
         held = []
         cover_cat = {'schemaVersion': 2, 'updatedAt': '2026-12-05T10:00:00.000Z', 'revision': 9,
                      'items': [{'id': 'c1', 'artist': 'Cover', 'title': 'Own Photo', 'format': 'Vinyl', 'hasLocalCover': True}]}
-        ctx, pg, log = open_page(b, held=held, hold_if=lambda m, u, body: 'covers-A' in u,
-                                 email='b@example.com', fresh=True, missing_ids=a_ids,
-                                 local={SETTINGS_KEY: settings_a, TOKEN_KEY: valid_token(), CATALOG_KEY: cover_cat})
-        pg.evaluate('''() => caches.open('plattenregal-covers-v1').then((c) => c.put(
+        ctx, pg, log = open_page(b, held=held, hold_if=lambda m, u, body: 'covers-A' in u and not held,
+                                 email='b@example.com', fresh=True,
+                                 local={SETTINGS_KEY: {**settings_a, 'autoSync': True}, TOKEN_KEY: valid_token(),
+                                        CATALOG_KEY: cover_cat},
+                                 init_script='''caches.open('plattenregal-covers-v1').then((c) => c.put(
           new URL('./_local_covers/c1.jpg', location.href).href,
-          new Response(new Blob(['fake-jpeg'], { type: 'image/jpeg' }), { headers: { 'Content-Type': 'image/jpeg' } })))''')
-        pg.click('.sort-pill:not(.active)')  # local edit: debounced push as account A
+          new Response(new Blob(['fake-jpeg'], { type: 'image/jpeg' }), { headers: { 'Content-Type': 'image/jpeg' } })));''')
         for _ in range(100):
             if held:
                 break
@@ -644,16 +650,17 @@ try:
         pg.click('#btn-gdrive-disconnect')
         pg.wait_for_timeout(100)
         pg.click('#btn-gdrive-connect')
-        wait_label(pg, 'Synchronisiert')
-        check(ls(pg, SETTINGS_KEY).get('driveFileId') == 'file-B', 'connected as account B')
-        catalog_writes = lambda: [(m, u) for m, u, body in log if '/upload/' in u and 'catalog.json' in body]
-        writes_before = len(catalog_writes())
+        pg.wait_for_timeout(200)
+        catalog_writes = lambda: [(m, u, body) for m, u, body in log if '/upload/' in u and 'catalog.json' in body]
+        check(not catalog_writes(), 'no catalog upload while the old push is held')
         for answer in held:
             answer()
-        pg.wait_for_timeout(1000)
-        check(len(catalog_writes()) == writes_before, f'no catalog upload from the old push ({catalog_writes()[writes_before:]})')
+        wait_label(pg, 'Synchronisiert')
+        check(ls(pg, SETTINGS_KEY).get('driveFileId') == 'file-B', 'connected as account B')
+        writes = catalog_writes()
+        check(len(writes) == 1 and 'folder-A' not in writes[0][2] and 'file-A' not in writes[0][1],
+              f'only account B\'s catalog was written ({[(m, u) for m, u, _ in writes]})')
         check(badge(pg)['label'] == 'Synchronisiert', f'badge ({badge(pg)})')
-        check(ls(pg, SETTINGS_KEY).get('driveFileId') == 'file-B', 'still linked to account B')
         ctx.close()
 
         b.close()
