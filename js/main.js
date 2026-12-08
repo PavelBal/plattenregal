@@ -227,9 +227,10 @@ async function uploadMissingLocalCovers(session = driveSessionId) {
   if (!driveAdapter.isConnected()) return;
   let changed = false;
   for (const item of state.catalog.items) {
+    if (session !== driveSessionId) return;
     if (!item.coverUrl && item.hasLocalCover && !item.coverDriveFileId) {
       const blob = await localStore.getCoverBlob(item.id);
-      if (blob) {
+      if (blob && session === driveSessionId) {
         try {
           const driveId = await driveAdapter.uploadCover(item.id, blob, { cached: state.settings });
           if (session !== driveSessionId) return;
@@ -257,6 +258,9 @@ async function pushToDrive({ force = false, silent = false } = {}) {
   setSyncIndicator('busy', 'Synchronisiere…');
   try {
     await uploadMissingLocalCovers(session);
+    // After "Trennen" or an account switch the token and settings belong to another link:
+    // this push must not write the catalog there.
+    if (session !== driveSessionId) return;
     const res = await driveAdapter.pushCatalog(state.catalog, {
       cached: state.settings,
       force

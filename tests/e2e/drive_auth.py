@@ -93,11 +93,13 @@ def seed_script(local=None, session=None, gis_mode='ok'):
 
 
 def make_drive(status_override=None, email=HINT, fresh=False, missing_ids=(), about_status=200, media_failures=0,
-               held=None):
+               held=None, hold_if=None):
     """fresh: the account has no Plattenregal files yet. missing_ids: IDs that answer 404.
     about_status: HTTP status of the about endpoint (account email lookup).
     media_failures: how many catalog downloads (alt=media) answer 500 before succeeding.
-    held: if a list, catalog downloads are not answered; a callable that answers is appended."""
+    held: if a list, catalog downloads are not answered; a callable that answers is appended.
+    hold_if: optional predicate (method, url, body); matching requests are held in `held` instead
+    and answered normally when the callable is invoked."""
     log = []
     media_left = [media_failures]
 
@@ -109,6 +111,14 @@ def make_drive(status_override=None, email=HINT, fresh=False, missing_ids=(), ab
         if req.method == 'OPTIONS':
             return route.fulfill(status=204, headers=cors)
         body = req.post_data or ''
+        if hold_if is not None and hold_if(req.method, url, body):
+            held.append(lambda: answer(route, req, url, body))
+            return None
+        answer(route, req, url, body)
+
+    def answer(route, req, url, body):
+        cors = {'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*',
+                'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS'}
         log.append((req.method, url, body))
 
         def reply(payload, status=200):
@@ -140,7 +150,7 @@ def make_drive(status_override=None, email=HINT, fresh=False, missing_ids=(), ab
                 if media_left[0] > 0:
                     media_left[0] -= 1
                     return reply({'error': {'code': 500}}, 500)
-                if held is not None:
+                if held is not None and hold_if is None:
                     held.append(lambda: reply(REMOTE_CATALOG))
                     return None
                 return reply(REMOTE_CATALOG)
@@ -596,6 +606,38 @@ try:
               and s.get('driveAccountHint') == '', f'settings stay unlinked ({s})')
         check(badge(pg)['label'] == 'Drive getrennt', f'badge ({badge(pg)})')
         check(pg.locator('.media-card').count() == 0, 'remote catalog not applied')
+        ctx.close()
+
+        print('23. "Trennen" and connect account B while an old push uploads a cover')
+        held = []
+        cover_cat = {'schemaVersion': 2, 'updatedAt': '2026-12-05T10:00:00.000Z', 'revision': 9,
+                     'items': [{'id': 'c1', 'artist': 'Cover', 'title': 'Own Photo', 'format': 'Vinyl', 'hasLocalCover': True}]}
+        ctx, pg, log = open_page(b, held=held, hold_if=lambda m, u, body: 'covers-A' in u,
+                                 email='b@example.com', fresh=True, missing_ids=a_ids,
+                                 local={SETTINGS_KEY: settings_a, TOKEN_KEY: valid_token(), CATALOG_KEY: cover_cat})
+        pg.evaluate('''() => caches.open('plattenregal-covers-v1').then((c) => c.put(
+          new URL('./_local_covers/c1.jpg', location.href).href,
+          new Response(new Blob(['fake-jpeg'], { type: 'image/jpeg' }), { headers: { 'Content-Type': 'image/jpeg' } })))''')
+        pg.click('.sort-pill:not(.active)')  # local edit: debounced push as account A
+        for _ in range(100):
+            if held:
+                break
+            pg.wait_for_timeout(50)
+        check(len(held) == 1, 'cover upload of the old push in flight')
+        open_settings(pg)
+        pg.click('#btn-gdrive-disconnect')
+        pg.wait_for_timeout(100)
+        pg.click('#btn-gdrive-connect')
+        wait_label(pg, 'Synchronisiert')
+        check(ls(pg, SETTINGS_KEY).get('driveFileId') == 'file-B', 'connected as account B')
+        catalog_writes = lambda: [(m, u) for m, u, body in log if '/upload/' in u and 'catalog.json' in body]
+        writes_before = len(catalog_writes())
+        for answer in held:
+            answer()
+        pg.wait_for_timeout(1000)
+        check(len(catalog_writes()) == writes_before, f'no catalog upload from the old push ({catalog_writes()[writes_before:]})')
+        check(badge(pg)['label'] == 'Synchronisiert', f'badge ({badge(pg)})')
+        check(ls(pg, SETTINGS_KEY).get('driveFileId') == 'file-B', 'still linked to account B')
         ctx.close()
 
         b.close()
