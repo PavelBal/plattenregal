@@ -731,13 +731,15 @@ const mediaModal = setupMediaModal({
         });
       }
     });
+    // Committed (new updatedAt) before the cover cleanup is awaited, so a sync that loads
+    // meanwhile sees the deletion instead of replacing it with a pull.
+    persistCatalog({ triggerSync: true });
+    renderAll();
+    notify('Medium gelöscht.');
     await localStore.deleteCoverBlob(id);
     if (existing?.coverDriveFileId && driveAdapter.isConnected()) {
       driveAdapter.deleteCover(existing.coverDriveFileId);
     }
-    persistCatalog({ triggerSync: true });
-    renderAll();
-    notify('Medium gelöscht.');
   }
 });
 

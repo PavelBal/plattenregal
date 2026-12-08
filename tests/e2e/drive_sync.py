@@ -77,11 +77,17 @@ GIS_MOCK = """
 """
 
 # Date.now offset for the resume throttle: window.__nowOffset (ms) is added to every reading.
+# window.__cacheDeleteGate (a promise) holds Cache.delete(), e.g. the cover cleanup of a deletion.
 CLOCK_OFFSET = """
 (() => {
   const realNow = Date.now.bind(Date);
   window.__nowOffset = 0;
   Date.now = () => realNow() + window.__nowOffset;
+  const realDelete = Cache.prototype.delete;
+  Cache.prototype.delete = function (...args) {
+    const gate = window.__cacheDeleteGate;
+    return gate ? gate.then(() => realDelete.apply(this, args)) : realDelete.apply(this, args);
+  };
 })();
 """
 
@@ -934,6 +940,28 @@ try:
             wait_idle(pg)
             check(len(d.kinds('download')) == 2, f'downloaded again ({len(d.kinds("download"))} downloads)')
             check(baseline(pg) == (M2, U3), f'baseline matches the content ({baseline(pg)})')
+
+        with scenario('34. item deleted while a manual sync downloads: the pull sees the deletion'):
+            # The other device added an item; this one deletes l0 while the download is held and
+            # its cover cleanup is still pending.
+            remote_added = {**catalog(U1, 0, 'r'), 'items': [item(0, 'l'), item(0, 'r')]}
+            d = FakeDrive(remote=remote_added, modified=M1, hold={'download': 1})
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: {**BASELINE, 'autoSync': False}, TOKEN_KEY: valid_token(),
+                                       CATALOG_KEY: LOCAL_SYNCED})
+            pg.click('#btn-sync-status')
+            check(wait_py(pg, lambda: len(d.held) == 1), 'download held')
+            pg.click('.media-card')
+            wait_js(pg, "document.getElementById('media-modal').open")
+            pg.evaluate('() => { window.__cacheDeleteGate = new Promise((resolve) => { window.__openCacheDelete = resolve; }); }')
+            pg.click('#btn-delete-media')  # confirm() is accepted; the cover cleanup waits at the gate
+            d.release()
+            check(wait_conflict(pg), 'conflict instead of a pull')
+            pg.evaluate('window.__openCacheDelete()')
+            wait_js(pg, "!document.getElementById('media-modal').open")
+            wait_idle(pg)
+            ids = [i.get('id') for i in (ls(pg, CATALOG_KEY) or {}).get('items', [])]
+            check('l0' not in ids, f'deletion kept ({ids})')
+            check('Katalog von Google Drive aktualisiert (2 Medien).' not in toasts(pg), f'no pull ({toasts(pg)})')
 
         b.close()
 except Exception as exc:
