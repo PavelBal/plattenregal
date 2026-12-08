@@ -33,6 +33,7 @@ let pendingConflictSession = 0; // driveSessionId when the conflict dialog was f
 let syncLock = Promise.resolve(); // serializes syncs and the conflict dialog's actions
 let queuedSyncRun = null; // { interactive, promise } of a sync waiting for the lock
 let autoSyncAfterDialog = false; // an automatic sync waits for the open dialogs to close
+let conflictChoicePending = false; // a conflict choice waits for the sync lock
 let lastAutoSyncAt = 0;
 const AUTO_SYNC_MIN_INTERVAL_MS = 60 * 1000;
 const MAX_SYNC_ATTEMPTS = 3;
@@ -351,8 +352,10 @@ function isAnyDialogOpen(exceptId = null) {
 }
 
 // An automatic run never opens the conflict dialog on top of another dialog: it runs again when
-// that dialog closes. An open conflict dialog is updated in place.
+// that dialog closes. An open conflict dialog is updated in place. A conflict found by a sync that
+// ran before a pending conflict choice is dropped: the choice decides.
 function showConflict(remotePayload, reason, { automatic = false } = {}) {
+  if (conflictChoicePending) return;
   setSyncIndicator('warn', 'Abgleich nötig');
   if (automatic && isAnyDialogOpen('conflict-modal')) {
     autoSyncAfterDialog = true;
@@ -588,28 +591,31 @@ function openConflictModal(remotePayload, reason = 'remote-changed') {
   if (!dialog.open) dialog.showModal();
 }
 
-// Takes the remote shown in the dialog and closes it. Null when the Drive link changed since
-// ("Trennen", account switch): such a choice must not write the old IDs back.
-function takeConflictChoice() {
+// Takes the remote shown in the dialog, closes the dialog and runs the choice under the sync
+// lock, after any running sync. Nothing runs when the Drive link changed since ("Trennen",
+// account switch): such a choice must not write the old IDs back.
+function runConflictChoice(action) {
   const remote = pendingConflictRemote;
   const session = pendingConflictSession;
   pendingConflictRemote = null;
   document.getElementById('conflict-modal').close();
-  return remote && session === driveSessionId ? { remote, session } : null;
+  if (!remote || session !== driveSessionId) {
+    refreshSyncBadge();
+    return;
+  }
+  conflictChoicePending = true;
+  withSyncLock(async () => {
+    // Every sync queued before this choice has finished; conflicts found from here on count.
+    conflictChoicePending = false;
+    if (session === driveSessionId) await action(remote);
+  });
 }
 
 // Both choices record the baseline once their action succeeded. Closing the dialog without a
 // choice (Escape, Back) records nothing, so the next sync finds the same conflict again.
-// Both run under the sync lock, after any running sync.
 document.getElementById('btn-conflict-remote').addEventListener('click', () => {
-  const choice = takeConflictChoice();
-  if (!choice) {
-    refreshSyncBadge();
-    return;
-  }
-  withSyncLock(() => {
-    if (choice.session !== driveSessionId) return;
-    applyRemoteCatalog(choice.remote);
+  runConflictChoice((remote) => {
+    applyRemoteCatalog(remote);
     setSyncIndicator('ok', 'Synchronisiert');
     notify('Google-Drive-Version übernommen.', 'success');
   });
@@ -617,15 +623,10 @@ document.getElementById('btn-conflict-remote').addEventListener('click', () => {
 
 // Uploads only over the remote version shown in the dialog; a newer one raises a new conflict.
 document.getElementById('btn-conflict-local').addEventListener('click', () => {
-  const choice = takeConflictChoice();
-  if (!choice) {
-    refreshSyncBadge();
-    return;
-  }
-  withSyncLock(async () => {
-    if (choice.session !== driveSessionId) return;
-    const outcome = await pushToDrive({ silent: false, expectedRemoteModifiedTime: choice.remote.modifiedTime });
-    if (outcome === 'ok') reportPushed();
+  runConflictChoice(async (remote) => {
+    if ((await pushToDrive({ silent: false, expectedRemoteModifiedTime: remote.modifiedTime })) === 'ok') {
+      reportPushed();
+    }
   });
 });
 
@@ -815,14 +816,15 @@ const settingsModal = setupSettingsModal({
     updateSettings({ theme: next });
   },
   onLoadDemo: loadDemoData,
-  onClearLocal: () => {
+  // Resets this device: without a baseline the next sync takes the Drive catalog without asking.
+  // Runs under the sync lock, so a push still in flight cannot record its baseline afterwards.
+  onClearLocal: () => withSyncLock(() => {
     state.catalog = createEmptyCatalog();
     localStore.saveCatalog(state.catalog);
-    // Resets this device: without a baseline the next sync takes the Drive catalog without asking.
-    updateSettings({ lastRemoteModifiedTime: null, lastSyncedLocalUpdatedAt: null });
+    recordBaseline(null, null);
     renderAll();
     notify('Lokaler Katalog geleert.');
-  }
+  })
 });
 
 // --- Global Event Listeners ---
