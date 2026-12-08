@@ -8,6 +8,7 @@ Zero-build PWA (HTML, CSS, ES modules) for cataloging vinyl, CDs, cassettes and 
 2. **Secrets stay local.** `googleClientId` and `geminiApiKey` live only in `localStorage` (`plattenregal_settings_v1`), the Drive access token only in `localStorage` (`plattenregal_gdrive_token`), the Google account email only as `driveAccountHint` in the settings. None of them may enter the catalog object, `catalog.json` on Drive, JSON exports or Git; the token and the account email also stay out of the Konfig-Code.
 3. **Service worker.** When adding, renaming or removing any app file, update `APP_SHELL` in `sw.js` and bump `CACHE_NAME` (`plattenregal-shell-vN`). Other caches must not use the `plattenregal-shell-` prefix, because `activate` deletes those.
 4. **Offline first.** Every change is saved locally first. Google Drive sync is optional and must stay defensive: conflicts are detected via Drive `modifiedTime` and never overwritten silently. A missing baseline (`lastRemoteModifiedTime` null) counts as a conflict for an existing `catalog.json`; only `force` pushes skip the check.
+5. **Three-way sync.** `syncWithDrive()` in `main.js` compares local `catalog.updatedAt` and the Drive `modifiedTime` with the baseline of the last successful sync (`lastSyncedLocalUpdatedAt`, `lastRemoteModifiedTime`, settings only) and lets `decideSyncAction()` pick pull / push / conflict / no-op. The baseline is written only after an applied pull or a successful push, never before the decision or when the conflict dialog is closed without a choice. An empty local catalog never auto-pushes over a non-empty Drive catalog.
 
 ## Structure
 
@@ -20,6 +21,7 @@ icons/                   icon.svg, icon-192.png, icon-512.png
 js/main.js               State, rendering orchestration, persistence, Drive sync lifecycle
 js/schema.js             Schema v2, normalizeItem(), migrateCatalog() (v0/v1 → v2), demo data
 js/core/sorting-engine.js       applySorting() for shelf / rules / ai; convertSortingToShelfSections()
+js/core/sync-decision.js        decideSyncAction(): pure three-way Drive sync decision
 js/storage/storage-interface.js localStorage (catalog, settings) + Cache API for own cover photos
 js/storage/google-drive-adapter.js  GIS OAuth token client (drive.file), Drive REST v3, conflict check
 js/services/gemini-service.js   Photo → metadata, AI sorting suggestions (default gemini-2.5-flash)
@@ -53,7 +55,7 @@ Sorting:
 
 ## Storage keys
 
-- localStorage: `plattenregal_catalog_v2` (catalog), `plattenregal_settings_v1` (settings incl. secrets, Drive IDs, `driveAccountHint` (Google account email used as `login_hint`), theme, viewMode), `plattenregal_gdrive_token` (OAuth access token + `expiresAt`, kept until expiry so a relaunched PWA stays connected)
+- localStorage: `plattenregal_catalog_v2` (catalog), `plattenregal_settings_v1` (settings incl. secrets, Drive IDs, sync baseline, `driveAccountHint` (Google account email used as `login_hint`), theme, viewMode), `plattenregal_gdrive_token` (OAuth access token + `expiresAt`, kept until expiry so a relaunched PWA stays connected)
 - sessionStorage: none. A legacy `plattenregal_gdrive_token` entry from older versions is removed at startup, never adopted.
 - Cache API: `plattenregal-covers-v1` (own photos keyed `./_local_covers/<id>.jpg`), `plattenregal-shell-vN`
 - Drive: `/Plattenregal/catalog.json`, `/Plattenregal/covers/<itemId>.jpg`

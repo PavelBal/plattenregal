@@ -46,6 +46,9 @@ CONNECTED_SETTINGS = {
     'lastRemoteModifiedTime': REMOTE_MODIFIED,
     'driveAccountHint': HINT,
 }
+# Since issue #2 a valid token with auto-sync on syncs at startup. Scenarios that test the auth
+# paths alone turn auto-sync off so the startup sync does not run first.
+NO_AUTOSYNC = {**CONNECTED_SETTINGS, 'autoSync': False}
 
 # window.__gisMode: 'ok' (grant a token), 'cancel' (user closes the popup), 'pending' (popup open).
 GIS_MOCK = """
@@ -268,8 +271,9 @@ try:
 
         print('1. relaunch with an unexpired token')
         ctx, pg, log = open_page(b, local={SETTINGS_KEY: CONNECTED_SETTINGS, TOKEN_KEY: valid_token()})
+        wait_label(pg, 'Synchronisiert')  # issue #2: the startup sync runs with the restored token
         bd = badge(pg)
-        check(bd['label'] == 'Drive aktiv' and 'sync-ok' in bd['cls'], f'badge connected ({bd})')
+        check(bd['label'] == 'Synchronisiert' and 'sync-ok' in bd['cls'], f'badge connected and synced ({bd})')
         check(len(gis(pg)['requests']) == 0, 'no requestAccessToken call')
         ctx.close()
 
@@ -312,14 +316,16 @@ try:
         ctx.close()
 
         print('3. "Trennen" is reachable in the reconnect state')
-        ctx, pg, log = open_page(b, local={SETTINGS_KEY: CONNECTED_SETTINGS, TOKEN_KEY: EXPIRED})
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: {**CONNECTED_SETTINGS, 'lastSyncedLocalUpdatedAt': REMOTE_MODIFIED},
+                                           TOKEN_KEY: EXPIRED})
         open_settings(pg)
         check(pg.locator('#btn-gdrive-disconnect').is_visible(), 'Trennen visible')
         pg.click('#btn-gdrive-disconnect')
         pg.wait_for_timeout(200)
         s = ls(pg, SETTINGS_KEY)
         check(s.get('driveAccountHint') == '', 'hint cleared')
-        check(all(s.get(k) is None for k in ('driveFileId', 'driveFolderId', 'driveCoversFolderId', 'lastRemoteModifiedTime')),
+        check(all(s.get(k) is None for k in ('driveFileId', 'driveFolderId', 'driveCoversFolderId', 'lastRemoteModifiedTime',
+                                       'lastSyncedLocalUpdatedAt')),
               'Drive link fields cleared')
         check(badge(pg)['label'] == 'Drive getrennt', f'badge after Trennen ({badge(pg)})')
         check(len(gis(pg)['requests']) == 0, 'no requestAccessToken call')
@@ -369,7 +375,7 @@ try:
         ctx.close()
 
         print('6. switch from account A to account B')
-        settings_a = {**CONNECTED_SETTINGS, 'driveFileId': 'file-A', 'driveFolderId': 'folder-A',
+        settings_a = {**NO_AUTOSYNC, 'driveFileId': 'file-A', 'driveFolderId': 'folder-A',
                       'driveCoversFolderId': 'covers-A', 'driveAccountHint': 'a@example.com'}
         ctx, pg, log = open_page(b, local={SETTINGS_KEY: settings_a, TOKEN_KEY: valid_token()},
                                  email='b@example.com', fresh=True, missing_ids=('file-A', 'folder-A', 'covers-A'))
@@ -389,7 +395,7 @@ try:
 
         print('7. a 401 from Drive clears the token and asks to reconnect')
         ctx, pg, log = open_page(b, status_override=401,
-                                 local={SETTINGS_KEY: CONNECTED_SETTINGS, TOKEN_KEY: valid_token()})
+                                 local={SETTINGS_KEY: NO_AUTOSYNC, TOKEN_KEY: valid_token()})
         check(badge(pg)['label'] == 'Drive aktiv', 'connected before the 401')
         pg.click('#btn-sync-status')
         wait_label(pg, 'Neu verbinden')
@@ -401,7 +407,7 @@ try:
         ctx.close()
 
         print('8. local edit after the token expired mid-session')
-        ctx, pg, log = open_page(b, clock=True, local={SETTINGS_KEY: CONNECTED_SETTINGS, TOKEN_KEY: valid_token(seconds=120)})
+        ctx, pg, log = open_page(b, clock=True, local={SETTINGS_KEY: NO_AUTOSYNC, TOKEN_KEY: valid_token(seconds=120)})
         check(badge(pg)['label'] == 'Drive aktiv', 'connected at start')
         pg.clock.set_system_time(now_ms() + 3600 * 1000)  # past expiry, fires no timers
         pg.click('#empty-demo-btn')
@@ -411,7 +417,7 @@ try:
         ctx.close()
 
         print('9. app resumes after the token expired')
-        ctx, pg, log = open_page(b, clock=True, local={SETTINGS_KEY: CONNECTED_SETTINGS, TOKEN_KEY: valid_token(seconds=120)})
+        ctx, pg, log = open_page(b, clock=True, local={SETTINGS_KEY: NO_AUTOSYNC, TOKEN_KEY: valid_token(seconds=120)})
         check(badge(pg)['label'] == 'Drive aktiv', 'connected at start')
         pg.clock.set_system_time(now_ms() + 3600 * 1000)
         check(badge(pg)['label'] == 'Drive aktiv', 'badge unchanged until resume')
@@ -422,7 +428,12 @@ try:
         ctx.close()
 
         print('10. token gone between a debounced edit and its push')
-        ctx, pg, log = open_page(b, clock=True, local={SETTINGS_KEY: CONNECTED_SETTINGS, TOKEN_KEY: valid_token(seconds=120)})
+        # Synced baseline and an empty local catalog: the startup sync is a no-op (issue #2).
+        synced_empty = {'schemaVersion': 2, 'updatedAt': '2026-12-01T09:00:00.000Z', 'revision': 1, 'items': []}
+        ctx, pg, log = open_page(b, clock=True, local={
+            SETTINGS_KEY: {**CONNECTED_SETTINGS, 'lastSyncedLocalUpdatedAt': synced_empty['updatedAt']},
+            TOKEN_KEY: valid_token(seconds=120), CATALOG_KEY: synced_empty})
+        check(not any('alt=media' in u for _, u, _ in log), 'startup sync downloaded nothing')
         pg.click('#empty-demo-btn')
         check(badge(pg)['label'] == 'Synchronisiere…', f'push scheduled ({badge(pg)})')
         pg.clock.set_system_time(now_ms() + 3600 * 1000)
@@ -511,7 +522,8 @@ try:
                      'items': [{'id': 'l1', 'artist': 'Local', 'title': 'Local One', 'format': 'Vinyl'}]}
 
         print('17. "Trennen", reconnect the same account with differing catalogs')
-        ctx, pg, log = open_page(b, local={SETTINGS_KEY: CONNECTED_SETTINGS, TOKEN_KEY: valid_token(), CATALOG_KEY: local_cat})
+        # Expired token: no startup sync (issue #2); "Trennen" is reachable in the reconnect state.
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: CONNECTED_SETTINGS, TOKEN_KEY: EXPIRED, CATALOG_KEY: local_cat})
         open_settings(pg)
         pg.click('#btn-gdrive-disconnect')
         pg.wait_for_timeout(200)
@@ -526,14 +538,16 @@ try:
 
         print('18. "Trennen", reconnect with a failing first pull, then a local edit')
         ctx, pg, log = open_page(b, media_failures=1,
-                                 local={SETTINGS_KEY: CONNECTED_SETTINGS, TOKEN_KEY: valid_token(), CATALOG_KEY: local_cat})
+                                 local={SETTINGS_KEY: CONNECTED_SETTINGS, TOKEN_KEY: EXPIRED, CATALOG_KEY: local_cat})
         open_settings(pg)
         pg.click('#btn-gdrive-disconnect')
         pg.wait_for_timeout(200)
         pg.click('#btn-gdrive-connect')
         wait_label(pg, 'Sync-Fehler')
         check(badge(pg)['label'] == 'Sync-Fehler', f'first pull failed ({badge(pg)})')
-        check(ls(pg, SETTINGS_KEY).get('lastRemoteModifiedTime') is None, 'no baseline after the failed pull')
+        s = ls(pg, SETTINGS_KEY)
+        check(s.get('lastRemoteModifiedTime') is None and s.get('lastSyncedLocalUpdatedAt') is None,
+              'no baseline after the failed pull')
         pg.click('[data-close-modal="settings-modal"]')
         pg.click('.sort-pill:not(.active)')  # selecting another sorting persists the catalog
         try:
@@ -542,7 +556,8 @@ try:
             pass  # asserted below
         check(not uploads(log), f'remote catalog not overwritten ({uploads(log)})')
         check(conflict_open(pg) is True, 'conflict dialog open')
-        check(badge(pg)['label'] == 'Konflikt', f'badge ({badge(pg)})')
+        # issue #2: the auto-push runs a full sync, which finds the conflict before uploading.
+        check(badge(pg)['label'] == 'Abgleich nötig', f'badge ({badge(pg)})')
         ctx.close()
 
         print('19. signed in before, but the first sync never stored a file ID')

@@ -12,7 +12,10 @@ export const DEFAULT_SETTINGS = {
   driveFileId: null,
   driveFolderId: null,
   driveCoversFolderId: null,
+  // Sync baseline: Drive modifiedTime and local catalog.updatedAt after the last successful
+  // pull or push. Device-local, never part of catalog.json.
   lastRemoteModifiedTime: null,
+  lastSyncedLocalUpdatedAt: null,
   // Google account email, used only as login_hint when reconnecting. Device-local, never in
   // the Konfig-Code, the catalog or exports.
   driveAccountHint: '',
