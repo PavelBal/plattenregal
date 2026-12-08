@@ -13,6 +13,9 @@ export const DEFAULT_SETTINGS = {
   driveFolderId: null,
   driveCoversFolderId: null,
   lastRemoteModifiedTime: null,
+  // Google account email, used only as login_hint when reconnecting. Device-local, never in
+  // the Konfig-Code, the catalog or exports.
+  driveAccountHint: '',
   theme: 'dark',
   viewMode: 'grid'
 };

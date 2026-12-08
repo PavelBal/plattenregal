@@ -20,36 +20,73 @@ export class GoogleDriveAdapter {
     this.tokenClient = null;
     this.accessToken = null;
     this.tokenExpiresAt = 0;
-    this._restoreSessionToken();
+    this._restoreToken();
   }
 
-  _restoreSessionToken() {
+  // The access token lives in localStorage until it expires (~1 h), so an installed PWA that
+  // starts a new session on every launch stays connected. Every storage access is guarded:
+  // blocked storage (privacy modes, SecurityError on the global itself) must not break the app.
+  _restoreToken() {
+    // Older versions kept the token in sessionStorage; such an entry is removed, never adopted.
     try {
-      const raw = sessionStorage.getItem(TOKEN_STORAGE_KEY);
+      globalThis.sessionStorage?.removeItem(TOKEN_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+    try {
+      const raw = globalThis.localStorage?.getItem(TOKEN_STORAGE_KEY);
       if (!raw) return;
       const parsed = JSON.parse(raw);
-      if (parsed.accessToken && parsed.expiresAt > Date.now() + 30000) {
+      if (parsed && typeof parsed.accessToken === 'string' && parsed.accessToken
+        && Number(parsed.expiresAt) > Date.now() + 30000) {
         this.accessToken = parsed.accessToken;
-        this.tokenExpiresAt = parsed.expiresAt;
-      } else {
-        sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+        this.tokenExpiresAt = Number(parsed.expiresAt);
+        return;
       }
+    } catch {
+      // malformed entry or blocked storage: dropped below
+    }
+    this._removeStoredToken();
+  }
+
+  _readStoredAccessToken() {
+    try {
+      const raw = globalThis.localStorage?.getItem(TOKEN_STORAGE_KEY);
+      return raw ? JSON.parse(raw)?.accessToken || null : null;
+    } catch {
+      return null;
+    }
+  }
+
+  _removeStoredToken() {
+    try {
+      globalThis.localStorage?.removeItem(TOKEN_STORAGE_KEY);
     } catch {
       // ignore
     }
   }
 
-  _storeSessionToken(token, expiresInSec) {
+  _storeToken(token, expiresInSec) {
     this.accessToken = token;
-    this.tokenExpiresAt = Date.now() + Math.max(60, (expiresInSec || 3500) - 60) * 1000;
+    this.tokenExpiresAt = Date.now() + Math.max(60, (Number(expiresInSec) || 3500) - 60) * 1000;
     try {
-      sessionStorage.setItem(TOKEN_STORAGE_KEY, JSON.stringify({
+      globalThis.localStorage?.setItem(TOKEN_STORAGE_KEY, JSON.stringify({
         accessToken: this.accessToken,
         expiresAt: this.tokenExpiresAt
       }));
     } catch {
-      // ignore
+      // ignore (storage full or blocked): the token still works for this session
     }
+  }
+
+  // onlyIfOwn: leave the stored token alone when another tab has already replaced it
+  // (used on 401, where this tab's token may simply be older than the stored one).
+  _clearToken({ onlyIfOwn = false } = {}) {
+    const own = this.accessToken;
+    this.accessToken = null;
+    this.tokenExpiresAt = 0;
+    if (onlyIfOwn && this._readStoredAccessToken() !== own) return;
+    this._removeStoredToken();
   }
 
   isGisLoaded() {
@@ -65,7 +102,9 @@ export class GoogleDriveAdapter {
     this.tokenClient = null;
   }
 
-  async signIn({ prompt = 'consent' } = {}) {
+  // Must be called directly from a user gesture (click): GIS opens a popup. prompt '' only shows
+  // the consent screen when Google needs it; 'select_account' lets the user pick another account.
+  async signIn({ prompt = '', loginHint = '' } = {}) {
     if (!this.clientId) {
       throw new Error('Bitte zuerst eine Google OAuth Client-ID in den Einstellungen eintragen.');
     }
@@ -73,8 +112,9 @@ export class GoogleDriveAdapter {
       throw new Error('Google Identity Services Script konnte nicht geladen werden (Offline oder Adblocker?).');
     }
 
+    const hint = (loginHint || '').trim();
     return new Promise((resolve, reject) => {
-      this.tokenClient = window.google.accounts.oauth2.initTokenClient({
+      const config = {
         client_id: this.clientId,
         scope: DRIVE_SCOPE,
         callback: (resp) => {
@@ -82,23 +122,24 @@ export class GoogleDriveAdapter {
             reject(new Error(`Google-Anmeldung fehlgeschlagen: ${resp.error}`));
             return;
           }
-          this._storeSessionToken(resp.access_token, Number(resp.expires_in));
+          this._storeToken(resp.access_token, resp.expires_in);
           resolve(this.accessToken);
         },
         error_callback: (err) => {
           reject(new Error(`Google-Anmeldung abgebrochen oder blockiert (${err?.type || 'unbekannt'}).`));
         }
-      });
-      this.tokenClient.requestAccessToken({ prompt });
+      };
+      const overrides = { prompt };
+      if (hint) overrides.login_hint = hint;
+      this.tokenClient = window.google.accounts.oauth2.initTokenClient(config);
+      this.tokenClient.requestAccessToken(overrides);
     });
   }
 
   signOut() {
     const token = this.accessToken;
-    this.accessToken = null;
-    this.tokenExpiresAt = 0;
-    sessionStorage.removeItem(TOKEN_STORAGE_KEY);
-    if (token && window.google?.accounts?.oauth2?.revoke) {
+    this._clearToken();
+    if (token && typeof window !== 'undefined' && window.google?.accounts?.oauth2?.revoke) {
       window.google.accounts.oauth2.revoke(token, () => {});
     }
   }
@@ -111,16 +152,29 @@ export class GoogleDriveAdapter {
     headers.set('Authorization', `Bearer ${this.accessToken}`);
     const res = await fetch(url, { ...options, headers });
     if (res.status === 401) {
-      this.accessToken = null;
-      this.tokenExpiresAt = 0;
-      sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+      this._clearToken({ onlyIfOwn: true });
       throw new Error('AUTH_EXPIRED');
     }
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
-      throw new Error(`Google Drive API Fehler (${res.status}): ${errText.slice(0, 200)}`);
+      const err = new Error(`Google Drive API Fehler (${res.status}): ${errText.slice(0, 200)}`);
+      err.status = res.status;
+      throw err;
     }
     return res;
+  }
+
+  // Email of the signed-in Google account, used only as login_hint for a silent reconnect.
+  // Returns '' on any error (offline, missing scope, unexpected payload).
+  async getAccountEmail() {
+    try {
+      const res = await this._fetchDrive('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)');
+      const data = await res.json();
+      const email = data?.user?.emailAddress;
+      return typeof email === 'string' ? email : '';
+    } catch {
+      return '';
+    }
   }
 
   async _findFile({ name, mimeType = null, parentId = null }) {
@@ -236,9 +290,16 @@ export class GoogleDriveAdapter {
       if (existing) fileId = existing.id;
     }
 
-    // Conflict check before overwriting
-    if (fileId && !force && cached.lastRemoteModifiedTime) {
-      const remoteMeta = await this.getFileMetadata(fileId).catch(() => null);
+    // Conflict check before overwriting an existing file. A missing baseline (first connect,
+    // after "Trennen" or an account switch, or a failed first pull) never matches the remote
+    // modifiedTime, so an unseen remote file raises a conflict instead of being overwritten.
+    if (fileId && !force) {
+      // Without the remote state the check cannot run: abort instead of overwriting blindly.
+      // Only "not found" continues (the update below then fails the same way).
+      const remoteMeta = await this.getFileMetadata(fileId).catch((err) => {
+        if (err?.status === 404) return null;
+        throw err;
+      });
       if (remoteMeta && !remoteMeta.trashed && remoteMeta.modifiedTime !== cached.lastRemoteModifiedTime) {
         const remote = await this.pullCatalog({ ...cached, driveFileId: fileId, driveFolderId: folderId, driveCoversFolderId: coversFolderId });
         throw new SyncConflictError(remote);

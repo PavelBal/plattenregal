@@ -153,6 +153,11 @@ code {
 }
 
 /* Buttons */
+/* .btn sets display, which would otherwise override the hidden attribute. */
+.btn[hidden] {
+  display: none;
+}
+
 .btn {
   display: inline-flex;
   align-items: center;
