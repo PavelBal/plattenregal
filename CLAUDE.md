@@ -7,7 +7,7 @@ Zero-build PWA (HTML, CSS, ES modules) for cataloging vinyl, CDs, cassettes and 
 1. **No build step.** No bundler, no `package.json`, no transpiling, no CSS/JS CDNs (the only external script is Google Identity Services in `index.html`). Everything must run as-is from GitHub Pages. `.nojekyll` keeps Pages from running Jekyll.
 2. **Secrets stay local.** `googleClientId` and `geminiApiKey` live only in `localStorage` (`plattenregal_settings_v1`), the Drive access token only in `localStorage` (`plattenregal_gdrive_token`), the Google account email only as `driveAccountHint` in the settings. None of them may enter the catalog object, `catalog.json` on Drive, JSON exports or Git; the token and the account email also stay out of the Konfig-Code.
 3. **Service worker.** When adding, renaming or removing any app file, update `APP_SHELL` in `sw.js` and bump `CACHE_NAME` (`plattenregal-shell-vN`). Other caches must not use the `plattenregal-shell-` prefix, because `activate` deletes those.
-4. **Offline first.** Every change is saved locally first. Google Drive sync is optional and must stay defensive: conflicts are detected via Drive `modifiedTime` and never overwritten silently.
+4. **Offline first.** Every change is saved locally first. Google Drive sync is optional and must stay defensive: conflicts are detected via Drive `modifiedTime` and never overwritten silently. A missing baseline (`lastRemoteModifiedTime` null) counts as a conflict for an existing `catalog.json`; only `force` pushes skip the check.
 
 ## Structure
 

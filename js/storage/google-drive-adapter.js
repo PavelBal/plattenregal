@@ -288,8 +288,10 @@ export class GoogleDriveAdapter {
       if (existing) fileId = existing.id;
     }
 
-    // Conflict check before overwriting
-    if (fileId && !force && cached.lastRemoteModifiedTime) {
+    // Conflict check before overwriting an existing file. A missing baseline (first connect,
+    // after "Trennen" or an account switch, or a failed first pull) never matches the remote
+    // modifiedTime, so an unseen remote file raises a conflict instead of being overwritten.
+    if (fileId && !force) {
       const remoteMeta = await this.getFileMetadata(fileId).catch(() => null);
       if (remoteMeta && !remoteMeta.trashed && remoteMeta.modifiedTime !== cached.lastRemoteModifiedTime) {
         const remote = await this.pullCatalog({ ...cached, driveFileId: fileId, driveFolderId: folderId, driveCoversFolderId: coversFolderId });

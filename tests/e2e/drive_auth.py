@@ -92,10 +92,12 @@ def seed_script(local=None, session=None, gis_mode='ok'):
     return ''.join(lines)
 
 
-def make_drive(status_override=None, email=HINT, fresh=False, missing_ids=(), about_status=200):
+def make_drive(status_override=None, email=HINT, fresh=False, missing_ids=(), about_status=200, media_failures=0):
     """fresh: the account has no Plattenregal files yet. missing_ids: IDs that answer 404.
-    about_status: HTTP status of the about endpoint (account email lookup)."""
+    about_status: HTTP status of the about endpoint (account email lookup).
+    media_failures: how many catalog downloads (alt=media) answer 500 before succeeding."""
     log = []
+    media_left = [media_failures]
 
     def handler(route):
         req = route.request
@@ -133,6 +135,9 @@ def make_drive(status_override=None, email=HINT, fresh=False, missing_ids=(), ab
             return reply({'id': 'folder-B' if name == 'Plattenregal' else 'covers-B', 'name': name})
         if u.path == '/drive/v3/files/file-1':
             if qs.get('alt') == ['media']:
+                if media_left[0] > 0:
+                    media_left[0] -= 1
+                    return reply({'error': {'code': 500}}, 500)
                 return reply(REMOTE_CATALOG)
             return reply({'id': 'file-1', 'name': 'catalog.json', 'modifiedTime': REMOTE_MODIFIED, 'trashed': False})
         if u.path == '/upload/drive/v3/files' and req.method == 'POST':
@@ -215,6 +220,14 @@ def name_lookups(log):
 
 def used_ids(log, ids):
     return [u for _, u, body in log if any(i in u or i in body for i in ids)]
+
+
+def conflict_open(pg):
+    return pg.evaluate("document.getElementById('conflict-modal').open")
+
+
+def uploads(log):
+    return [(m, u) for m, u, _ in log if '/upload/' in u]
 
 
 def valid_token(token='tok-valid', seconds=3600):
@@ -469,6 +482,45 @@ try:
         s = ls(pg, SETTINGS_KEY)
         check(s.get('driveFileId') == 'file-1' and not name_lookups(log), 'Drive IDs kept and reused')
         check(s.get('driveAccountHint') == HINT, 'hint updated to the Drive email')
+        ctx.close()
+
+        # A local catalog that differs from REMOTE_CATALOG (other items, newer updatedAt).
+        local_cat = {'schemaVersion': 2, 'updatedAt': '2026-12-05T10:00:00.000Z', 'revision': 9,
+                     'items': [{'id': 'l1', 'artist': 'Local', 'title': 'Local One', 'format': 'Vinyl'}]}
+
+        print('17. "Trennen", reconnect the same account with differing catalogs')
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: CONNECTED_SETTINGS, TOKEN_KEY: valid_token(), CATALOG_KEY: local_cat})
+        open_settings(pg)
+        pg.click('#btn-gdrive-disconnect')
+        pg.wait_for_timeout(200)
+        pg.click('#btn-gdrive-connect')
+        wait_label(pg, 'Abgleich nötig')
+        check(conflict_open(pg) is True, 'conflict dialog open')
+        check(badge(pg)['label'] == 'Abgleich nötig', f'badge ({badge(pg)})')
+        check(not uploads(log), f'nothing uploaded ({uploads(log)})')
+        s = ls(pg, SETTINGS_KEY)
+        check(s.get('driveFileId') == 'file-1' and s.get('driveAccountHint') == HINT, 'relinked by name to the same file')
+        ctx.close()
+
+        print('18. "Trennen", reconnect with a failing first pull, then a local edit')
+        ctx, pg, log = open_page(b, media_failures=1,
+                                 local={SETTINGS_KEY: CONNECTED_SETTINGS, TOKEN_KEY: valid_token(), CATALOG_KEY: local_cat})
+        open_settings(pg)
+        pg.click('#btn-gdrive-disconnect')
+        pg.wait_for_timeout(200)
+        pg.click('#btn-gdrive-connect')
+        wait_label(pg, 'Sync-Fehler')
+        check(badge(pg)['label'] == 'Sync-Fehler', f'first pull failed ({badge(pg)})')
+        check(ls(pg, SETTINGS_KEY).get('lastRemoteModifiedTime') is None, 'no baseline after the failed pull')
+        pg.click('[data-close-modal="settings-modal"]')
+        pg.click('.sort-pill:not(.active)')  # selecting another sorting persists the catalog
+        try:
+            pg.wait_for_function("document.getElementById('conflict-modal').open", timeout=5000)
+        except Exception:
+            pass  # asserted below
+        check(not uploads(log), f'remote catalog not overwritten ({uploads(log)})')
+        check(conflict_open(pg) is True, 'conflict dialog open')
+        check(badge(pg)['label'] == 'Konflikt', f'badge ({badge(pg)})')
         ctx.close()
 
         b.close()

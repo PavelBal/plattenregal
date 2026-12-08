@@ -3,7 +3,7 @@
 // Browser globals (localStorage, sessionStorage, window.google, fetch) are stubbed per test.
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { GoogleDriveAdapter } from '../js/storage/google-drive-adapter.js';
+import { GoogleDriveAdapter, SyncConflictError } from '../js/storage/google-drive-adapter.js';
 
 const TOKEN_KEY = 'plattenregal_gdrive_token';
 
@@ -209,4 +209,82 @@ test('getAccountEmail() returns "" on HTTP errors, network errors, odd payloads 
   const disconnected = new GoogleDriveAdapter();
   disconnected.signOut();
   assert.equal(await disconnected.getAccountEmail(), '');
+});
+
+// --- pushCatalog conflict check ---
+const REMOTE_TIME = '2026-12-01T10:00:00.000Z';
+const LINKED = { driveFileId: 'file-1', driveFolderId: 'folder-1', driveCoversFolderId: 'covers-1' };
+
+function fakeDrive({ catalogFiles = [{ id: 'file-1', name: 'catalog.json', modifiedTime: REMOTE_TIME }] } = {}) {
+  return async (url, options = {}) => {
+    const u = new URL(String(url));
+    const json = (body) => new Response(JSON.stringify(body), { status: 200 });
+    if (u.pathname.startsWith('/upload/')) {
+      return json({ id: u.pathname.endsWith('/files') ? 'file-new' : 'file-1', modifiedTime: '2026-12-02T10:00:00.000Z' });
+    }
+    if (u.pathname === '/drive/v3/files' && (options.method || 'GET') === 'GET') return json({ files: catalogFiles });
+    if (u.pathname === '/drive/v3/files/file-1' && u.searchParams.get('alt') === 'media') {
+      return json({ schemaVersion: 2, updatedAt: REMOTE_TIME, items: [] });
+    }
+    if (u.pathname === '/drive/v3/files/file-1') {
+      return json({ id: 'file-1', name: 'catalog.json', modifiedTime: REMOTE_TIME, trashed: false });
+    }
+    return new Response('unexpected', { status: 404 });
+  };
+}
+
+const uploads = () => fetchCalls.filter((c) => c.url.includes('/upload/'));
+
+test('pushCatalog() raises a conflict instead of overwriting an existing file without a baseline', async () => {
+  seedToken(localStorage);
+  const adapter = new GoogleDriveAdapter();
+  fetchImpl = fakeDrive();
+
+  await assert.rejects(
+    () => adapter.pushCatalog({ items: [] }, { cached: { ...LINKED, lastRemoteModifiedTime: null } }),
+    (err) => err instanceof SyncConflictError && err.remotePayload.fileId === 'file-1'
+  );
+  assert.deepEqual(uploads(), []);
+});
+
+test('pushCatalog() also checks a file found by name when no IDs are stored', async () => {
+  seedToken(localStorage);
+  const adapter = new GoogleDriveAdapter();
+  fetchImpl = fakeDrive();
+
+  await assert.rejects(
+    () => adapter.pushCatalog({ items: [] }, { cached: { driveFolderId: 'folder-1', driveCoversFolderId: 'covers-1' } }),
+    SyncConflictError
+  );
+  assert.deepEqual(uploads(), []);
+});
+
+test('pushCatalog() updates the file when the baseline matches the remote modifiedTime', async () => {
+  seedToken(localStorage);
+  const adapter = new GoogleDriveAdapter();
+  fetchImpl = fakeDrive();
+
+  const res = await adapter.pushCatalog({ items: [] }, { cached: { ...LINKED, lastRemoteModifiedTime: REMOTE_TIME } });
+  assert.equal(res.fileId, 'file-1');
+  assert.deepEqual(uploads().map((c) => c.options.method), ['PATCH']);
+});
+
+test('pushCatalog() creates the file when none exists yet, without a baseline', async () => {
+  seedToken(localStorage);
+  const adapter = new GoogleDriveAdapter();
+  fetchImpl = fakeDrive({ catalogFiles: [] });
+
+  const res = await adapter.pushCatalog({ items: [] }, { cached: { driveFolderId: 'folder-1', driveCoversFolderId: 'covers-1' } });
+  assert.equal(res.fileId, 'file-new');
+  assert.deepEqual(uploads().map((c) => c.options.method), ['POST']);
+});
+
+test('pushCatalog() with force overwrites without a conflict check', async () => {
+  seedToken(localStorage);
+  const adapter = new GoogleDriveAdapter();
+  fetchImpl = fakeDrive();
+
+  await adapter.pushCatalog({ items: [] }, { cached: { ...LINKED, lastRemoteModifiedTime: null }, force: true });
+  assert.deepEqual(uploads().map((c) => c.options.method), ['PATCH']);
+  assert.equal(fetchCalls.some((c) => c.url.endsWith('/files/file-1?fields=id,name,modifiedTime,trashed')), false);
 });
