@@ -304,3 +304,58 @@ test('pushCatalog() aborts when the remote metadata cannot be read', async () =>
   assert.deepEqual(uploads(), []);
   assert.ok(adapter.isConnected());
 });
+
+// --- getRemoteState (issue #2) ---
+const downloads = () => fetchCalls.filter((c) => c.url.includes('alt=media'));
+const trashedMeta = () => new Response(JSON.stringify({ id: 'file-1', modifiedTime: REMOTE_TIME, trashed: true }), { status: 200 });
+
+test('getRemoteState() returns metadata only, without downloading the catalog', async () => {
+  seedToken(localStorage);
+  const adapter = new GoogleDriveAdapter();
+  fetchImpl = fakeDrive();
+
+  const state = await adapter.getRemoteState(LINKED);
+  assert.deepEqual(state, {
+    exists: true, fileId: 'file-1', modifiedTime: REMOTE_TIME, folderId: 'folder-1', coversFolderId: 'covers-1'
+  });
+  assert.deepEqual(downloads(), []);
+  assert.deepEqual(fetchCalls.map((c) => new URL(c.url).pathname), ['/drive/v3/files/file-1']);
+});
+
+test('getRemoteState() treats a trashed or deleted cached file as missing and looks it up by name', async () => {
+  seedToken(localStorage);
+  const adapter = new GoogleDriveAdapter();
+
+  fetchImpl = fakeDrive({ catalogFiles: [], metadata: trashedMeta });
+  assert.equal((await adapter.getRemoteState(LINKED)).exists, false);
+
+  fetchImpl = fakeDrive({ catalogFiles: [], metadata: () => new Response('gone', { status: 404 }) });
+  const missing = await adapter.getRemoteState(LINKED);
+  assert.equal(missing.exists, false);
+  assert.equal(missing.fileId, null);
+
+  fetchImpl = fakeDrive({
+    catalogFiles: [{ id: 'file-2', name: 'catalog.json', modifiedTime: REMOTE_TIME }],
+    metadata: trashedMeta
+  });
+  const found = await adapter.getRemoteState(LINKED);
+  assert.equal(found.fileId, 'file-2');
+  assert.deepEqual(downloads(), []);
+});
+
+test('getRemoteState() propagates other metadata errors', async () => {
+  seedToken(localStorage);
+  const adapter = new GoogleDriveAdapter();
+  fetchImpl = fakeDrive({ metadata: () => new Response('backend error', { status: 500 }) });
+  await assert.rejects(() => adapter.getRemoteState(LINKED), (err) => err.status === 500);
+});
+
+test('pushCatalog() creates a new file instead of patching a trashed one', async () => {
+  seedToken(localStorage);
+  const adapter = new GoogleDriveAdapter();
+  fetchImpl = fakeDrive({ catalogFiles: [], metadata: trashedMeta });
+
+  const res = await adapter.pushCatalog({ items: [] }, { cached: { ...LINKED, lastRemoteModifiedTime: REMOTE_TIME } });
+  assert.equal(res.fileId, 'file-new');
+  assert.deepEqual(uploads().map((c) => c.options.method), ['POST']);
+});
