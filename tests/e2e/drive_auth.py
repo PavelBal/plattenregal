@@ -95,6 +95,14 @@ def seed_script(local=None, session=None, gis_mode='ok'):
     return ''.join(lines)
 
 
+class RequestLog(list):
+    """(method, url, body) per answered Drive request; tokens[i] is its Authorization header."""
+
+    def __init__(self):
+        super().__init__()
+        self.tokens = []
+
+
 def make_drive(status_override=None, email=HINT, fresh=False, missing_ids=(), about_status=200, media_failures=0,
                held=None, hold_if=None):
     """fresh: the account has no Plattenregal files yet. missing_ids: IDs that answer 404.
@@ -103,7 +111,7 @@ def make_drive(status_override=None, email=HINT, fresh=False, missing_ids=(), ab
     held: if a list, catalog downloads are not answered; a callable that answers is appended.
     hold_if: optional predicate (method, url, body); matching requests are held in `held` instead
     and answered normally when the callable is invoked."""
-    log = []
+    log = RequestLog()
     media_left = [media_failures]
 
     def handler(route):
@@ -123,6 +131,7 @@ def make_drive(status_override=None, email=HINT, fresh=False, missing_ids=(), ab
         cors = {'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*',
                 'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS'}
         log.append((req.method, url, body))
+        log.tokens.append(req.headers.get('authorization', ''))
 
         def reply(payload, status=200):
             route.fulfill(status=status, headers={**cors, 'Content-Type': 'application/json'},
@@ -671,6 +680,8 @@ try:
         writes = catalog_writes()
         check(len(writes) == 1 and 'folder-A' not in writes[0][2] and 'file-A' not in writes[0][1],
               f'only account B\'s catalog was written ({[(m, u) for m, u, _ in writes]})')
+        write_tokens = [log.tokens[i] for i, (m, u, body) in enumerate(log) if '/upload/' in u and 'catalog.json' in body]
+        check(write_tokens == ['Bearer tok-new'], f'the only catalog write carries account B\'s token ({write_tokens})')
         check(badge(pg)['label'] == 'Synchronisiert', f'badge ({badge(pg)})')
         ctx.close()
 
