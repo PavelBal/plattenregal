@@ -157,7 +157,9 @@ export class GoogleDriveAdapter {
     }
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
-      throw new Error(`Google Drive API Fehler (${res.status}): ${errText.slice(0, 200)}`);
+      const err = new Error(`Google Drive API Fehler (${res.status}): ${errText.slice(0, 200)}`);
+      err.status = res.status;
+      throw err;
     }
     return res;
   }
@@ -292,7 +294,12 @@ export class GoogleDriveAdapter {
     // after "Trennen" or an account switch, or a failed first pull) never matches the remote
     // modifiedTime, so an unseen remote file raises a conflict instead of being overwritten.
     if (fileId && !force) {
-      const remoteMeta = await this.getFileMetadata(fileId).catch(() => null);
+      // Without the remote state the check cannot run: abort instead of overwriting blindly.
+      // Only "not found" continues (the update below then fails the same way).
+      const remoteMeta = await this.getFileMetadata(fileId).catch((err) => {
+        if (err?.status === 404) return null;
+        throw err;
+      });
       if (remoteMeta && !remoteMeta.trashed && remoteMeta.modifiedTime !== cached.lastRemoteModifiedTime) {
         const remote = await this.pullCatalog({ ...cached, driveFileId: fileId, driveFolderId: folderId, driveCoversFolderId: coversFolderId });
         throw new SyncConflictError(remote);

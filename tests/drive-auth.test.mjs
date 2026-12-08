@@ -215,7 +215,7 @@ test('getAccountEmail() returns "" on HTTP errors, network errors, odd payloads 
 const REMOTE_TIME = '2026-12-01T10:00:00.000Z';
 const LINKED = { driveFileId: 'file-1', driveFolderId: 'folder-1', driveCoversFolderId: 'covers-1' };
 
-function fakeDrive({ catalogFiles = [{ id: 'file-1', name: 'catalog.json', modifiedTime: REMOTE_TIME }] } = {}) {
+function fakeDrive({ catalogFiles = [{ id: 'file-1', name: 'catalog.json', modifiedTime: REMOTE_TIME }], metadata = null } = {}) {
   return async (url, options = {}) => {
     const u = new URL(String(url));
     const json = (body) => new Response(JSON.stringify(body), { status: 200 });
@@ -227,6 +227,7 @@ function fakeDrive({ catalogFiles = [{ id: 'file-1', name: 'catalog.json', modif
       return json({ schemaVersion: 2, updatedAt: REMOTE_TIME, items: [] });
     }
     if (u.pathname === '/drive/v3/files/file-1') {
+      if (metadata) return metadata();
       return json({ id: 'file-1', name: 'catalog.json', modifiedTime: REMOTE_TIME, trashed: false });
     }
     return new Response('unexpected', { status: 404 });
@@ -287,4 +288,19 @@ test('pushCatalog() with force overwrites without a conflict check', async () =>
   await adapter.pushCatalog({ items: [] }, { cached: { ...LINKED, lastRemoteModifiedTime: null }, force: true });
   assert.deepEqual(uploads().map((c) => c.options.method), ['PATCH']);
   assert.equal(fetchCalls.some((c) => c.url.endsWith('/files/file-1?fields=id,name,modifiedTime,trashed')), false);
+});
+
+test('pushCatalog() aborts when the remote metadata cannot be read', async () => {
+  seedToken(localStorage);
+  const adapter = new GoogleDriveAdapter();
+  const cached = { ...LINKED, lastRemoteModifiedTime: REMOTE_TIME };
+
+  fetchImpl = fakeDrive({ metadata: () => new Response('backend error', { status: 500 }) });
+  await assert.rejects(() => adapter.pushCatalog({ items: [] }, { cached }), (err) => err.status === 500);
+
+  fetchImpl = fakeDrive({ metadata: () => { throw new TypeError('Failed to fetch'); } });
+  await assert.rejects(() => adapter.pushCatalog({ items: [] }, { cached }), TypeError);
+
+  assert.deepEqual(uploads(), []);
+  assert.ok(adapter.isConnected());
 });
