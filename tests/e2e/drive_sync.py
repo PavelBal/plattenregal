@@ -991,6 +991,39 @@ try:
             check(wait_conflict(pg), 'rechecked when the editor closed, without auto-sync')
             check(not d.uploaded, 'nothing uploaded')
 
+        with scenario('36. "Jetzt synchronisieren" in Settings, conflict over Settings: Drive version applied'):
+            d = FakeDrive(remote=REMOTE_OTHER, modified=M1)
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: {**BASELINE, 'autoSync': False}, TOKEN_KEY: valid_token(),
+                                       CATALOG_KEY: LOCAL_EDITED})
+            pg.click('#btn-open-settings')
+            pg.click('#btn-gdrive-sync-now')
+            check(wait_conflict(pg), 'conflict dialog over Settings')
+            pg.click('#btn-conflict-remote')
+            check(wait_cards(pg, 3), f'Drive version applied with Settings open ({cards(pg)} cards)')
+            check(wait_toast(pg, 'Google-Drive-Version übernommen.'), f'toast ({toasts(pg)})')
+            check(baseline(pg) == (M1, U1), f'baseline ({baseline(pg)})')
+            pg.keyboard.press('Escape')  # close Settings
+            wait_js(pg, "!document.querySelector('dialog[open]')")
+            quiet(pg)
+            check(not conflict_open(pg), 'no reopen after Settings closed')
+            check(cards(pg) == 3 and not d.uploaded, 'Drive version kept, nothing uploaded')
+
+        with scenario('37. new device, "Mit Google verbinden" in Settings, no-baseline conflict: Drive version applied'):
+            d = FakeDrive(remote=REMOTE_OTHER, modified=M1)
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: {**BASE_SETTINGS, 'autoSync': False}, CATALOG_KEY: LOCAL_EDITED})
+            pg.click('#btn-open-settings')
+            pg.click('#btn-gdrive-connect')
+            check(wait_conflict(pg), 'conflict dialog over Settings')
+            check(conflict_text(pg) == REASON_NO_BASELINE, f'reason: no baseline ({conflict_text(pg)})')
+            pg.click('#btn-conflict-remote')
+            check(wait_cards(pg, 3), f'Drive version applied with Settings open ({cards(pg)} cards)')
+            check(wait_toast(pg, 'Google-Drive-Version übernommen.'), f'toast ({toasts(pg)})')
+            check(baseline(pg) == (M1, U1), f'baseline ({baseline(pg)})')
+            pg.keyboard.press('Escape')
+            wait_js(pg, "!document.querySelector('dialog[open]')")
+            quiet(pg)
+            check(not conflict_open(pg) and not d.uploaded, 'no reopen, nothing uploaded')
+
         b.close()
 except Exception as exc:
     failures.append(f'exception: {exc}')

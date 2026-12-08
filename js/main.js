@@ -606,11 +606,13 @@ function openConflictModal(remotePayload, reason = 'remote-changed') {
 // Takes the remote shown in the dialog, closes the dialog and runs the choice under the sync
 // lock, after any running sync. Nothing runs when the Drive link changed since ("Trennen",
 // account switch): such a choice must not write the old IDs back. The action gets the local
-// updatedAt of the moment of the choice.
+// updatedAt of the moment of the choice and the dialogs that were open under the conflict dialog
+// (e.g. Settings, for "Mit Google verbinden" or "Jetzt synchronisieren").
 function runConflictChoice(action) {
   const remote = pendingConflictRemote;
   const session = pendingConflictSession;
   const choiceStamp = state.catalog.updatedAt;
+  const dialogsAtChoice = openDialogIds();
   pendingConflictRemote = null;
   document.getElementById('conflict-modal').close();
   if (!remote || session !== driveSessionId) {
@@ -621,17 +623,22 @@ function runConflictChoice(action) {
   withSyncLock(async () => {
     // Every sync queued before this choice has finished; conflicts found from here on count.
     conflictChoicePending = false;
-    if (session === driveSessionId) await action(remote, choiceStamp);
+    if (session === driveSessionId) await action(remote, choiceStamp, dialogsAtChoice);
   });
+}
+
+function openDialogIds() {
+  return new Set([...document.querySelectorAll('dialog[open]')].map((d) => d.id).filter((id) => id !== 'conflict-modal'));
 }
 
 // Both choices record the baseline once their action succeeded. Closing the dialog without a
 // choice (Escape, Back) records nothing, so the next sync finds the same conflict again.
 document.getElementById('btn-conflict-remote').addEventListener('click', () => {
-  runConflictChoice((remote, choiceStamp) => {
+  runConflictChoice((remote, choiceStamp, dialogsAtChoice) => {
     // An editor (or other dialog) opened while the choice waited for a sync keeps its state:
     // check again once the last dialog closes, also with auto-sync off (the user asked).
-    if (isAnyDialogOpen()) {
+    // Dialogs that were already open under the conflict dialog do not count.
+    if ([...openDialogIds()].some((id) => !dialogsAtChoice.has(id))) {
       manualRecheckSession = driveSessionId;
       setSyncIndicator('warn', 'Abgleich nötig');
       return;
