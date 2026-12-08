@@ -262,7 +262,7 @@ def scenario(title):
                 pass
 
 
-def open_page(browser, drive, local, settle=True):
+def open_page(browser, drive, local, settle=True, init=None):
     ctx = browser.new_context(service_workers='block')
     contexts.append(ctx)
     ctx.set_default_timeout(5000)
@@ -282,6 +282,8 @@ def open_page(browser, drive, local, settle=True):
     pg.add_init_script(seed_script(local))
     pg.add_init_script(GIS_MOCK)
     pg.add_init_script(CLOCK_OFFSET)
+    if init:
+        pg.add_init_script(init)
     pg.goto(f'{base}/index.html', wait_until='load')
     pg.wait_for_function("document.getElementById('sync-status-label').textContent !== ''")
     if settle:
@@ -1351,6 +1353,22 @@ try:
             check(active_pill(pg) == 'builtin-shelf', f'after "Lokalen Katalog leeren" ({active_pill(pg)})')
             reload(pg)
             check(active_pill(pg) == 'builtin-shelf', f'also after a reload ({active_pill(pg)})')
+
+        with scenario('54. the v2 update cannot write the catalog: the app still renders, captured later'):
+            v2 = {**LOCAL_SYNCED, 'sortings': [SORT_X], 'activeSortingId': 'sort-x'}
+            # The first catalog write of the page fails (storage full); later writes work.
+            block_once = f"""(() => {{
+              const realSet = Storage.prototype.setItem;
+              let blocked = false;
+              Storage.prototype.setItem = function (key, value) {{
+                if (key === {json.dumps(CATALOG_KEY)} && !blocked) {{ blocked = true; throw new Error('QuotaExceededError'); }}
+                return realSet.call(this, key, value);
+              }};
+            }})();"""
+            ctx, pg = open_page(b, FakeDrive(), {CATALOG_KEY: v2}, init=block_once)
+            check(cards(pg) == 1, f'app renders ({cards(pg)} cards)')
+            check(active_pill(pg) == 'sort-x', f'view taken over ({active_pill(pg)})')
+            check(ls(pg, CATALOG_KEY).get('activeSortingId') == 'sort-x', 'stored v2 value kept for the next start')
 
         b.close()
 except Exception as exc:

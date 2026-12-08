@@ -46,8 +46,14 @@ const MAX_SYNC_ATTEMPTS = 3;
 // so the sync has nothing to upload. A value already in the settings wins.
 const legacyActiveSortingId = localStore.loadLegacyActiveSortingId();
 if (legacyActiveSortingId !== null && storedCatalog) {
-  if (state.settings.activeSortingId == null) updateSettings({ activeSortingId: legacyActiveSortingId });
-  localStore.saveCatalog(state.catalog);
+  try {
+    if (state.settings.activeSortingId == null) updateSettings({ activeSortingId: legacyActiveSortingId });
+    localStore.saveCatalog(state.catalog);
+  } catch (err) {
+    // Storage full or blocked: the v2 value stays in the stored catalog and is taken over on the
+    // next start. The app still starts.
+    console.warn('Aktive Sortierung konnte nicht übernommen werden:', err);
+  }
 }
 
 // Apply initial theme & view mode
