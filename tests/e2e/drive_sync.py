@@ -921,10 +921,11 @@ try:
             d.release()
             wait_cards(pg, 0)
             wait_idle(pg)
-            if conflict_open(pg):  # only reachable if the old conflict survived the clear
+            closed = not conflict_open(pg)
+            if not closed:  # only reachable if the old conflict survived the clear
                 pg.click('#btn-conflict-local')
                 quiet(pg)
-            check(not conflict_open(pg), 'conflict about the cleared catalog closed')
+            check(closed, 'conflict about the cleared catalog closed')
             check(not d.uploaded, f'no upload of the empty catalog ({len(d.uploaded)})')
             check(cards(pg) == 0 and baseline(pg) == (None, None), f'cleared, no baseline ({baseline(pg)})')
             check(label(pg) != 'Abgleich nötig', f'badge ({label(pg)})')
