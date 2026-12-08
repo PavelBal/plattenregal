@@ -1,4 +1,5 @@
-export const SCHEMA_VERSION = 2;
+// v3: the active sorting is a per-device setting (settings.activeSortingId), not catalog data.
+export const SCHEMA_VERSION = 3;
 
 export const FORMAT_OPTIONS = ['Vinyl', 'CD', 'Kassette', 'Sonstiges'];
 export const CONDITION_OPTIONS = ['', 'M (Mint)', 'NM (Near Mint)', 'VG+ (Very Good+)', 'VG (Very Good)', 'G (Good)'];
@@ -90,8 +91,7 @@ export function createEmptyCatalog() {
         { id: 'sec-2', name: 'Fach 2 – CDs', itemIds: [] }
       ]
     },
-    sortings: getDefaultSortings(),
-    activeSortingId: 'builtin-shelf'
+    sortings: getDefaultSortings()
   };
 }
 
@@ -214,18 +214,16 @@ export function migrateCatalog(raw) {
     : [];
 
   const sortings = [...defaults, ...customSortings];
-  const activeSortingId = sortings.some((s) => s.id === source.activeSortingId)
-    ? source.activeSortingId
-    : 'builtin-shelf';
 
+  // v2 → v3: activeSortingId is dropped (main.js takes this device's value over into the
+  // settings first). updatedAt stays: the migration is not a catalog change.
   return {
     schemaVersion: SCHEMA_VERSION,
     updatedAt: source.updatedAt || new Date().toISOString(),
     revision: Number.isFinite(source.revision) ? source.revision : 1,
     items,
     shelf: { sections },
-    sortings,
-    activeSortingId
+    sortings
   };
 }
 

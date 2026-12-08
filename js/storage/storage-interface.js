@@ -19,6 +19,9 @@ export const DEFAULT_SETTINGS = {
   // Google account email, used only as login_hint when reconnecting. Device-local, never in
   // the Konfig-Code, the catalog or exports.
   driveAccountHint: '',
+  // The sorting this device shows (schema v3). null means "Mein Regal". Device-local: not in
+  // the catalog, catalog.json, exports or the Konfig-Code.
+  activeSortingId: null,
   theme: 'dark',
   viewMode: 'grid'
 };
@@ -31,6 +34,18 @@ export class LocalStorageAdapter {
       return migrateCatalog(JSON.parse(raw));
     } catch (err) {
       console.error('Fehler beim Laden des lokalen Katalogs:', err);
+      return null;
+    }
+  }
+
+  // Schema v2 kept the active sorting in the catalog. Reads it from the stored catalog as it is,
+  // before migrateCatalog() drops it, so main.js can move it into this device's settings.
+  loadLegacyActiveSortingId() {
+    try {
+      const raw = localStorage.getItem(CATALOG_KEY);
+      const id = raw ? JSON.parse(raw)?.activeSortingId : null;
+      return typeof id === 'string' && id ? id : null;
+    } catch {
       return null;
     }
   }

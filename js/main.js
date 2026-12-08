@@ -13,9 +13,10 @@ import { setupSettingsModal } from './ui/settings-modal.js';
 const localStore = new LocalStorageAdapter();
 const driveAdapter = new GoogleDriveAdapter();
 
+const storedCatalog = localStore.loadCatalog();
 const state = {
   settings: localStore.loadSettings(),
-  catalog: localStore.loadCatalog() || createEmptyCatalog(),
+  catalog: storedCatalog || createEmptyCatalog(),
   filters: {
     search: '',
     format: 'all',
@@ -38,6 +39,16 @@ let pendingConflict = null; // { remote, basis: { epoch, localStamp, remoteModif
 let lastAutoSyncAt = 0;
 const AUTO_SYNC_MIN_INTERVAL_MS = 60 * 1000;
 const MAX_SYNC_ATTEMPTS = 3;
+
+// Schema v3 moved the active sorting from the catalog into this device's settings. Take over the
+// v2 value of this device's stored catalog before anything saves the catalog (a save would drop
+// it), then store the migrated catalog without a new stamp: the migration is not a catalog change,
+// so the sync has nothing to upload. A value already in the settings wins.
+const legacyActiveSortingId = localStore.loadLegacyActiveSortingId();
+if (legacyActiveSortingId !== null && storedCatalog) {
+  if (state.settings.activeSortingId == null) updateSettings({ activeSortingId: legacyActiveSortingId });
+  localStore.saveCatalog(state.catalog);
+}
 
 // Apply initial theme & view mode
 document.documentElement.dataset.theme = state.settings.theme || 'dark';
@@ -172,15 +183,22 @@ function getFilteredItems() {
   });
 }
 
+// This device's view: settings.activeSortingId, or "Mein Regal" (the first sorting) when unset or
+// when that sorting no longer exists.
 function getActiveSorting() {
   return (
-    state.catalog.sortings.find((s) => s.id === state.catalog.activeSortingId) ||
+    state.catalog.sortings.find((s) => s.id === state.settings.activeSortingId) ||
     state.catalog.sortings[0]
   );
 }
 
 function renderAll() {
   const activeSorting = getActiveSorting();
+  if (state.settings.activeSortingId && state.settings.activeSortingId !== activeSorting.id) {
+    // The viewed sorting was deleted (here, on another device or by an import): keep the fallback,
+    // so a later pull that brings the ID back does not switch the view.
+    updateSettings({ activeSortingId: null });
+  }
   const filtered = getFilteredItems();
   const isFiltered =
     Boolean(state.filters.search.trim()) ||
@@ -189,9 +207,10 @@ function renderAll() {
 
   renderSortingsBar({
     catalog: state.catalog,
+    activeSortingId: activeSorting.id,
+    // A view change on this device, not a catalog change: no new stamp, no sync.
     onSelectSorting: (sortId) => {
-      state.catalog.activeSortingId = sortId;
-      persistCatalog({ triggerSync: true });
+      updateSettings({ activeSortingId: sortId });
       renderAll();
     }
   });
@@ -839,21 +858,19 @@ const sortManager = setupSortManager({
     } else {
       state.catalog.sortings.push(sorting);
     }
-    if (activate) state.catalog.activeSortingId = sorting.id;
+    if (activate) updateSettings({ activeSortingId: sorting.id });
     persistCatalog({ triggerSync: true });
     renderAll();
   },
   onDeleteSorting: (id) => {
+    if (!state.catalog.sortings.some((s) => s.id === id && !s.builtin)) return;
     state.catalog.sortings = state.catalog.sortings.filter((s) => s.id !== id || s.builtin);
-    if (state.catalog.activeSortingId === id) {
-      state.catalog.activeSortingId = 'builtin-shelf';
-    }
+    if (state.settings.activeSortingId === id) updateSettings({ activeSortingId: null });
     persistCatalog({ triggerSync: true });
     renderAll();
   },
   onSelectSorting: (id) => {
-    state.catalog.activeSortingId = id;
-    persistCatalog({ triggerSync: true });
+    updateSettings({ activeSortingId: id });
     renderAll();
   },
   onUpdateShelf: (newSections) => {
@@ -923,6 +940,7 @@ const settingsModal = setupSettingsModal({
     pendingSync = null;
     state.catalog = createEmptyCatalog();
     localStore.saveCatalog(state.catalog);
+    updateSettings({ activeSortingId: null }); // an emptied device starts with "Mein Regal"
     recordBaseline(null, null); // also closes a shown conflict
     renderAll();
     refreshSyncBadge();
