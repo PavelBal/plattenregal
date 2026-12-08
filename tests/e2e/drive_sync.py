@@ -924,6 +924,17 @@ try:
             check(not d.uploaded and not conflict_open(pg), 'pulled without upload or dialog')
             check(baseline(pg) == (M1, U1), f'baseline after the pull ({baseline(pg)})')
 
+        with scenario('33. Drive file changes between metadata and download: content discarded, read again'):
+            d = FakeDrive(remote=REMOTE_OTHER, modified=M1, hold={'download': 1})
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: LOCAL_SYNCED}, settle=False)
+            check(wait_py(pg, lambda: len(d.held) == 1), 'download held after the metadata said M1')
+            d.push_from_other_device(catalog(U3, 4, 'r'), M2)  # the held download answers with this
+            d.release()
+            check(wait_cards(pg, 4), f'newest catalog pulled ({cards(pg)} cards)')
+            wait_idle(pg)
+            check(len(d.kinds('download')) == 2, f'downloaded again ({len(d.kinds("download"))} downloads)')
+            check(baseline(pg) == (M2, U3), f'baseline matches the content ({baseline(pg)})')
+
         b.close()
 except Exception as exc:
     failures.append(f'exception: {exc}')

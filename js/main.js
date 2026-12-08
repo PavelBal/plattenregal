@@ -422,9 +422,20 @@ async function runSync({ interactive }) {
       remoteChanged: remote.modifiedTime !== lastRemoteModifiedTime,
       localHasItems: state.catalog.items.length > 0
     };
-    // Download only when the decision needs the content.
-    const remoteCatalog = needsRemoteCatalog(input) ? await driveAdapter.downloadCatalog(remote.fileId) : null;
-    if (stale()) return undefined;
+    // Download only when the decision needs the content; the no-op path stays metadata-only.
+    let remoteCatalog = null;
+    if (needsRemoteCatalog(input)) {
+      remoteCatalog = await driveAdapter.downloadCatalog(remote.fileId);
+      if (stale()) return undefined;
+      // The file may have changed after its metadata was read: then the content does not belong
+      // to remote.modifiedTime, which would become the baseline. Read both again.
+      const after = await driveAdapter.getFileMetadata(remote.fileId).catch((err) => {
+        if (err?.status === 404) return null;
+        throw err;
+      });
+      if (stale()) return undefined;
+      if (!after || after.trashed || after.modifiedTime !== remote.modifiedTime) return 'retry';
+    }
     const remotePayload = { ...remote, catalog: remoteCatalog };
     const remoteHasItems = remoteCatalog ? remoteCatalog.items.length > 0 : null;
     const action = decideSyncAction({
