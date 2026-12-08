@@ -118,10 +118,12 @@ class FakeDrive:
     """In-memory Drive with one folder pair and at most one catalog.json.
     hold: {'download'|'upload'|'cover': n or [i, ...]} keeps the first n (or the i-th, 1-based)
     such requests unanswered until release().
-    meta_status: HTTP status for catalog metadata requests. offline: every request fails."""
+    meta_status: HTTP status for catalog metadata requests. offline: every request fails.
+    lose_upload_reply: how many catalog uploads reach Drive but never get an answer.
+    email: the account's email address."""
 
     def __init__(self, remote=None, modified=M0, trashed=False, upload_status=200, meta_status=200,
-                 hold=None, offline=False):
+                 hold=None, offline=False, lose_upload_reply=0, email=HINT):
         self.remote = remote          # catalog dict or None (no file)
         self.modified = modified
         self.trashed = trashed
@@ -136,6 +138,8 @@ class FakeDrive:
         self.log = []                 # (kind, method, url)
         self.uploaded = []            # catalogs received by uploads
         self.counter = 0
+        self.lose_upload_reply = lose_upload_reply
+        self.email = email
 
     def push_from_other_device(self, cat, modified):
         self.remote, self.modified, self.trashed = cat, modified, False
@@ -143,7 +147,10 @@ class FakeDrive:
     def release(self):
         held, self.held = self.held, []
         for answer in held:
-            answer()
+            try:
+                answer()
+            except Exception:
+                pass  # the page aborted the request (deadline, "Trennen"): the late answer is lost
 
     def handle(self, route):
         req = route.request
@@ -171,7 +178,7 @@ class FakeDrive:
 
         live = self.remote is not None and not self.trashed
         if u.path == '/drive/v3/about':
-            return logged('about', lambda: reply({'user': {'emailAddress': HINT}}))
+            return logged('about', lambda: reply({'user': {'emailAddress': self.email}}))
         if u.path == '/drive/v3/files' and req.method == 'GET':
             q = qs.get('q', [''])[0]
             if 'google-apps.folder' in q:
@@ -214,6 +221,9 @@ class FakeDrive:
                     self.trashed = False
                 self.counter += 1
                 self.modified = f'2026-12-10T10:00:{self.counter:02d}.000Z'
+                if self.lose_upload_reply > 0:  # written on Drive, but the answer never arrives
+                    self.lose_upload_reply -= 1
+                    return None
                 reply({'id': self.file_id, 'modifiedTime': self.modified})
             return logged('upload', respond)
         return logged('other', lambda: reply({'error': 'unexpected'}, 404))
@@ -262,7 +272,7 @@ def scenario(title):
                 pass
 
 
-def open_page(browser, drive, local, settle=True, init=None):
+def open_page(browser, drive, local, settle=True, init=None, clock=False):
     ctx = browser.new_context(service_workers='block')
     contexts.append(ctx)
     ctx.set_default_timeout(5000)
@@ -284,6 +294,8 @@ def open_page(browser, drive, local, settle=True, init=None):
     pg.add_init_script(CLOCK_OFFSET)
     if init:
         pg.add_init_script(init)
+    if clock:  # fake timers that keep running; run_for() jumps to a Drive request deadline
+        pg.clock.install()
     pg.goto(f'{base}/index.html', wait_until='load')
     pg.wait_for_function("document.getElementById('sync-status-label').textContent !== ''")
     if settle:
@@ -449,12 +461,13 @@ def add_item(pg, artist):
     wait_js(pg, "!document.getElementById('media-modal').open")
 
 
-def conflict_with_waiting_sync(b):
+def conflict_with_waiting_sync(b, clock=False):
     """Conflict dialog open while the edit's automatic sync holds the lock (its download held).
     Download 1 (startup) is held for the edit; the startup sync then re-decides (download 2);
     download 3 belongs to the edit's automatic sync."""
     d = FakeDrive(remote=REMOTE_OTHER, modified=M1, hold={'download': [1, 3]})
-    ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: LOCAL_EDITED}, settle=False)
+    ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: LOCAL_EDITED},
+                        settle=False, clock=clock)
     check(wait_py(pg, lambda: len(d.held) == 1), 'startup download held')
     edit_locally(pg)  # schedules an automatic sync in 1.4 s
     d.release()
@@ -1435,6 +1448,137 @@ try:
             check(pg.evaluate('window.__failSettingsOnce') is False, 'the fallback write failed')
             check(active_pill(pg) == 'builtin-shelf', f'view falls back ({active_pill(pg)})')
             check(cards(pg) == 3 and baseline(pg) == (M1, U1), f'startup sync still pulled ({cards(pg)} cards)')
+
+        # --- issue #7: Drive request deadlines and aborts. pg.clock controls the deadlines
+        # (20 s metadata and lookups, 30 s catalog download and upload, 60 s covers). ---
+        with scenario('101. automatic sync, metadata never answers: "Offline" after 20 s, no toast, lock free'):
+            d = FakeDrive(remote=catalog(U0, 1, 'l'), modified=M0, hold={'meta': [1]})
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: LOCAL_SYNCED},
+                                settle=False, clock=True)
+            check(wait_py(pg, lambda: len(d.held) == 1), 'metadata request held')
+            pg.clock.run_for(19000)
+            check(label(pg) == 'Prüfe Drive…', f'still waiting before the deadline ({label(pg)})')
+            pg.clock.run_for(1100)
+            check(wait_label(pg, 'Offline'), f'badge after the deadline ({label(pg)})')
+            check('sync-warn' in pg.evaluate("document.getElementById('btn-sync-status').className"), 'warn badge')
+            check(not toasts(pg), f'no toast ({toasts(pg)})')
+            pg.click('#btn-sync-status')  # the lock is free: a manual sync runs at once
+            check(wait_toast(pg, UP_TO_DATE), f'next sync ran ({toasts(pg)})')
+            d.release()  # the late answer changes nothing
+            quiet(pg)
+            check(cards(pg) == 1 and baseline(pg) == (M0, U0), 'catalog and baseline unchanged')
+
+        with scenario('102. manual sync, metadata never answers: "Offline" and a German toast; the next sync runs'):
+            d = FakeDrive(remote=catalog(U0, 1, 'l'), modified=M0, hold={'meta': [1]})
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: {**BASELINE, 'autoSync': False}, TOKEN_KEY: valid_token(),
+                                       CATALOG_KEY: LOCAL_SYNCED}, clock=True)
+            pg.click('#btn-sync-status')
+            check(wait_py(pg, lambda: len(d.held) == 1), 'metadata request held')
+            pg.clock.run_for(20100)
+            check(wait_toast(pg, 'Keine Verbindung zu Google Drive.'), f'German toast ({toasts(pg)})')
+            check(label(pg) == 'Offline', f'badge ({label(pg)})')
+            pg.click('#btn-sync-status')
+            check(wait_toast(pg, UP_TO_DATE), f'next sync ran without a reload ({toasts(pg)})')
+
+        with scenario('103. pull download never answers: "Offline" after 30 s; catalog and baseline unchanged'):
+            d = FakeDrive(remote=REMOTE_OTHER, modified=M1, hold={'download': [1]})
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: LOCAL_SYNCED},
+                                settle=False, clock=True)
+            check(wait_py(pg, lambda: len(d.held) == 1), 'download held')
+            pg.clock.run_for(20100)
+            check(label(pg) == 'Prüfe Drive…', f'a download has 30 s ({label(pg)})')
+            pg.clock.run_for(10000)
+            check(wait_label(pg, 'Offline'), f'badge after the deadline ({label(pg)})')
+            d.release()  # the response arrives after the deadline
+            quiet(pg)
+            check(cards(pg) == 1 and baseline(pg) == (M0, U0), f'nothing applied ({cards(pg)} cards, {baseline(pg)})')
+            check(not toasts(pg), f'no toast ({toasts(pg)})')
+
+        with scenario('104. a conflict choice waiting behind a hanging sync runs after its deadline'):
+            d, pg = conflict_with_waiting_sync(b, clock=True)
+            pg.click('#btn-conflict-local')  # queued behind the automatic sync's hanging download
+            quiet(pg)
+            check(not d.uploaded, 'choice waits for the sync')
+            pg.clock.run_for(30100)
+            check(wait_toast(pg, 'Katalog auf Google Drive gespeichert.'), f'choice ran after the deadline ({toasts(pg)})')
+            check(len(d.uploaded) == 1, f'one upload ({len(d.uploaded)})')
+
+        with scenario('105. "Trennen" during a hanging request: "Drive getrennt" at once, no error; reconnect works'):
+            d = FakeDrive(remote=catalog(U0, 1, 'l'), modified=M0, hold={'meta': [1]})
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: LOCAL_SYNCED},
+                                settle=False, clock=True)
+            check(wait_py(pg, lambda: len(d.held) == 1), 'metadata request held')
+            pg.click('#btn-open-settings')
+            pg.click('#btn-gdrive-disconnect')
+            check(label(pg) == 'Drive getrennt', f'badge at once ({label(pg)})')
+            quiet(pg)
+            check(label(pg) == 'Drive getrennt', f'no error badge from the aborted request ({label(pg)})')
+            check(toasts(pg) == ['Google-Drive-Verbindung getrennt.'], f'no error toast ({toasts(pg)})')
+            pg.click('#btn-gdrive-connect')  # reconnect: the lock is free without advancing the clock
+            check(wait_label(pg, 'Synchronisiert'), f'synced after the reconnect ({label(pg)}, {toasts(pg)})')
+            d.release()
+            quiet(pg)
+            check(cards(pg) == 1 and baseline(pg) == (M0, U0), 'late answer changed nothing')
+
+        with scenario('106. account switch during a hanging request: the old request is aborted, the new sync runs'):
+            d = FakeDrive(remote=catalog(U0, 1, 'l'), modified=M0, hold={'meta': [1]}, email='b@example.com')
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: LOCAL_SYNCED},
+                                settle=False, clock=True)
+            check(wait_py(pg, lambda: len(d.held) == 1), 'metadata request of account A held')
+            pg.click('#btn-open-settings')
+            pg.click('#btn-gdrive-connect')  # "Neu anmelden": account B
+            check(wait_label(pg, 'Synchronisiert'), f'account B synced without a deadline ({label(pg)}, {toasts(pg)})')
+            check(ls(pg, SETTINGS_KEY).get('driveAccountHint') == 'b@example.com', 'linked to account B')
+            check(not any('Verbindung' in t for t in toasts(pg)), f'no error toast ({toasts(pg)})')
+
+        with scenario('107. "Lokalen Katalog leeren" during a hanging download: the next pull does not wait'):
+            d = FakeDrive(remote=REMOTE_OTHER, modified=M1, hold={'download': [1]})
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: LOCAL_SYNCED},
+                                settle=False, clock=True)
+            check(wait_py(pg, lambda: len(d.held) == 1), 'download held')
+            pg.click('#btn-open-settings')
+            pg.click('#btn-clear-local')
+            check(cards(pg) == 0, 'cleared at once')
+            pg.click('#btn-sync-status')  # no clock advance: the hanging read was aborted
+            check(wait_cards(pg, 3), f'pulled at once ({cards(pg)} cards)')
+            check(baseline(pg) == (M1, U1), f'baseline after the pull ({baseline(pg)})')
+
+        with scenario('108. a cover upload that never answers ends the pass as "Offline"; the next sync sends the rest'):
+            two_covers = {**LOCAL_EDITED, 'items': [{**item(0, 'l'), 'hasLocalCover': True}, {**item(1, 'l'), 'hasLocalCover': True}]}
+            d = FakeDrive(remote=catalog(U0, 1, 'l'), modified=M0, hold={'cover': [1]})
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: {**BASELINE, 'autoSync': False}, TOKEN_KEY: valid_token(),
+                                       CATALOG_KEY: two_covers}, clock=True)
+            pg.evaluate("""async () => {
+              const cache = await caches.open('plattenregal-covers-v1');
+              for (const id of ['l0', 'l1']) {
+                await cache.put(new URL(`./_local_covers/${id}.jpg`, location.href).href,
+                  new Response(new Blob(['fake-jpeg'], { type: 'image/jpeg' }), { headers: { 'Content-Type': 'image/jpeg' } }));
+              }
+            }""")
+            pg.click('#btn-sync-status')
+            check(wait_py(pg, lambda: len(d.held) == 1), 'first cover upload held')
+            pg.clock.run_for(30100)
+            check(label(pg) == 'Synchronisiere…', f'a cover upload has 60 s ({label(pg)})')
+            pg.clock.run_for(30000)
+            check(wait_label(pg, 'Offline'), f'badge after the deadline ({label(pg)})')
+            check(len(d.kinds('cover')) == 1 and not d.uploaded, f'pass ended: no second cover, no catalog ({d.log})')
+            pg.click('#btn-sync-status')
+            check(wait_toast(pg, 'Katalog auf Google Drive gespeichert.'), f'next sync pushed ({toasts(pg)})')
+            check(len(d.kinds('cover')) == 3 and len(d.uploaded) == 1, f'both covers, then the catalog ({len(d.kinds("cover"))})')
+
+        with scenario('109. upload reached Drive but its answer was lost: the next sync adopts, no conflict'):
+            d = FakeDrive(remote=catalog(U0, 1, 'l'), modified=M0, lose_upload_reply=1)
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: LOCAL_EDITED},
+                                settle=False, clock=True)
+            check(wait_py(pg, lambda: len(d.uploaded) == 1), 'upload written on Drive')
+            pg.clock.run_for(30100)
+            check(wait_label(pg, 'Offline'), f'badge after the lost answer ({label(pg)})')
+            check(baseline(pg) == (M0, U0), 'no baseline without an answer')
+            pg.click('#btn-sync-status')
+            check(wait_toast(pg, UP_TO_DATE), f'adopted ({toasts(pg)})')
+            check(not conflict_open(pg), 'no conflict dialog')
+            check(len(d.uploaded) == 1, f'no second upload ({len(d.uploaded)})')
+            check(baseline(pg) == (d.modified, U2), f'baseline adopted ({baseline(pg)})')
 
         b.close()
 except Exception as exc:

@@ -96,6 +96,13 @@ const DRIVE_LINK_FIELDS = [
 // and writes nothing: no catalog, settings, baseline or success badge.
 let syncEpoch = 0;
 
+// The only way to change the epoch. Running Drive requests of the old epoch are aborted so the
+// sync lock frees at once; abortWrites: false (the clear) lets an upload already in flight finish.
+function bumpSyncEpoch({ abortWrites }) {
+  syncEpoch++;
+  driveAdapter.abortInFlight({ includeWrites: abortWrites });
+}
+
 // Dialogs that hold catalog drafts. Settings and the conflict dialog hold none.
 const EDITOR_DIALOG_IDS = ['media-modal', 'shelf-modal', 'sort-modal', 'ai-sort-modal'];
 
@@ -285,14 +292,21 @@ function formatMediaCount(n) {
 }
 
 // Offline, DNS or blocked requests: fetch() rejects with a TypeError ("Failed to fetch",
-// "NetworkError when attempting to fetch resource.", "Load failed").
+// "NetworkError when attempting to fetch resource.", "Load failed"). A Drive request that missed
+// its deadline (code TIMEOUT) counts as one too.
 function isNetworkError(err) {
+  if (err?.code === 'TIMEOUT') return true;
   return err instanceof TypeError && /fetch|network|load failed/i.test(err.message || '');
 }
 
 // Shared by push and pull. Conflicts are handled by the caller before this.
 // silent: automatic run; no toast for an expired session or a missing connection.
 function handleDriveError(err, { silent = false } = {}) {
+  // Aborted on purpose ("Trennen", account switch, clear): no toast, no error badge.
+  if (err?.code === 'ABORTED') {
+    refreshSyncBadge();
+    return;
+  }
   if (err?.message === 'AUTH_EXPIRED') {
     refreshSyncBadge();
     if (!silent) notify('Google-Sitzung abgelaufen. Bitte kurz neu verbinden.', 'error');
@@ -307,27 +321,31 @@ function handleDriveError(err, { silent = false } = {}) {
   notify(err?.message || String(err), 'error');
 }
 
+// A missing connection or a missed deadline ends the sync pass (the remaining photos go with
+// the next sync); other errors skip the photo. Photos uploaded so far are kept either way.
 async function uploadMissingLocalCovers(epoch = syncEpoch) {
   if (!driveAdapter.isConnected()) return;
   let changed = false;
-  for (const item of state.catalog.items) {
-    if (epoch !== syncEpoch) return;
-    if (!item.coverUrl && item.hasLocalCover && !item.coverDriveFileId) {
-      const blob = await localStore.getCoverBlob(item.id);
-      if (blob && epoch === syncEpoch) {
-        try {
-          const driveId = await driveAdapter.uploadCover(item.id, blob, { cached: state.settings });
-          if (epoch !== syncEpoch) return;
-          item.coverDriveFileId = driveId;
-          changed = true;
-        } catch (err) {
-          console.warn('Eigenfoto konnte nicht auf Drive hochgeladen werden:', err);
+  try {
+    for (const item of state.catalog.items) {
+      if (epoch !== syncEpoch) return;
+      if (!item.coverUrl && item.hasLocalCover && !item.coverDriveFileId) {
+        const blob = await localStore.getCoverBlob(item.id);
+        if (blob && epoch === syncEpoch) {
+          try {
+            const driveId = await driveAdapter.uploadCover(item.id, blob, { cached: state.settings });
+            if (epoch !== syncEpoch) return;
+            item.coverDriveFileId = driveId;
+            changed = true;
+          } catch (err) {
+            if (isNetworkError(err)) throw err;
+            console.warn('Eigenfoto konnte nicht auf Drive hochgeladen werden:', err);
+          }
         }
       }
     }
-  }
-  if (changed) {
-    localStore.saveCatalog(state.catalog);
+  } finally {
+    if (changed) localStore.saveCatalog(state.catalog);
   }
 }
 
@@ -622,7 +640,7 @@ async function connectDrive({ prompt = '' } = {}) {
       (switchingAccount && (!email || !previousHint));
     const patch = { driveAccountHint: email || (switchingAccount ? '' : previousHint) };
     if (accountChanged) {
-      syncEpoch++;
+      bumpSyncEpoch({ abortWrites: true });
       for (const field of DRIVE_LINK_FIELDS) patch[field] = null;
     }
     updateSettings(patch);
@@ -915,7 +933,7 @@ const settingsModal = setupSettingsModal({
     await syncWithDrive({ interactive: true });
   },
   onDisconnectDrive: () => {
-    syncEpoch++;
+    bumpSyncEpoch({ abortWrites: true });
     driveAdapter.signOut();
     // Unlink the device: the same account finds /Plattenregal/catalog.json by name on the next
     // connect; another account must not inherit these IDs.
@@ -953,7 +971,9 @@ const settingsModal = setupSettingsModal({
   // old epoch abandons itself and writes nothing. Without a baseline the next sync takes the
   // Drive catalog without asking (Q12).
   onClearLocal: () => {
-    syncEpoch++;
+    // Reads of the old epoch are aborted, so the next pull does not wait for their deadline;
+    // an upload already in flight finishes (its result is dropped by the epoch check).
+    bumpSyncEpoch({ abortWrites: false });
     clearTimeout(syncDebounceTimer);
     pendingSync = null;
     state.catalog = createEmptyCatalog();
