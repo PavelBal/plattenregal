@@ -167,7 +167,7 @@ def make_drive(status_override=None, email=HINT, fresh=False, missing_ids=(), ab
     return log, handler
 
 
-def open_page(browser, local=None, session=None, clock=False, gis_mode='ok', init_script=None, **drive_opts):
+def open_page(browser, local=None, session=None, clock=False, gis_mode='ok', **drive_opts):
     ctx = browser.new_context(service_workers='block')
     ctx.set_default_timeout(5000)
     pg = ctx.new_page()
@@ -185,8 +185,6 @@ def open_page(browser, local=None, session=None, clock=False, gis_mode='ok', ini
     pg.route('**/*', router)
     pg.add_init_script(seed_script(local, session, gis_mode))
     pg.add_init_script(GIS_MOCK)
-    if init_script:
-        pg.add_init_script(init_script)
     if clock:
         pg.clock.install()
     pg.goto(f'{base}/index.html', wait_until='load')
@@ -255,6 +253,14 @@ def poll_label(pg, label, timeout=5.0):
     end = time.time() + timeout
     while time.time() < end and badge(pg)['label'] != label:
         time.sleep(0.05)
+
+
+def poll(pg, cond, timeout=5.0):
+    # Python-side polling for conditions on the fake Drive (its requests are answered here).
+    end = time.time() + timeout
+    while time.time() < end and not cond():
+        pg.wait_for_timeout(50)
+    return cond()
 
 
 def valid_token(token='tok-valid', seconds=3600):
@@ -636,21 +642,26 @@ try:
                      'items': [{'id': 'c1', 'artist': 'Cover', 'title': 'Own Photo', 'format': 'Vinyl', 'hasLocalCover': True}]}
         ctx, pg, log = open_page(b, held=held, hold_if=lambda m, u, body: 'covers-A' in u and not held,
                                  email='b@example.com', fresh=True,
-                                 local={SETTINGS_KEY: {**settings_a, 'autoSync': True}, TOKEN_KEY: valid_token(),
-                                        CATALOG_KEY: cover_cat},
-                                 init_script='''caches.open('plattenregal-covers-v1').then((c) => c.put(
-          new URL('./_local_covers/c1.jpg', location.href).href,
-          new Response(new Blob(['fake-jpeg'], { type: 'image/jpeg' }), { headers: { 'Content-Type': 'image/jpeg' } })));''')
-        for _ in range(100):
-            if held:
-                break
-            pg.wait_for_timeout(50)
-        check(len(held) == 1, 'cover upload of the old push in flight')
+                                 local={SETTINGS_KEY: settings_a, TOKEN_KEY: valid_token(), CATALOG_KEY: cover_cat})
+        # First load with auto-sync off: store the cover photo and wait for it, then turn the
+        # startup sync on and reload.
+        pg.evaluate('''async () => {
+          const cache = await caches.open('plattenregal-covers-v1');
+          await cache.put(new URL('./_local_covers/c1.jpg', location.href).href,
+            new Response(new Blob(['fake-jpeg'], { type: 'image/jpeg' }), { headers: { 'Content-Type': 'image/jpeg' } }));
+        }''')
+        pg.evaluate(f'''() => {{
+          const s = JSON.parse(localStorage.getItem({json.dumps(SETTINGS_KEY)}));
+          localStorage.setItem({json.dumps(SETTINGS_KEY)}, JSON.stringify({{ ...s, autoSync: true }}));
+        }}''')
+        check(not log, 'no Drive request before the reload')
+        pg.reload(wait_until='load')
+        check(poll(pg, lambda: len(held) == 1), 'cover upload of the old push in flight')
         open_settings(pg)
         pg.click('#btn-gdrive-disconnect')
-        pg.wait_for_timeout(100)
+        wait_label(pg, 'Drive getrennt')
         pg.click('#btn-gdrive-connect')
-        pg.wait_for_timeout(200)
+        check(poll(pg, lambda: any('/drive/v3/about' in u for _, u, _ in log)), 'signed in as account B')
         catalog_writes = lambda: [(m, u, body) for m, u, body in log if '/upload/' in u and 'catalog.json' in body]
         check(not catalog_writes(), 'no catalog upload while the old push is held')
         for answer in held:
