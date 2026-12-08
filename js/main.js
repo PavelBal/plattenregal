@@ -2,7 +2,7 @@ import { createEmptyCatalog, createDemoCatalog } from './schema.js';
 import { LocalStorageAdapter } from './storage/storage-interface.js';
 import { GoogleDriveAdapter, SyncConflictError } from './storage/google-drive-adapter.js';
 import { applySorting } from './core/sorting-engine.js';
-import { decideSyncAction } from './core/sync-decision.js';
+import { decideSyncAction, needsRemoteCatalog, conflictReason } from './core/sync-decision.js';
 import { exportCatalogJson, exportActiveViewMarkdown, readImportedJsonFile } from './services/export-service.js';
 import { renderSortingsBar, renderGenreFilterOptions, renderCatalog, escapeHtml } from './ui/catalog-view.js';
 import { setupMediaModal } from './ui/media-modal.js';
@@ -28,11 +28,14 @@ const state = {
 // Runtime ObjectURL cache for binary covers
 const coverObjectUrls = new Map();
 let syncDebounceTimer = null;
-let pendingConflictRemote = null;
-let syncInFlight = null; // promise of the running syncWithDrive()
-let queuedSync = null; // { interactive } for one more run after the current one
+let pendingConflictRemote = null; // remote payload shown in the conflict dialog
+let pendingConflictSession = 0; // driveSessionId when the conflict dialog was filled
+let syncLock = Promise.resolve(); // serializes syncs and the conflict dialog's actions
+let queuedSyncRun = null; // { interactive, promise } of a sync waiting for the lock
+let autoSyncAfterDialog = false; // an automatic sync waits for the open dialogs to close
 let lastAutoSyncAt = 0;
 const AUTO_SYNC_MIN_INTERVAL_MS = 60 * 1000;
+const MAX_SYNC_ATTEMPTS = 3;
 
 // Apply initial theme & view mode
 document.documentElement.dataset.theme = state.settings.theme || 'dark';
@@ -226,11 +229,27 @@ function updateSettings(patch) {
   driveAdapter.init(state.settings.googleClientId);
 }
 
+function formatMediaCount(n) {
+  return n === 1 ? '1 Medium' : `${n} Medien`;
+}
+
+// Offline, DNS or blocked requests: fetch() rejects with a TypeError ("Failed to fetch",
+// "NetworkError when attempting to fetch resource.", "Load failed").
+function isNetworkError(err) {
+  return err instanceof TypeError && /fetch|network|load failed/i.test(err.message || '');
+}
+
 // Shared by push and pull. Conflicts are handled by the caller before this.
+// silent: automatic run; no toast for an expired session or a missing connection.
 function handleDriveError(err, { silent = false } = {}) {
   if (err?.message === 'AUTH_EXPIRED') {
     refreshSyncBadge();
     if (!silent) notify('Google-Sitzung abgelaufen. Bitte kurz neu verbinden.', 'error');
+    return;
+  }
+  if (isNetworkError(err)) {
+    setSyncIndicator('warn', 'Offline');
+    if (!silent) notify('Keine Verbindung zu Google Drive.', 'error');
     return;
   }
   setSyncIndicator('warn', 'Sync-Fehler');
@@ -261,11 +280,12 @@ async function uploadMissingLocalCovers(session = driveSessionId) {
   }
 }
 
-// Uploads the local catalog. Records the sync baseline on success. Reports conflicts (opens the
-// dialog) and errors itself, but leaves the success badge and toast to the caller.
+// Uploads the local catalog and records the baseline on success. Shows a conflict and reports
+// errors itself; the success badge and toast come from reportPushed().
 // expectedRemoteModifiedTime: the remote state the caller decided on (defaults to the baseline).
-// Returns 'ok' | 'conflict' | 'auth' | 'error'.
-async function pushToDrive({ force = false, silent = false, expectedRemoteModifiedTime } = {}) {
+// decisionStamp: the local updatedAt the caller decided on; a newer one returns 'retry'.
+// Returns 'ok' | 'retry' | 'conflict' | 'auth' | 'error' | 'stale'.
+async function pushToDrive({ force = false, silent = false, expectedRemoteModifiedTime, decisionStamp } = {}) {
   if (!driveAdapter.isConnected()) {
     // The token can expire between a debounced edit and this push; don't leave "Synchronisiere…".
     refreshSyncBadge();
@@ -281,6 +301,7 @@ async function pushToDrive({ force = false, silent = false, expectedRemoteModifi
     if (session !== driveSessionId) return 'stale';
     // Snapshot: an edit made during the upload keeps the catalog dirty for the next sync.
     const snapshot = JSON.parse(JSON.stringify(state.catalog));
+    if (!force && decisionStamp !== undefined && snapshot.updatedAt !== decisionStamp) return 'retry';
     const cached = expectedRemoteModifiedTime === undefined
       ? state.settings
       : { ...state.settings, lastRemoteModifiedTime: expectedRemoteModifiedTime };
@@ -297,8 +318,7 @@ async function pushToDrive({ force = false, silent = false, expectedRemoteModifi
   } catch (err) {
     if (session !== driveSessionId) return 'stale';
     if (err instanceof SyncConflictError) {
-      setSyncIndicator('warn', 'Konflikt');
-      openConflictModal(err.remotePayload);
+      showConflict(err.remotePayload, 'remote-changed', { automatic: silent });
       return 'conflict';
     }
     handleDriveError(err, { silent });
@@ -322,41 +342,78 @@ function applyRemoteCatalog(remote) {
   renderAll();
 }
 
-function isAnyDialogOpen() {
-  return Boolean(document.querySelector('dialog[open]'));
+// Final success states of a sync or a conflict choice.
+function reportPulled() {
+  setSyncIndicator('ok', 'Synchronisiert');
+  notify(`Katalog von Google Drive aktualisiert (${formatMediaCount(state.catalog.items.length)}).`, 'success');
+}
+
+function reportPushed({ created = false, toast = true } = {}) {
+  setSyncIndicator('ok', 'Synchronisiert');
+  if (created) {
+    notify('Ordner /Plattenregal/catalog.json auf Google Drive angelegt.', 'success');
+  } else if (toast) {
+    notify('Katalog auf Google Drive gespeichert.', 'success');
+  }
+}
+
+function isAnyDialogOpen(exceptId = null) {
+  return [...document.querySelectorAll('dialog[open]')].some((d) => d.id !== exceptId);
+}
+
+// An automatic run never opens the conflict dialog on top of another dialog: it runs again when
+// that dialog closes. An open conflict dialog is updated in place.
+function showConflict(remotePayload, reason, { automatic = false } = {}) {
+  setSyncIndicator('warn', 'Abgleich nötig');
+  if (automatic && isAnyDialogOpen('conflict-modal')) {
+    autoSyncAfterDialog = true;
+    return;
+  }
+  openConflictModal(remotePayload, reason);
+}
+
+// Runs one task at a time: syncs and the conflict dialog's actions.
+function withSyncLock(task) {
+  const run = syncLock.then(task);
+  syncLock = run.catch(() => {});
+  return run;
 }
 
 // Three-way sync against the baseline of the last successful sync (see js/core/sync-decision.js).
-// The only place that sets the final success badge and toast. Runs one at a time; a request
-// during a run is queued once.
+// Calls arriving while a sync waits for its turn share that sync's promise, so every caller
+// sees the final state.
 function syncWithDrive({ interactive = false } = {}) {
-  if (syncInFlight) {
-    queuedSync = { interactive: Boolean(queuedSync?.interactive || interactive) };
-    return syncInFlight;
+  if (queuedSyncRun) {
+    queuedSyncRun.interactive = queuedSyncRun.interactive || interactive;
+    return queuedSyncRun.promise;
   }
-  syncInFlight = runSync({ interactive }).finally(() => {
-    syncInFlight = null;
-    if (queuedSync) {
-      const next = queuedSync;
-      queuedSync = null;
-      syncWithDrive(next);
+  const entry = { interactive };
+  queuedSyncRun = entry;
+  entry.promise = withSyncLock(async () => {
+    if (queuedSyncRun === entry) queuedSyncRun = null;
+    for (let attempt = 0; attempt < MAX_SYNC_ATTEMPTS; attempt++) {
+      if ((await runSync({ interactive: entry.interactive })) !== 'retry') return;
     }
+    // Edits keep arriving during the sync; the debounced sync of the latest one follows.
+    refreshSyncBadge();
   });
-  return syncInFlight;
+  return entry.promise;
 }
 
+// One sync pass. Returns 'retry' when a local edit made during the pass invalidates its decision.
 async function runSync({ interactive }) {
   if (!driveAdapter.isConnected()) {
     refreshSyncBadge();
     if (interactive) notify('Bitte zuerst mit Google Drive verbinden.', 'error');
-    return;
+    return undefined;
   }
+  const automatic = !interactive;
   const session = driveSessionId;
   const stale = () => session !== driveSessionId;
   setSyncIndicator('busy', 'Prüfe Drive…');
   try {
     const remote = await driveAdapter.getRemoteState(state.settings);
-    if (stale()) return;
+    if (stale()) return undefined;
     // IDs may be cached right away; the baseline only after a successful pull or push.
     updateSettings({
       driveFolderId: remote.folderId,
@@ -366,76 +423,65 @@ async function runSync({ interactive }) {
 
     const { lastRemoteModifiedTime, lastSyncedLocalUpdatedAt } = state.settings;
     const localStamp = state.catalog.updatedAt;
-    const hasBaseline = Boolean(lastRemoteModifiedTime && lastSyncedLocalUpdatedAt);
-    const localDirty = localStamp !== lastSyncedLocalUpdatedAt;
-    const remoteChanged = remote.modifiedTime !== lastRemoteModifiedTime;
-    const localHasItems = state.catalog.items.length > 0;
-
-    // Download only when the decision needs the content.
-    const needsCatalog = remote.exists && (!hasBaseline || remoteChanged || (localDirty && !localHasItems));
-    const remoteCatalog = needsCatalog ? await driveAdapter.downloadCatalog(remote.fileId) : null;
-    if (stale()) return;
-    const remotePayload = { ...remote, catalog: remoteCatalog };
-
-    const action = decideSyncAction({
-      hasBaseline,
-      localDirty,
+    const input = {
+      hasBaseline: Boolean(lastRemoteModifiedTime && lastSyncedLocalUpdatedAt),
+      localDirty: localStamp !== lastSyncedLocalUpdatedAt,
       remoteExists: remote.exists,
-      remoteChanged,
-      localHasItems,
-      remoteHasItems: Boolean(remoteCatalog?.items.length),
-      sameUpdatedAt: Boolean(remoteCatalog) && remoteCatalog.updatedAt === localStamp
+      remoteChanged: remote.modifiedTime !== lastRemoteModifiedTime,
+      localHasItems: state.catalog.items.length > 0
+    };
+    // Download only when the decision needs the content.
+    const remoteCatalog = needsRemoteCatalog(input) ? await driveAdapter.downloadCatalog(remote.fileId) : null;
+    if (stale()) return undefined;
+    const remotePayload = { ...remote, catalog: remoteCatalog };
+    const remoteHasItems = remoteCatalog ? remoteCatalog.items.length > 0 : null;
+    const action = decideSyncAction({
+      ...input,
+      remoteHasItems,
+      sameUpdatedAt: remoteCatalog ? remoteCatalog.updatedAt === localStamp : null
     });
 
-    // A local edit made while metadata or catalog were loading invalidates the decision.
-    if (action !== 'push' && action !== 'init-push' && state.catalog.updatedAt !== localStamp) {
-      queuedSync = { interactive: Boolean(queuedSync?.interactive || interactive) };
-      return;
-    }
-
     switch (action) {
-      case 'noop':
-        setSyncIndicator('ok', 'Synchronisiert');
-        return;
       case 'adopt-baseline':
         updateSettings({ lastRemoteModifiedTime: remote.modifiedTime, lastSyncedLocalUpdatedAt: localStamp });
+      // falls through
+      case 'noop':
         setSyncIndicator('ok', 'Synchronisiert');
-        return;
+        if (interactive) notify('Bereits auf dem neuesten Stand.', 'success');
+        return undefined;
       case 'pull':
-        // An open editor must not lose its state: leave the pull to a later sync.
-        if (!interactive && isAnyDialogOpen()) {
+        // A local edit made while loading: decide again (now a conflict).
+        if (state.catalog.updatedAt !== localStamp) return 'retry';
+        // An open dialog (e.g. the editor) keeps its state: pull once it is closed.
+        if (automatic && isAnyDialogOpen()) {
+          autoSyncAfterDialog = true;
           refreshSyncBadge();
-          return;
+          return undefined;
         }
         applyRemoteCatalog(remotePayload);
-        setSyncIndicator('ok', 'Synchronisiert');
-        notify(`Katalog von Google Drive aktualisiert (${state.catalog.items.length} Medien).`, 'success');
-        return;
+        reportPulled();
+        return undefined;
       case 'conflict':
-        openConflictModal(remotePayload);
-        setSyncIndicator('warn', 'Abgleich nötig');
-        return;
+        showConflict(remotePayload, conflictReason({ ...input, remoteHasItems }), { automatic });
+        return undefined;
       case 'push':
       case 'init-push': {
         const outcome = await pushToDrive({
-          silent: !interactive,
-          expectedRemoteModifiedTime: remote.modifiedTime
+          silent: automatic,
+          expectedRemoteModifiedTime: remote.modifiedTime,
+          decisionStamp: localStamp
         });
-        if (outcome !== 'ok') return;
-        setSyncIndicator('ok', 'Synchronisiert');
-        if (action === 'init-push') {
-          notify('Ordner /Plattenregal/catalog.json auf Google Drive angelegt.', 'success');
-        } else if (interactive) {
-          notify('Katalog auf Google Drive gespeichert.', 'success');
-        }
-        return;
+        if (outcome === 'retry') return 'retry';
+        if (outcome === 'ok') reportPushed({ created: action === 'init-push', toast: interactive });
+        return undefined;
       }
       default:
-        return;
+        return undefined;
     }
   } catch (err) {
-    if (stale()) return;
-    handleDriveError(err, { silent: !interactive });
+    if (stale()) return undefined;
+    handleDriveError(err, { silent: automatic });
+    return undefined;
   }
 }
 
@@ -511,38 +557,83 @@ function onAppResume() {
   }
 }
 
-function openConflictModal(remotePayload) {
+const conflictReasonEl = document.getElementById('conflict-reason');
+const CONFLICT_REMOTE_CHANGED_HTML = conflictReasonEl.innerHTML; // static text from index.html
+
+// reason: 'remote-changed' | 'local-emptied' | 'no-baseline' (see conflictReason()).
+function openConflictModal(remotePayload, reason = 'remote-changed') {
   pendingConflictRemote = remotePayload;
+  pendingConflictSession = driveSessionId;
   const dialog = document.getElementById('conflict-modal');
   const summary = document.getElementById('conflict-summary');
   const localDate = new Date(state.catalog.updatedAt).toLocaleString('de-DE');
   const remoteDate = new Date(remotePayload.catalog.updatedAt).toLocaleString('de-DE');
+  const remoteCount = remotePayload.catalog.items.length;
+
+  if (reason === 'local-emptied') {
+    conflictReasonEl.textContent =
+      `Der Katalog auf diesem Gerät ist leer, auf Google Drive ${remoteCount === 1 ? 'liegt' : 'liegen'} ${formatMediaCount(remoteCount)}.`;
+  } else if (reason === 'no-baseline') {
+    conflictReasonEl.textContent =
+      'Dieses Gerät wurde noch nicht mit Google Drive abgeglichen, und die Kataloge unterscheiden sich.';
+  } else {
+    conflictReasonEl.innerHTML = CONFLICT_REMOTE_CHANGED_HTML;
+  }
+  // For an emptied local catalog, taking the Drive version is the expected choice.
+  const preferRemote = reason === 'local-emptied';
+  const btnRemote = document.getElementById('btn-conflict-remote');
+  const btnLocal = document.getElementById('btn-conflict-local');
+  btnRemote.classList.toggle('btn-primary', preferRemote);
+  btnRemote.classList.toggle('btn-secondary', !preferRemote);
+  btnLocal.classList.toggle('btn-primary', !preferRemote);
+  btnLocal.classList.toggle('btn-secondary', preferRemote);
 
   summary.innerHTML = `
-    <div><strong>Lokal:</strong> ${state.catalog.items.length} Medien (Stand: ${escapeHtml(localDate)})</div>
-    <div><strong>Google Drive:</strong> ${remotePayload.catalog.items.length} Medien (Stand: ${escapeHtml(remoteDate)})</div>
+    <div><strong>Lokal:</strong> ${formatMediaCount(state.catalog.items.length)} (Stand: ${escapeHtml(localDate)})</div>
+    <div><strong>Google Drive:</strong> ${formatMediaCount(remoteCount)} (Stand: ${escapeHtml(remoteDate)})</div>
   `;
   if (!dialog.open) dialog.showModal();
 }
 
+// Takes the remote shown in the dialog and closes it. Null when the Drive link changed since
+// ("Trennen", account switch): such a choice must not write the old IDs back.
+function takeConflictChoice() {
+  const remote = pendingConflictRemote;
+  const session = pendingConflictSession;
+  pendingConflictRemote = null;
+  document.getElementById('conflict-modal').close();
+  return remote && session === driveSessionId ? { remote, session } : null;
+}
+
 // Both choices record the baseline once their action succeeded. Closing the dialog without a
 // choice (Escape, Back) records nothing, so the next sync finds the same conflict again.
+// Both run under the sync lock, after any running sync.
 document.getElementById('btn-conflict-remote').addEventListener('click', () => {
-  if (!pendingConflictRemote) return;
-  const remote = pendingConflictRemote;
-  pendingConflictRemote = null;
-  document.getElementById('conflict-modal').close();
-  applyRemoteCatalog(remote);
-  setSyncIndicator('ok', 'Synchronisiert');
-  notify('Google-Drive-Version übernommen.', 'success');
+  const choice = takeConflictChoice();
+  if (!choice) {
+    refreshSyncBadge();
+    return;
+  }
+  withSyncLock(() => {
+    if (choice.session !== driveSessionId) return;
+    applyRemoteCatalog(choice.remote);
+    setSyncIndicator('ok', 'Synchronisiert');
+    notify('Google-Drive-Version übernommen.', 'success');
+  });
 });
 
-document.getElementById('btn-conflict-local').addEventListener('click', async () => {
-  document.getElementById('conflict-modal').close();
-  pendingConflictRemote = null;
-  if ((await pushToDrive({ force: true, silent: false })) !== 'ok') return;
-  setSyncIndicator('ok', 'Synchronisiert');
-  notify('Katalog auf Google Drive gespeichert.', 'success');
+// Uploads only over the remote version shown in the dialog; a newer one raises a new conflict.
+document.getElementById('btn-conflict-local').addEventListener('click', () => {
+  const choice = takeConflictChoice();
+  if (!choice) {
+    refreshSyncBadge();
+    return;
+  }
+  withSyncLock(async () => {
+    if (choice.session !== driveSessionId) return;
+    const outcome = await pushToDrive({ silent: false, expectedRemoteModifiedTime: choice.remote.modifiedTime });
+    if (outcome === 'ok') reportPushed();
+  });
 });
 
 function loadDemoData() {
@@ -734,6 +825,8 @@ const settingsModal = setupSettingsModal({
   onClearLocal: () => {
     state.catalog = createEmptyCatalog();
     localStore.saveCatalog(state.catalog);
+    // Resets this device: without a baseline the next sync takes the Drive catalog without asking.
+    updateSettings({ lastRemoteModifiedTime: null, lastSyncedLocalUpdatedAt: null });
     renderAll();
     notify('Lokaler Katalog geleert.');
   }
@@ -758,6 +851,16 @@ document.getElementById('btn-sync-status').addEventListener('click', () => {
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') onAppResume();
+});
+
+// An automatic sync that found a pull or a conflict while a dialog was open runs again as soon
+// as the last open dialog closes.
+document.querySelectorAll('dialog').forEach((dialog) => {
+  dialog.addEventListener('close', () => {
+    if (!autoSyncAfterDialog || isAnyDialogOpen()) return;
+    autoSyncAfterDialog = false;
+    if (state.settings.autoSync && driveAdapter.isConnected()) syncWithDrive({ interactive: false });
+  });
 });
 
 // Close buttons for all <dialog> modals

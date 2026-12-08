@@ -3,8 +3,8 @@
 # Serves <repoRoot> on a free local port and runs headless Chrome with all external hosts
 # blocked. Google Identity Services is replaced by a mock (add_init_script) and Drive by an
 # in-memory fake (page.route) that stores catalog.json and its modifiedTime, so "another
-# device" is simulated by changing the fake between page loads. All tokens and IDs are fake.
-# Prints "E2E PASS" and exits 0 on success.
+# device" is simulated by changing the fake between page loads or while a request is held.
+# All tokens and IDs are fake. Prints "E2E PASS" and exits 0 on success.
 import sys, os, json, threading, http.server, functools, socketserver, time
 from urllib.parse import urlparse, parse_qs
 from playwright.sync_api import sync_playwright
@@ -31,9 +31,11 @@ HINT = 'user@example.com'
 
 M0 = '2026-12-01T10:00:00.000Z'  # remote modifiedTime at the last sync
 M1 = '2026-12-03T10:00:00.000Z'  # remote modifiedTime after another device pushed
+M2 = '2026-12-05T10:00:00.000Z'  # ... and after it pushed once more
 U0 = '2026-12-01T09:59:00.000Z'  # local updatedAt at the last sync
 U1 = '2026-12-03T09:59:00.000Z'  # updatedAt of the catalog another device pushed
 U2 = '2026-12-04T08:00:00.000Z'  # local updatedAt after a local edit
+U3 = '2026-12-05T09:59:00.000Z'  # updatedAt of the other device's second push
 
 
 def item(i, prefix):
@@ -70,12 +72,21 @@ GIS_MOCK = """
     },
     revoke(token, done) { if (done) done(); }
   } } };
-  // Date.now offset for the resume throttle: window.__nowOffset (ms) is added to every reading.
+})();
+"""
+
+# Date.now offset for the resume throttle: window.__nowOffset (ms) is added to every reading.
+CLOCK_OFFSET = """
+(() => {
   const realNow = Date.now.bind(Date);
   window.__nowOffset = 0;
   Date.now = () => realNow() + window.__nowOffset;
 })();
 """
+
+REASON_REMOTE = 'auf einem anderen Gerät verändert'
+REASON_NO_BASELINE = 'Dieses Gerät wurde noch nicht mit Google Drive abgeglichen, und die Kataloge unterscheiden sich.'
+UP_TO_DATE = 'Bereits auf dem neuesten Stand.'
 
 errors, failures = [], []
 
@@ -97,20 +108,32 @@ def seed_script(local):
 
 
 class FakeDrive:
-    """In-memory Drive with one folder pair and at most one catalog.json."""
+    """In-memory Drive with one folder pair and at most one catalog.json.
+    hold: {'download': n, 'upload': n} keeps the first n such requests unanswered until release().
+    meta_status: HTTP status for catalog metadata requests. offline: every request fails."""
 
-    def __init__(self, remote=None, modified=M0, trashed=False, upload_status=200):
+    def __init__(self, remote=None, modified=M0, trashed=False, upload_status=200, meta_status=200,
+                 hold=None, offline=False):
         self.remote = remote          # catalog dict or None (no file)
         self.modified = modified
         self.trashed = trashed
         self.file_id = 'file-1' if remote is not None else None
         self.upload_status = upload_status
+        self.meta_status = meta_status
+        self.hold = dict(hold or {})
+        self.offline = offline
+        self.held = []                # callables that answer held requests
         self.log = []                 # (kind, method, url)
+        self.uploaded = []            # catalogs received by uploads
         self.counter = 0
 
-    def _bump(self):
-        self.counter += 1
-        self.modified = f'2026-12-10T10:00:{self.counter:02d}.000Z'
+    def push_from_other_device(self, cat, modified):
+        self.remote, self.modified, self.trashed = cat, modified, False
+
+    def release(self):
+        held, self.held = self.held, []
+        for answer in held:
+            answer()
 
     def handle(self, route):
         req = route.request
@@ -118,44 +141,63 @@ class FakeDrive:
                 'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS'}
         if req.method == 'OPTIONS':
             return route.fulfill(status=204, headers=cors)
+        if self.offline:
+            self.log.append(('offline', req.method, req.url))
+            return route.abort('internetdisconnected')
         u = urlparse(req.url)
         qs = parse_qs(u.query)
         body = req.post_data or ''
 
-        def reply(payload, status=200, kind='other'):
-            self.log.append((kind, req.method, req.url))
+        def reply(payload, status=200):
             route.fulfill(status=status, headers={**cors, 'Content-Type': 'application/json'}, body=json.dumps(payload))
+
+        def logged(kind, respond):
+            self.log.append((kind, req.method, req.url))
+            if self.hold.get(kind, 0) > 0:
+                self.hold[kind] -= 1
+                self.held.append(respond)
+            else:
+                respond()
 
         live = self.remote is not None and not self.trashed
         if u.path == '/drive/v3/about':
-            return reply({'user': {'emailAddress': HINT}}, kind='about')
+            return logged('about', lambda: reply({'user': {'emailAddress': HINT}}))
         if u.path == '/drive/v3/files' and req.method == 'GET':
             q = qs.get('q', [''])[0]
             if 'google-apps.folder' in q:
                 fid = 'covers-1' if "'folder-1' in parents" in q else 'folder-1'
-                return reply({'files': [{'id': fid, 'name': 'x', 'modifiedTime': M0}]}, kind='list')
+                return logged('list', lambda: reply({'files': [{'id': fid, 'name': 'x', 'modifiedTime': M0}]}))
             files = [{'id': self.file_id, 'name': 'catalog.json', 'modifiedTime': self.modified}] if live else []
-            return reply({'files': files}, kind='list')
+            return logged('list', lambda: reply({'files': files}))
         if u.path == '/drive/v3/files' and req.method == 'POST':
-            return reply({'id': 'folder-new', 'name': 'x'}, kind='folder-create')
+            return logged('folder-create', lambda: reply({'id': 'folder-new', 'name': 'x'}))
         if u.path.startswith('/drive/v3/files/'):
             fid = u.path.rsplit('/', 1)[1]
-            if self.remote is None or fid != self.file_id:
-                return reply({'error': {'code': 404}}, 404, kind='meta')
             if qs.get('alt') == ['media']:
-                return reply(self.remote, kind='download')
-            return reply({'id': fid, 'name': 'catalog.json', 'modifiedTime': self.modified, 'trashed': self.trashed}, kind='meta')
+                if self.remote is None or fid != self.file_id:
+                    return logged('download', lambda: reply({'error': {'code': 404}}, 404))
+                # Answered with the content at release time, like a slow download would be.
+                return logged('download', lambda: reply(self.remote))
+            if self.meta_status != 200:
+                return logged('meta', lambda: reply({'error': {'code': self.meta_status}}, self.meta_status))
+            if self.remote is None or fid != self.file_id:
+                return logged('meta', lambda: reply({'error': {'code': 404}}, 404))
+            return logged('meta', lambda: reply({'id': fid, 'name': 'catalog.json', 'modifiedTime': self.modified, 'trashed': self.trashed}))
         if u.path.startswith('/upload/drive/v3/files'):
-            if self.upload_status != 200:
-                return reply({'error': {'code': self.upload_status}}, self.upload_status, kind='upload')
-            part = next(p for p in body.split('\r\n\r\n') if '"schemaVersion"' in p)
-            self.remote = json.loads(part[:part.rindex('}') + 1])
-            if req.method == 'POST':
-                self.file_id = f'file-{self.counter + 2}'
-                self.trashed = False
-            self._bump()
-            return reply({'id': self.file_id, 'modifiedTime': self.modified}, kind='upload')
-        return reply({'error': 'unexpected'}, 404)
+            def respond():
+                if self.upload_status != 200:
+                    return reply({'error': {'code': self.upload_status}}, self.upload_status)
+                part = next(p for p in body.split('\r\n\r\n') if '"schemaVersion"' in p)
+                self.remote = json.loads(part[:part.rindex('}') + 1])
+                self.uploaded.append(self.remote)
+                if req.method == 'POST':
+                    self.file_id = f'file-{self.counter + 2}'
+                    self.trashed = False
+                self.counter += 1
+                self.modified = f'2026-12-10T10:00:{self.counter:02d}.000Z'
+                reply({'id': self.file_id, 'modifiedTime': self.modified})
+            return logged('upload', respond)
+        return logged('other', lambda: reply({'error': 'unexpected'}, 404))
 
     def kinds(self, kind):
         return [(m, url) for k, m, url in self.log if k == kind]
@@ -166,6 +208,7 @@ def valid_token(seconds=3600):
 
 
 EXPIRED = {'accessToken': 'tok-old', 'expiresAt': 0}
+BUSY = ['Prüfe Drive…', 'Synchronisiere…']
 
 
 def open_page(browser, drive, local, settle=True):
@@ -186,10 +229,11 @@ def open_page(browser, drive, local, settle=True):
     pg.route('**/*', router)
     pg.add_init_script(seed_script(local))
     pg.add_init_script(GIS_MOCK)
+    pg.add_init_script(CLOCK_OFFSET)
     pg.goto(f'{base}/index.html', wait_until='load')
     pg.wait_for_function("document.getElementById('sync-status-label').textContent !== ''")
     if settle:
-        settle_sync(pg)
+        wait_idle(pg)
     return ctx, pg
 
 
@@ -197,16 +241,38 @@ def label(pg):
     return pg.evaluate("document.getElementById('sync-status-label').textContent")
 
 
-def settle_sync(pg, timeout=5000):
-    """Waits until the badge leaves the busy states."""
-    pg.wait_for_timeout(150)
+def wait_js(pg, js, timeout=5000):
+    """Waits for a page condition; a timeout is reported by the caller's check()."""
     try:
-        pg.wait_for_function(
-            "!['Prüfe Drive…', 'Synchronisiere…'].includes(document.getElementById('sync-status-label').textContent)",
-            timeout=timeout)
+        pg.wait_for_function(js, timeout=timeout)
+        return True
     except Exception:
-        pass  # asserted by the caller
-    pg.wait_for_timeout(150)
+        return False
+
+
+def wait_py(pg, cond, timeout=5.0):
+    """Waits for a condition on the fake Drive (requests are answered on this thread)."""
+    end = time.time() + timeout
+    while time.time() < end:
+        if cond():
+            return True
+        pg.wait_for_timeout(25)
+    return cond()
+
+
+def wait_idle(pg):
+    """Waits until the badge leaves the busy states, then lets queued UI updates run."""
+    wait_js(pg, f"!{json.dumps(BUSY)}.includes(document.getElementById('sync-status-label').textContent)")
+    pg.wait_for_timeout(50)
+
+
+def quiet(pg):
+    """For assertions that something does NOT happen: no end state to wait for."""
+    pg.wait_for_timeout(300)
+
+
+def wait_label(pg, text):
+    return wait_js(pg, f"document.getElementById('sync-status-label').textContent === {json.dumps(text)}")
 
 
 def ls(pg, key):
@@ -219,16 +285,44 @@ def baseline(pg):
     return (s.get('lastRemoteModifiedTime'), s.get('lastSyncedLocalUpdatedAt'))
 
 
+def local_stamp(pg):
+    return (ls(pg, CATALOG_KEY) or {}).get('updatedAt')
+
+
 def conflict_open(pg):
     return pg.evaluate("document.getElementById('conflict-modal').open")
+
+
+def wait_conflict(pg):
+    return wait_js(pg, "document.getElementById('conflict-modal').open")
+
+
+def conflict_text(pg):
+    return pg.evaluate("document.getElementById('conflict-reason').textContent")
+
+
+def conflict_summary(pg):
+    return ' '.join(pg.evaluate("document.getElementById('conflict-summary').textContent").split())
+
+
+def primary_conflict_button(pg):
+    return pg.evaluate("document.querySelector('#conflict-modal .modal-footer .btn-primary').id")
 
 
 def toasts(pg):
     return pg.locator('.toast').all_text_contents()
 
 
+def wait_toast(pg, text):
+    return wait_js(pg, f"[...document.querySelectorAll('.toast')].some((t) => t.textContent === {json.dumps(text)})")
+
+
 def cards(pg):
     return pg.locator('.media-card').count()
+
+
+def wait_cards(pg, n):
+    return wait_js(pg, f"document.querySelectorAll('.media-card').length === {n}")
 
 
 def resume(pg):
@@ -237,14 +331,19 @@ def resume(pg):
 
 def edit_locally(pg):
     """Selecting another sorting persists the catalog (new updatedAt) and schedules an auto-push."""
+    before = local_stamp(pg)
     pg.click('.sort-pill:not(.active)')
+    wait_js(pg, f"JSON.parse(localStorage.getItem({json.dumps(CATALOG_KEY)})).updatedAt !== {json.dumps(before)}")
+    return local_stamp(pg)
 
 
-def wait_for(pg, js, timeout=5000):
-    try:
-        pg.wait_for_function(js, timeout=timeout)
-    except Exception:
-        pass  # asserted by the caller
+def open_editor(pg):
+    pg.click('#btn-add-media')
+    wait_js(pg, "document.getElementById('media-modal').open")
+
+
+def success_toasts(pg):
+    return [t for t in toasts(pg) if any(w in t for w in ('gespeichert', 'aktualisiert', 'angelegt', 'übernommen'))]
 
 
 try:
@@ -259,11 +358,17 @@ try:
         ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: LOCAL_SYNCED})
         check(not conflict_open(pg), 'no conflict dialog')
         check(cards(pg) == 3, f'remote catalog shown ({cards(pg)} cards)')
-        check((ls(pg, CATALOG_KEY) or {}).get('updatedAt') == U1, 'local updatedAt equals remote')
+        check(local_stamp(pg) == U1, 'local updatedAt equals remote')
         check('Katalog von Google Drive aktualisiert (3 Medien).' in toasts(pg), f'pull toast ({toasts(pg)})')
         check(baseline(pg) == (M1, U1), f'baseline after pull ({baseline(pg)})')
         check(not d.kinds('upload'), 'nothing uploaded')
         check(label(pg) == 'Synchronisiert', f'badge ({label(pg)})')
+        ctx.close()
+
+        print('1b. the pull toast uses the singular for one item')
+        d = FakeDrive(remote=catalog(U1, 1, 'r'), modified=M1)
+        ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: LOCAL_SYNCED})
+        check('Katalog von Google Drive aktualisiert (1 Medium).' in toasts(pg), f'singular toast ({toasts(pg)})')
         ctx.close()
 
         print('2. local edits, Drive unchanged: push at startup without a dialog')
@@ -275,30 +380,31 @@ try:
         check(d.remote.get('updatedAt') == U2 and len(d.remote.get('items', [])) == 2, 'Drive holds the local catalog')
         check(baseline(pg) == (d.modified, U2), f'baseline after push ({baseline(pg)})')
         check(label(pg) == 'Synchronisiert', f'badge ({label(pg)})')
+        check(not success_toasts(pg), f'automatic push is silent ({toasts(pg)})')
         uploaded = json.dumps(d.remote)
         check('lastSyncedLocalUpdatedAt' not in uploaded and 'lastRemoteModifiedTime' not in uploaded,
               'baseline fields not in catalog.json')
         check(set(d.remote) <= {'schemaVersion', 'updatedAt', 'revision', 'items', 'shelf', 'sortings', 'activeSortingId'},
               f'catalog.json keys unchanged ({sorted(d.remote)})')
         print('2b. a later local edit is auto-pushed')
-        n_up = len(d.kinds('upload'))
-        edit_locally(pg)
-        pg.wait_for_timeout(1600)
-        settle_sync(pg)
-        check(len(d.kinds('upload')) == n_up + 1, f'edit pushed ({d.kinds("upload")})')
+        stamp = edit_locally(pg)
+        check(wait_py(pg, lambda: len(d.uploaded) == 2), f'edit pushed ({d.kinds("upload")})')
+        wait_idle(pg)
         check(not conflict_open(pg), 'no conflict dialog after the edit')
-        local_u = (ls(pg, CATALOG_KEY) or {}).get('updatedAt')
-        check(baseline(pg) == (d.modified, local_u), f'baseline follows the push ({baseline(pg)})')
+        check(baseline(pg) == (d.modified, stamp), f'baseline follows the push ({baseline(pg)})')
         ctx.close()
 
         print('3. both changed: conflict dialog, no upload; "Drive-Version übernehmen" sets the baseline')
         d = FakeDrive(remote=REMOTE_OTHER, modified=M1)
         ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: LOCAL_EDITED})
         check(conflict_open(pg) is True, 'conflict dialog open')
+        check(REASON_REMOTE in conflict_text(pg), f'reason: remote changed ({conflict_text(pg)})')
+        check(primary_conflict_button(pg) == 'btn-conflict-local', 'upload is the primary button')
+        check(label(pg) == 'Abgleich nötig', f'badge ({label(pg)})')
         check(not d.kinds('upload'), 'nothing uploaded before the choice')
         check(baseline(pg) == (M0, U0), f'baseline unchanged while undecided ({baseline(pg)})')
         pg.click('#btn-conflict-remote')
-        pg.wait_for_timeout(200)
+        wait_cards(pg, 3)
         check(not conflict_open(pg), 'dialog closed')
         check(cards(pg) == 3, 'remote version shown')
         check(baseline(pg) == (M1, U1), f'baseline after taking the Drive version ({baseline(pg)})')
@@ -311,28 +417,29 @@ try:
                                    TOKEN_KEY: EXPIRED, CATALOG_KEY: LOCAL_EDITED})
         check(not d.log, 'no Drive request at startup with an expired token')
         pg.click('#btn-sync-status')  # reconnect, then sync
-        wait_for(pg, "document.getElementById('conflict-modal').open")
+        wait_conflict(pg)
         check(conflict_open(pg) is True, 'conflict dialog open after reconnect')
+        check(conflict_text(pg) == REASON_NO_BASELINE, f'reason: no baseline ({conflict_text(pg)})')
         check(baseline(pg) == (M0, None), f'opening the dialog sets no baseline ({baseline(pg)})')
         pg.keyboard.press('Escape')
-        pg.wait_for_timeout(200)
+        wait_js(pg, "!document.getElementById('conflict-modal').open")
         check(not conflict_open(pg), 'dialog closed with Escape')
         check(baseline(pg) == (M0, None), f'closing sets no baseline ({baseline(pg)})')
         edit_locally(pg)
-        wait_for(pg, "document.getElementById('conflict-modal').open")
-        settle_sync(pg)
+        wait_conflict(pg)
+        wait_idle(pg)
         check(not d.kinds('upload'), f'remote catalog not overwritten ({d.kinds("upload")})')
         check(conflict_open(pg) is True, 'conflict dialog open again')
         check(d.remote.get('updatedAt') == U1, 'Drive still holds the other device\'s catalog')
         print('4b. "Lokale Version hochladen" pushes and sets the baseline')
         pg.click('#btn-conflict-local')
-        wait_for(pg, "document.getElementById('sync-status-label').textContent === 'Synchronisiert'")
-        local_u = (ls(pg, CATALOG_KEY) or {}).get('updatedAt')
-        check(len(d.kinds('upload')) == 1 and d.remote.get('updatedAt') == local_u, 'local version uploaded')
-        check(baseline(pg) == (d.modified, local_u), f'baseline after uploading ({baseline(pg)})')
+        wait_toast(pg, 'Katalog auf Google Drive gespeichert.')
+        check(len(d.uploaded) == 1 and d.remote.get('updatedAt') == local_stamp(pg), 'local version uploaded')
+        check(baseline(pg) == (d.modified, local_stamp(pg)), f'baseline after uploading ({baseline(pg)})')
+        check(label(pg) == 'Synchronisiert', f'badge ({label(pg)})')
         ctx.close()
 
-        print('5. neither changed: metadata only')
+        print('5. neither changed: metadata only; a tap says it is up to date')
         d = FakeDrive(remote=catalog(U0, 1, 'l'), modified=M0)
         ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: LOCAL_SYNCED})
         check(len(d.kinds('meta')) >= 1, f'metadata requested ({d.log})')
@@ -341,9 +448,13 @@ try:
         check(not conflict_open(pg), 'no conflict dialog')
         check(label(pg) == 'Synchronisiert', f'badge ({label(pg)})')
         check(baseline(pg) == (M0, U0), 'baseline unchanged')
+        check(not toasts(pg), f'automatic no-op is silent ({toasts(pg)})')
+        pg.click('#btn-sync-status')
+        check(wait_toast(pg, UP_TO_DATE), f'interactive no-op toast ({toasts(pg)})')
+        check(not d.kinds('download') and not d.kinds('upload'), 'still no transfer')
         ctx.close()
 
-        print('6. no baseline, equal updatedAt: adopt the baseline without transfer')
+        print('6. no baseline, equal updatedAt: adopt the baseline without upload')
         d = FakeDrive(remote=catalog(U0, 1, 'l'), modified=M0)
         ctx, pg = open_page(b, d, {SETTINGS_KEY: {**BASE_SETTINGS, 'lastRemoteModifiedTime': M0},
                                    TOKEN_KEY: valid_token(), CATALOG_KEY: LOCAL_SYNCED})
@@ -351,23 +462,36 @@ try:
         check(baseline(pg) == (M0, U0), f'baseline adopted ({baseline(pg)})')
         ctx.close()
 
-        print('7. cleared local catalog never auto-overwrites a non-empty Drive catalog')
+        print('7. "Lokalen Katalog leeren" resets the device: the next sync pulls without a dialog')
         d = FakeDrive(remote=catalog(U0, 1, 'l'), modified=M0)
         ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: LOCAL_SYNCED})
         check(label(pg) == 'Synchronisiert', f'synced at startup ({label(pg)})')
         pg.click('#btn-open-settings')
         pg.click('#btn-clear-local')  # confirm() is accepted; the settings dialog closes itself
-        pg.wait_for_timeout(100)
+        wait_cards(pg, 0)
         check(cards(pg) == 0, 'local catalog cleared')
+        check(baseline(pg) == (None, None), f'baseline cleared ({baseline(pg)})')
         pg.evaluate('window.__nowOffset = 61000')
         resume(pg)
-        wait_for(pg, "document.getElementById('conflict-modal').open")
-        settle_sync(pg)
+        wait_cards(pg, 1)
+        wait_idle(pg)
         check(not d.kinds('upload'), f'nothing uploaded ({d.kinds("upload")})')
-        check(conflict_open(pg) is True, 'conflict dialog instead of a push')
-        check(len(d.remote.get('items', [])) == 1, 'Drive catalog intact')
+        check(not conflict_open(pg), 'no conflict dialog')
+        check(cards(pg) == 1 and len(d.remote.get('items', [])) == 1, 'Drive catalog pulled and intact')
+        check(baseline(pg) == (M0, U0), f'baseline after the pull ({baseline(pg)})')
         ctx.close()
-        print('7b. empty local catalog, unchanged since the last sync, Drive newer: pull')
+
+        print('7b. local catalog emptied since the last sync: conflict, Drive version preferred')
+        d = FakeDrive(remote=catalog(U0, 1, 'l'), modified=M0)
+        ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: catalog(U2, 0, 'l')})
+        check(conflict_open(pg) is True, 'conflict dialog instead of a push')
+        check(not d.kinds('upload'), f'nothing uploaded ({d.kinds("upload")})')
+        check(conflict_text(pg) == 'Der Katalog auf diesem Gerät ist leer, auf Google Drive liegt 1 Medium.',
+              f'reason: emptied ({conflict_text(pg)})')
+        check(primary_conflict_button(pg) == 'btn-conflict-remote', 'Drive version is the primary button')
+        ctx.close()
+
+        print('7c. empty local catalog, unchanged since the last sync, Drive newer: pull')
         d = FakeDrive(remote=REMOTE_OTHER, modified=M1)
         ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: catalog(U0, 0, 'l')})
         check(cards(pg) == 3 and not conflict_open(pg) and not d.kinds('upload'), 'pulled without a dialog')
@@ -379,7 +503,7 @@ try:
                                    CATALOG_KEY: LOCAL_SYNCED})
         pg.evaluate('window.__nowOffset = 120000')
         resume(pg)
-        pg.wait_for_timeout(400)
+        quiet(pg)
         check(not d.log, f'no Drive request ({d.log})')
         check(cards(pg) == 1, 'local catalog kept')
         ctx.close()
@@ -387,7 +511,7 @@ try:
         print('9. startup with an expired token: no Drive request')
         d = FakeDrive(remote=REMOTE_OTHER, modified=M1)
         ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: EXPIRED, CATALOG_KEY: LOCAL_SYNCED})
-        pg.wait_for_timeout(300)
+        quiet(pg)
         check(not d.log, f'no Drive request ({d.log})')
         check(label(pg) == 'Neu verbinden', f'badge ({label(pg)})')
         ctx.close()
@@ -398,26 +522,25 @@ try:
         n0 = len(d.log)
         check(n0 >= 1, 'startup sync ran')
         resume(pg)
-        pg.wait_for_timeout(300)
+        quiet(pg)
         check(len(d.log) == n0, f'resume within a minute: no request ({d.log[n0:]})')
         pg.evaluate('window.__nowOffset = 61000')
-        # Another device pushes meanwhile; an open dialog must not be replaced under the user.
-        d.remote, d.modified = REMOTE_OTHER, M1
-        pg.click('#btn-add-media')
+        d.push_from_other_device(REMOTE_OTHER, M1)
+        open_editor(pg)
         resume(pg)
-        pg.wait_for_timeout(300)
+        quiet(pg)
         check(len(d.log) == n0, f'resume with an open dialog: no request ({d.log[n0:]})')
         pg.keyboard.press('Escape')
-        pg.wait_for_timeout(100)
-        check(not pg.evaluate("Boolean(document.querySelector('dialog[open]'))"), 'dialog closed')
+        wait_js(pg, "!document.querySelector('dialog[open]')")
         resume(pg)
-        settle_sync(pg)
-        check(len(d.kinds('meta')) > 1 and len(d.kinds('download')) == 1, f'resume after a minute syncs ({d.log[n0:]})')
+        wait_cards(pg, 3)
+        wait_idle(pg)
+        check(len(d.kinds('download')) == 1, f'resume after a minute syncs ({d.log[n0:]})')
         check(cards(pg) == 3, 'other device\'s catalog pulled on resume')
         check('Katalog von Google Drive aktualisiert (3 Medien).' in toasts(pg), f'pull toast ({toasts(pg)})')
         n1 = len(d.log)
         resume(pg)
-        pg.wait_for_timeout(300)
+        quiet(pg)
         check(len(d.log) == n1, 'second resume within a minute: no request')
         ctx.close()
 
@@ -437,10 +560,137 @@ try:
         ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: LOCAL_EDITED})
         check(len(d.kinds('upload')) == 1, 'push attempted')
         check(label(pg) == 'Neu verbinden', f'badge ({label(pg)})')
-        check(not any('gespeichert' in t or 'aktualisiert' in t or 'angelegt' in t for t in toasts(pg)),
-              f'no success toast ({toasts(pg)})')
+        check(not toasts(pg), f'no toast ({toasts(pg)})')
         check(baseline(pg) == (M0, U0), f'baseline unchanged ({baseline(pg)})')
         check(ls(pg, TOKEN_KEY) is None, 'token cleared')
+        ctx.close()
+
+        print('13. a 401 on the metadata step of the startup sync: "Neu verbinden", no toast')
+        d = FakeDrive(remote=REMOTE_OTHER, modified=M1, meta_status=401)
+        ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: LOCAL_SYNCED})
+        check(len(d.kinds('meta')) == 1 and not d.kinds('download'), f'stopped at the metadata step ({d.log})')
+        check(label(pg) == 'Neu verbinden', f'badge ({label(pg)})')
+        check(not toasts(pg), f'no toast ({toasts(pg)})')
+        check(cards(pg) == 1 and baseline(pg) == (M0, U0), 'catalog and baseline unchanged')
+        ctx.close()
+
+        print('14. no baseline, non-empty local, empty Drive catalog: push without a dialog')
+        d = FakeDrive(remote=catalog(U1, 0, 'r'), modified=M1)
+        ctx, pg = open_page(b, d, {SETTINGS_KEY: BASE_SETTINGS, TOKEN_KEY: valid_token(), CATALOG_KEY: LOCAL_SYNCED})
+        check([m for m, _ in d.kinds('upload')] == ['PATCH'], f'one PATCH ({d.kinds("upload")})')
+        check(not conflict_open(pg), 'no conflict dialog')
+        check(len(d.remote.get('items', [])) == 1, 'Drive holds the local catalog')
+        check(baseline(pg) == (d.modified, U0), f'baseline after push ({baseline(pg)})')
+        ctx.close()
+
+        print('15. local edit while the startup download is held: no pull, conflict, edit kept')
+        d = FakeDrive(remote=REMOTE_OTHER, modified=M1, hold={'download': 1})
+        ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: LOCAL_SYNCED}, settle=False)
+        check(wait_py(pg, lambda: len(d.held) == 1), 'download held')
+        stamp = edit_locally(pg)
+        d.release()
+        wait_conflict(pg)
+        wait_idle(pg)
+        check(conflict_open(pg) is True, 'conflict dialog')
+        check(cards(pg) == 1, f'remote catalog not applied ({cards(pg)} cards)')
+        check(local_stamp(pg) == stamp, 'local edit kept')
+        check(not d.kinds('upload'), 'nothing uploaded')
+        check(baseline(pg) == (M0, U0), f'baseline unchanged ({baseline(pg)})')
+        ctx.close()
+
+        print('16. pull found while the editor is open: applied right after it closes')
+        d = FakeDrive(remote=REMOTE_OTHER, modified=M1, hold={'download': 1})
+        ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: LOCAL_SYNCED}, settle=False)
+        check(wait_py(pg, lambda: len(d.held) == 1), 'download held')
+        open_editor(pg)
+        d.release()
+        wait_idle(pg)
+        check(pg.evaluate("document.getElementById('media-modal').open") is True, 'editor still open')
+        check(cards(pg) == 1 and baseline(pg) == (M0, U0), 'pull not applied while the editor is open')
+        check(not toasts(pg), f'no toast yet ({toasts(pg)})')
+        pg.keyboard.press('Escape')
+        check(wait_cards(pg, 3), f'pull applied after the editor closed ({cards(pg)} cards)')
+        wait_idle(pg)
+        check(baseline(pg) == (M1, U1), f'baseline after the pull ({baseline(pg)})')
+        check(wait_toast(pg, 'Katalog von Google Drive aktualisiert (3 Medien).'), f'pull toast ({toasts(pg)})')
+        ctx.close()
+
+        print('17. conflict found while the editor is open: dialog opens after it closes')
+        d = FakeDrive(remote=REMOTE_OTHER, modified=M1, hold={'download': 1})
+        ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: LOCAL_EDITED}, settle=False)
+        check(wait_py(pg, lambda: len(d.held) == 1), 'download held')
+        open_editor(pg)
+        d.release()
+        wait_label(pg, 'Abgleich nötig')
+        quiet(pg)
+        check(not conflict_open(pg), 'no conflict dialog on top of the editor')
+        check(label(pg) == 'Abgleich nötig', f'badge ({label(pg)})')
+        pg.keyboard.press('Escape')
+        check(wait_conflict(pg), 'conflict dialog after the editor closed')
+        check(not d.kinds('upload'), 'nothing uploaded')
+        ctx.close()
+
+        print('18. local edit while the push is held: follow-up push, baseline = pushed snapshot')
+        d = FakeDrive(remote=catalog(U0, 1, 'l'), modified=M0, hold={'upload': 1})
+        ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: LOCAL_EDITED}, settle=False)
+        check(wait_py(pg, lambda: len(d.held) == 1), 'upload held')
+        stamp = edit_locally(pg)
+        d.release()
+        check(wait_py(pg, lambda: len(d.uploaded) == 2), f'follow-up push ({len(d.uploaded)} uploads)')
+        wait_idle(pg)
+        check(d.uploaded[0].get('updatedAt') == U2, 'first upload is the snapshot the decision was made on')
+        check(d.uploaded[-1].get('updatedAt') == stamp == local_stamp(pg), 'second upload carries the edit')
+        check(baseline(pg) == (d.modified, stamp), f'baseline after the follow-up push ({baseline(pg)})')
+        check(not conflict_open(pg), 'no conflict dialog')
+        ctx.close()
+
+        print('19. "Lokale Version hochladen" never overwrites a remote version the dialog did not show')
+        d = FakeDrive(remote=REMOTE_OTHER, modified=M1)
+        ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: LOCAL_EDITED})
+        check(conflict_open(pg) is True, 'conflict dialog open')
+        d.push_from_other_device(catalog(U3, 4, 'r'), M2)
+        pg.click('#btn-conflict-local')
+        wait_js(pg, "document.getElementById('conflict-summary').textContent.includes('4 Medien')")
+        wait_idle(pg)
+        check(not d.kinds('upload'), f'no PATCH over the unseen version ({d.kinds("upload")})')
+        check(conflict_open(pg) is True, 'conflict dialog open again')
+        check('4 Medien' in conflict_summary(pg), f'dialog shows the new Drive version ({conflict_summary(pg)})')
+        check(baseline(pg) == (M0, U0), f'baseline unchanged ({baseline(pg)})')
+        pg.click('#btn-conflict-local')
+        wait_toast(pg, 'Katalog auf Google Drive gespeichert.')
+        check(len(d.uploaded) == 1 and d.remote.get('updatedAt') == U2, 'upload after the new version was shown')
+        ctx.close()
+
+        print('20. "Trennen" while "Lokale Version hochladen" is uploading')
+        d = FakeDrive(remote=REMOTE_OTHER, modified=M1, hold={'upload': 1})
+        ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: LOCAL_EDITED})
+        check(conflict_open(pg) is True, 'conflict dialog open')
+        pg.click('#btn-conflict-local')
+        check(wait_py(pg, lambda: len(d.held) == 1), 'upload held')
+        pg.click('#btn-open-settings')
+        pg.click('#btn-gdrive-disconnect')
+        wait_label(pg, 'Drive getrennt')
+        d.release()
+        quiet(pg)
+        s = ls(pg, SETTINGS_KEY)
+        check(all(s.get(k) is None for k in ('driveFileId', 'driveFolderId', 'driveCoversFolderId',
+                                              'lastRemoteModifiedTime', 'lastSyncedLocalUpdatedAt')),
+              f'settings stay unlinked ({s})')
+        check(label(pg) == 'Drive getrennt', f'badge ({label(pg)})')
+        check(not success_toasts(pg), f'no success toast ({toasts(pg)})')
+        ctx.close()
+
+        print('21. no network: automatic sync shows "Offline" silently, a tap explains in German')
+        d = FakeDrive(remote=REMOTE_OTHER, modified=M1, offline=True)
+        ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: LOCAL_SYNCED})
+        check(len(d.log) >= 1, 'startup sync tried')
+        check(label(pg) == 'Offline' and 'sync-warn' in pg.evaluate("document.getElementById('btn-sync-status').className"),
+              f'badge Offline/warn ({label(pg)})')
+        check(not toasts(pg), f'no toast ({toasts(pg)})')
+        pg.click('#btn-sync-status')
+        check(wait_toast(pg, 'Keine Verbindung zu Google Drive.'), f'German toast ({toasts(pg)})')
+        check(not any('Failed to fetch' in t for t in toasts(pg)), 'no raw fetch error')
+        check(ls(pg, TOKEN_KEY) is not None, 'token kept')
         ctx.close()
 
         b.close()
