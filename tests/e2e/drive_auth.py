@@ -572,6 +572,7 @@ try:
         pg.wait_for_function("document.getElementById('media-modal').open")
         pg.fill('#field-notes', 'local edit')
         pg.click('#btn-save-media')
+        pg.wait_for_function("!document.getElementById('media-modal').open")
         try:
             pg.wait_for_function("document.getElementById('conflict-modal').open", timeout=5000)
         except Exception:

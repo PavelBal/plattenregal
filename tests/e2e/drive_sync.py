@@ -480,10 +480,18 @@ def manual_sync_with_editor(b):
     return d, pg
 
 
+# The sync's own success messages (the pull message ends with the item count).
+SYNC_SUCCESS = (
+    'Katalog auf Google Drive gespeichert.',
+    'Katalog von Google Drive aktualisiert (',
+    'Ordner /Plattenregal/catalog.json auf Google Drive angelegt.',
+    UP_TO_DATE,
+    'Google-Drive-Version übernommen.',
+)
+
+
 def success_toasts(pg):
-    # Sync success messages only; "Änderungen gespeichert." is the media dialog's own (edit_locally).
-    return [t for t in toasts(pg) if t != 'Änderungen gespeichert.'
-            and any(w in t for w in ('gespeichert', 'aktualisiert', 'angelegt', 'übernommen'))]
+    return [t for t in toasts(pg) if t.startswith(SYNC_SUCCESS)]
 
 
 try:
