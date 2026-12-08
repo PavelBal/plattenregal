@@ -1138,6 +1138,55 @@ try:
             check(wait_cards(pg, 4), f'newer Drive version applied ({cards(pg)} cards)')
             check(baseline(pg) == (M2, U3), f'baseline ({baseline(pg)})')
 
+        with scenario('44. auto-sync turned off while a resume sync waits behind a manual sync: no request'):
+            d = FakeDrive(remote=catalog(U0, 1, 'l'), modified=M0, hold={'meta': [2]})
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: LOCAL_SYNCED})
+            check(len(d.kinds('meta')) == 1, 'startup sync ran (no-op)')
+            pg.click('#btn-sync-status')  # manual sync; its metadata request is held
+            check(wait_py(pg, lambda: len(d.held) == 1), 'manual sync held')
+            pg.evaluate('window.__nowOffset = 61000')
+            resume(pg)  # automatic sync queued behind the manual one
+            pg.click('#btn-open-settings')
+            pg.uncheck('#setting-auto-sync')
+            pg.click('#btn-save-settings')
+            pg.keyboard.press('Escape')
+            wait_js(pg, "!document.querySelector('dialog[open]')")
+            check(ls(pg, SETTINGS_KEY).get('autoSync') is False, 'auto-sync off')
+            n0 = len(d.log)
+            d.release()
+            check(wait_toast(pg, UP_TO_DATE), f'manual sync finished ({toasts(pg)})')
+            quiet(pg)
+            wait_idle(pg)
+            check(len(d.log) == n0, f'queued automatic run made no request ({d.log[n0:]})')
+
+        with scenario('45. no baseline, equal updatedAt, edit during the download: no false "Synchronisiert"'):
+            d = FakeDrive(remote=catalog(U0, 1, 'l'), modified=M0, hold={'download': 1})
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: {**BASE_SETTINGS, 'lastRemoteModifiedTime': M0},
+                                       TOKEN_KEY: valid_token(), CATALOG_KEY: LOCAL_SYNCED}, settle=False)
+            check(wait_py(pg, lambda: len(d.held) == 1), 'download held (adopt-baseline decision pending)')
+            edit_locally(pg)
+            d.release()
+            check(wait_conflict(pg), 'the retry decides with the current catalog: conflict')
+            check(conflict_text(pg) == REASON_NO_BASELINE, f'reason: no baseline ({conflict_text(pg)})')
+            wait_idle(pg)
+            check(label(pg) == 'Abgleich nötig', f'badge ({label(pg)})')
+            check(baseline(pg) == (M0, None), f'no baseline adopted ({baseline(pg)})')
+            check(not d.uploaded, 'nothing uploaded')
+
+        with scenario('46. sortings dialog open during a held pull: nothing applied under it, pull after close'):
+            d = FakeDrive(remote=REMOTE_OTHER, modified=M1, hold={'download': 1})
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: LOCAL_SYNCED}, settle=False)
+            check(wait_py(pg, lambda: len(d.held) == 1), 'pull download held')
+            pg.click('#btn-manage-sortings')
+            wait_js(pg, "document.getElementById('sort-modal').open")
+            d.release()
+            wait_idle(pg)
+            check(cards(pg) == 1 and baseline(pg) == (M0, U0), f'nothing applied under the sortings dialog ({cards(pg)} cards)')
+            check(not toasts(pg), f'no toast ({toasts(pg)})')
+            pg.keyboard.press('Escape')
+            check(wait_cards(pg, 3), f'pulled after the dialog closed ({cards(pg)} cards)')
+            check(wait_toast(pg, 'Katalog von Google Drive aktualisiert (3 Medien).'), f'pull toast ({toasts(pg)})')
+
         b.close()
 except Exception as exc:
     failures.append(f'exception: {exc}')
