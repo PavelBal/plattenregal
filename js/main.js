@@ -913,10 +913,13 @@ document.querySelectorAll('dialog').forEach((dialog) => {
     if (isAnyDialogOpen()) return;
     const recheck = manualRecheckSession;
     manualRecheckSession = null;
-    if (recheck !== null && recheck === driveSessionId && driveAdapter.isConnected()) {
-      autoSyncAfterDialog = false; // covered by this sync
-      syncWithDrive({ interactive: true });
-      return;
+    if (recheck !== null) {
+      if (recheck === driveSessionId && driveAdapter.isConnected()) {
+        autoSyncAfterDialog = false; // covered by this sync
+        syncWithDrive({ interactive: true });
+        return;
+      }
+      refreshSyncBadge(); // token expired or link changed meanwhile: not "Abgleich nötig"
     }
     if (!autoSyncAfterDialog) return;
     autoSyncAfterDialog = false;

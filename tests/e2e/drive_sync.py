@@ -1024,6 +1024,26 @@ try:
             quiet(pg)
             check(not conflict_open(pg) and not d.uploaded, 'no reopen, nothing uploaded')
 
+        with scenario('38. deferred manual recheck when the token expired meanwhile: "Neu verbinden"'):
+            d = FakeDrive(remote=REMOTE_OTHER, modified=M1, hold={'download': 2})
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: {**BASELINE, 'autoSync': False}, TOKEN_KEY: valid_token(),
+                                       CATALOG_KEY: LOCAL_EDITED})
+            pg.click('#btn-sync-status')  # manual sync A
+            check(wait_py(pg, lambda: len(d.held) == 1), 'download of sync A held')
+            pg.click('#btn-sync-status')  # manual sync B, queued behind A
+            d.release()
+            check(wait_conflict(pg), 'conflict dialog from sync A')
+            check(wait_py(pg, lambda: len(d.held) == 1), 'sync B holds the lock (download held)')
+            pg.click('#btn-conflict-remote')  # waits for sync B
+            open_editor(pg)
+            d.release()
+            wait_label(pg, 'Abgleich nötig')
+            n0 = len(d.log)
+            pg.evaluate('window.__nowOffset = 7200000')  # the token expires while the editor is open
+            pg.keyboard.press('Escape')
+            check(wait_label(pg, 'Neu verbinden'), f'badge ({label(pg)})')
+            check(len(d.log) == n0 and not conflict_open(pg), 'no request, no dialog')
+
         b.close()
 except Exception as exc:
     failures.append(f'exception: {exc}')
