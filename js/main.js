@@ -203,7 +203,7 @@ function renderAll() {
   if (state.settings.activeSortingId && state.settings.activeSortingId !== activeSorting.id) {
     // The viewed sorting was deleted (here, on another device or by an import): keep the fallback,
     // so a later pull that brings the ID back does not switch the view.
-    updateSettings({ activeSortingId: null });
+    setActiveView(null);
   }
   const filtered = getFilteredItems();
   const isFiltered =
@@ -216,7 +216,7 @@ function renderAll() {
     activeSortingId: activeSorting.id,
     // A view change on this device, not a catalog change: no new stamp, no sync.
     onSelectSorting: (sortId) => {
-      updateSettings({ activeSortingId: sortId });
+      setActiveView(sortId);
       renderAll();
     }
   });
@@ -259,6 +259,18 @@ function persistCatalog({ triggerSync = true } = {}) {
     syncDebounceTimer = setTimeout(() => {
       syncWithDrive({ interactive: false });
     }, 1400);
+  }
+}
+
+// Sets this device's view (settings.activeSortingId). A failed write (storage full or blocked)
+// keeps the view in memory and is only logged: it must never stop a render, a catalog save or a
+// sync.
+function setActiveView(id) {
+  state.settings = { ...state.settings, activeSortingId: id };
+  try {
+    localStore.saveSettings(state.settings);
+  } catch (err) {
+    console.warn('Ansicht konnte nicht gespeichert werden:', err);
   }
 }
 
@@ -756,7 +768,7 @@ function loadDemoData() {
     return;
   }
   state.catalog = createDemoCatalog();
-  updateSettings({ activeSortingId: null }); // like "Lokalen Katalog leeren": start with "Mein Regal"
+  setActiveView(null); // like "Lokalen Katalog leeren": start with "Mein Regal"
   persistCatalog({ triggerSync: true });
   renderAll();
   notify('Demo-Sammlung geladen.', 'success');
@@ -865,7 +877,7 @@ const sortManager = setupSortManager({
     } else {
       state.catalog.sortings.push(sorting);
     }
-    if (activate) updateSettings({ activeSortingId: sorting.id });
+    if (activate) setActiveView(sorting.id);
     persistCatalog({ triggerSync: true });
     renderAll();
   },
@@ -876,7 +888,7 @@ const sortManager = setupSortManager({
     renderAll(); // also clears this device's view setting if it was the deleted sorting
   },
   onSelectSorting: (id) => {
-    updateSettings({ activeSortingId: id });
+    setActiveView(id);
     renderAll();
   },
   onUpdateShelf: (newSections) => {
@@ -946,7 +958,7 @@ const settingsModal = setupSettingsModal({
     pendingSync = null;
     state.catalog = createEmptyCatalog();
     localStore.saveCatalog(state.catalog);
-    updateSettings({ activeSortingId: null }); // an emptied device starts with "Mein Regal"
+    setActiveView(null); // an emptied device starts with "Mein Regal"
     recordBaseline(null, null); // also closes a shown conflict
     renderAll();
     refreshSyncBadge();

@@ -1399,6 +1399,43 @@ try:
             check(active_pill(pg) == 'sort-x', f'view taken over ({active_pill(pg)})')
             check(ls(pg, CATALOG_KEY).get('activeSortingId') == 'sort-x', 'stored v2 value kept for the next start')
 
+        # The next settings write after window.__failSettingsOnce = true throws once (storage full).
+        fail_settings_once = f"""(() => {{
+          const realSet = Storage.prototype.setItem;
+          Storage.prototype.setItem = function (key, value) {{
+            if (key === {json.dumps(SETTINGS_KEY)} && window.__failSettingsOnce) {{
+              window.__failSettingsOnce = false;
+              throw new Error('QuotaExceededError');
+            }}
+            return realSet.call(this, key, value);
+          }};
+        }})();"""
+
+        with scenario('55. saving a sorting while the view cannot be stored: catalog saved and uploaded'):
+            d = FakeDrive(remote=catalog(U0, 1, 'l'), modified=M0)
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: LOCAL_SYNCED},
+                                init=fail_settings_once)
+            pg.click('#btn-manage-sortings')
+            wait_js(pg, "document.getElementById('sort-modal').open")
+            pg.fill('#sort-name', 'Trotzdem gespeichert')
+            pg.evaluate('window.__failSettingsOnce = true')
+            pg.click('#custom-sort-form button[type="submit"]')
+            check(pg.evaluate('window.__failSettingsOnce') is False, 'the view write failed')
+            stored = ls(pg, CATALOG_KEY)
+            new_id = next((x['id'] for x in stored.get('sortings', []) if x.get('name') == 'Trotzdem gespeichert'), None)
+            check(new_id is not None and stored.get('updatedAt') != U0, 'catalog saved with the new sorting')
+            check(wait_py(pg, lambda: len(d.uploaded) == 1), f'and uploaded ({d.kinds("upload")})')
+            check(active_pill(pg) == new_id, f'view kept in memory ({active_pill(pg)})')
+            check(cards(pg) == 1, f'app keeps rendering ({cards(pg)} cards)')
+            print('55b. the startup fallback for a missing sorting cannot be stored: render and sync go on')
+            d = FakeDrive(remote=REMOTE_OTHER, modified=M1)
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: {**BASELINE, 'activeSortingId': 'sort-gone'}, TOKEN_KEY: valid_token(),
+                                       CATALOG_KEY: LOCAL_SYNCED},
+                                init=fail_settings_once + 'window.__failSettingsOnce = true;')
+            check(pg.evaluate('window.__failSettingsOnce') is False, 'the fallback write failed')
+            check(active_pill(pg) == 'builtin-shelf', f'view falls back ({active_pill(pg)})')
+            check(cards(pg) == 3 and baseline(pg) == (M1, U1), f'startup sync still pulled ({cards(pg)} cards)')
+
         b.close()
 except Exception as exc:
     failures.append(f'exception: {exc}')
