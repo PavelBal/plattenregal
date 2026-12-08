@@ -195,7 +195,12 @@ class FakeDrive:
         if u.path.startswith('/upload/drive/v3/files') and 'modifiedTime' not in qs.get('fields', [''])[0]:
             return logged('cover', lambda: reply({'id': 'cover-file-1'}))  # own cover photo upload
         if u.path.startswith('/upload/drive/v3/files'):
+            target = u.path.rsplit('/', 1)[1] if req.method == 'PATCH' else None
+
             def respond():
+                if target is not None and (self.remote is None or self.trashed or target != self.file_id):
+                    # Like Drive: an update of a missing, trashed or other file is not found.
+                    return reply({'error': {'code': 404, 'message': 'File not found'}}, 404)
                 if self.upload_status != 200:
                     return reply({'error': {'code': self.upload_status}}, self.upload_status)
                 part = next(p for p in body.split('\r\n\r\n') if '"schemaVersion"' in p)
