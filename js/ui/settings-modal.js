@@ -151,9 +151,12 @@ export function setupSettingsModal({
     onLoadDemo();
     dialog.close();
   });
+  // Also asked again by onClearLocal() when the catalog changed while the clear waited for a sync.
+  const confirmClear = () =>
+    confirm('Lokalen Katalog wirklich vollständig leeren? (Deine Google-Drive-Datei bleibt bis zum nächsten Sync unberührt.)');
   document.getElementById('btn-clear-local').addEventListener('click', () => {
-    if (!confirm('Lokalen Katalog wirklich vollständig leeren? (Deine Google-Drive-Datei bleibt bis zum nächsten Sync unberührt.)')) return;
-    onClearLocal();
+    if (!confirmClear()) return;
+    onClearLocal({ confirmAgain: confirmClear });
     dialog.close();
   });
 
