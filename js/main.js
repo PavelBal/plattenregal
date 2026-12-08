@@ -343,12 +343,13 @@ async function pushToDrive({ silent = false, expectedRemoteModifiedTime, decisio
 // Rule 2: the only place where a Drive version replaces the local catalog, for every caller
 // (automatic sync, manual sync, conflict choice). It applies only in the decision's epoch,
 // while the local catalog is unchanged since the decision and no editor dialog is open.
-// Otherwise nothing is applied and a fresh sync is requested. Uses saveCatalog (not
-// persistCatalog) so updatedAt stays equal to the remote one. Returns true when applied.
-function commitPull(remote, basis, { interactive }) {
+// Otherwise nothing is applied and a fresh sync is requested (conflict: a conflict choice was
+// held back, so the badge keeps "Abgleich nötig"). Uses saveCatalog (not persistCatalog) so
+// updatedAt stays equal to the remote one. Returns true when applied.
+function commitPull(remote, basis, { interactive, conflict = false }) {
   if (basis.epoch !== syncEpoch) return false;
   if (state.catalog.updatedAt !== basis.localStamp || isEditorOpen()) {
-    deferSync({ interactive });
+    deferSync({ interactive, conflict });
     return false;
   }
   clearTimeout(syncDebounceTimer);
@@ -402,9 +403,16 @@ function reportPushed({ created = false, toast = true } = {}) {
 
 // Shows a decided conflict with the basis it was decided on. While an editor is open it waits
 // for a fresh sync (Q11); Settings may stay open under it, and an open conflict dialog is
-// updated in place. Without the Drive catalog nothing can be shown: decide again.
+// updated in place.
 function showConflict(remotePayload, reason, basis, { interactive }) {
-  if (!remotePayload.catalog || isEditorOpen()) {
+  if (!remotePayload.catalog) {
+    // Currently unreachable: needsRemoteCatalog() downloads the catalog for every conflict
+    // decision (unit-tested). Nothing can be shown, and deciding again would decide the same,
+    // so stop with an error badge instead of requesting a sync that could loop.
+    setSyncIndicator('warn', 'Sync-Fehler');
+    return;
+  }
+  if (isEditorOpen()) {
     deferSync({ interactive, conflict: true });
     return;
   }
@@ -697,7 +705,7 @@ document.getElementById('btn-conflict-remote').addEventListener('click', () => {
       deferSync({ interactive: true, conflict: true });
       return;
     }
-    if (commitPull(remote, basis, { interactive: true })) {
+    if (commitPull(remote, basis, { interactive: true, conflict: true })) {
       setSyncIndicator('ok', 'Synchronisiert');
       notify('Google-Drive-Version übernommen.', 'success');
     }

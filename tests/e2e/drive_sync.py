@@ -922,6 +922,7 @@ try:
             check(pg.evaluate("document.getElementById('media-modal').open") is True, 'editor still open')
             check(cards(pg) == 2 and not conflict_open(pg), 'Drive version not applied under the editor')
             check('Google-Drive-Version übernommen.' not in toasts(pg), f'no success toast ({toasts(pg)})')
+            check(label(pg) == 'Abgleich nötig', f'badge keeps "Abgleich nötig" while held back ({label(pg)})')
             pg.keyboard.press('Escape')
             check(wait_conflict(pg), 'conflict dialog after the editor closed')
             check(cards(pg) == 2, 'local catalog kept')
