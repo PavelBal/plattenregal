@@ -1353,6 +1353,35 @@ try:
             check(active_pill(pg) == 'builtin-shelf', f'after "Lokalen Katalog leeren" ({active_pill(pg)})')
             reload(pg)
             check(active_pill(pg) == 'builtin-shelf', f'also after a reload ({active_pill(pg)})')
+            print('52b. "Demo-Sammlung laden" also starts with "Mein Regal"')
+            pg.click('.sort-pill[data-sort-id="builtin-artist"]')
+            pg.click('#btn-open-settings')
+            pg.click('#btn-load-demo')
+            wait_js(pg, "!document.getElementById('settings-modal').open")
+            check(cards(pg) == 6, f'demo loaded ({cards(pg)} cards)')
+            check(active_pill(pg) == 'builtin-shelf' and setting(pg, 'activeSortingId') is None,
+                  f'view reset by the demo ({active_pill(pg)})')
+
+        with scenario('53. a JSON import is a catalog change but keeps this device\'s view'):
+            local = {**LOCAL_SYNCED, 'sortings': [SORT_X]}
+            d = FakeDrive(remote=catalog(U0, 1, 'l'), modified=M0)
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: {**BASELINE, 'activeSortingId': 'sort-x'}, TOKEN_KEY: valid_token(),
+                                       CATALOG_KEY: local})
+            check(active_pill(pg) == 'sort-x', f'viewing sort-x ({active_pill(pg)})')
+            v2_export = {**catalog('2026-11-20T10:00:00.000Z', 2, 'i'), 'sortings': [SORT_X, SORT_Y],
+                         'activeSortingId': 'sort-y'}
+            pg.click('#btn-open-settings')
+            pg.set_input_files('#import-json-input', files=[{
+                'name': 'plattenregal-v2.json', 'mimeType': 'application/json',
+                'buffer': json.dumps(v2_export).encode('utf-8')}])  # confirm() is accepted
+            check(wait_cards(pg, 2), f'imported ({cards(pg)} cards)')
+            check(active_pill(pg) == 'sort-x' and setting(pg, 'activeSortingId') == 'sort-x',
+                  f'view unchanged by the import ({active_pill(pg)})')
+            stored = ls(pg, CATALOG_KEY)
+            check('activeSortingId' not in stored and stored.get('schemaVersion') == 3, f'stored catalog v3 ({sorted(stored)})')
+            check(stored.get('updatedAt') not in (U0, v2_export['updatedAt']), 'import got a new stamp')
+            check(wait_py(pg, lambda: len(d.uploaded) == 1), f'import uploaded ({d.kinds("upload")})')
+            check(len(d.remote.get('items', [])) == 2 and 'activeSortingId' not in d.remote, 'Drive holds the import without a view')
 
         with scenario('54. the v2 update cannot write the catalog: the app still renders, captured later'):
             v2 = {**LOCAL_SYNCED, 'sortings': [SORT_X], 'activeSortingId': 'sort-x'}

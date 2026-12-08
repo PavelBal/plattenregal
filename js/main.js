@@ -756,6 +756,7 @@ function loadDemoData() {
     return;
   }
   state.catalog = createDemoCatalog();
+  updateSettings({ activeSortingId: null }); // like "Lokalen Katalog leeren": start with "Mein Regal"
   persistCatalog({ triggerSync: true });
   renderAll();
   notify('Demo-Sammlung geladen.', 'success');
