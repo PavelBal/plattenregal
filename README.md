@@ -107,7 +107,7 @@ plattenregal/
 ├── icons/                          # SVG + 192px & 512px PNG App-Icons
 └── js/
     ├── main.js                     # App-State, Orchestrierung & Sync-Lifecycle
-    ├── schema.js                   # Schema v2, Validierung, Migration v1→v2
+    ├── schema.js                   # Schema v3, Validierung, Migration v1→v2→v3
     ├── core/
     │   ├── sorting-engine.js       # Mein Regal, Regel-Sortierungen & KI-Snapshots
     │   └── sync-decision.js        # Drive-Abgleich: Pull, Push oder Konflikt seit dem letzten Sync
