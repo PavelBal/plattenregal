@@ -235,6 +235,7 @@ function fakeDrive({ catalogFiles = [{ id: 'file-1', name: 'catalog.json', modif
 }
 
 const uploads = () => fetchCalls.filter((c) => c.url.includes('/upload/'));
+const trashedMeta = () => new Response(JSON.stringify({ id: 'file-1', modifiedTime: REMOTE_TIME, trashed: true }), { status: 200 });
 
 test('pushCatalog() raises a conflict instead of overwriting an existing file without a baseline', async () => {
   seedToken(localStorage);
@@ -280,6 +281,8 @@ test('pushCatalog() creates the file when none exists yet, without a baseline', 
   assert.deepEqual(uploads().map((c) => c.options.method), ['POST']);
 });
 
+// Since issue #2, force skips only the modifiedTime comparison; the file is still resolved so a
+// trashed catalog.json is never patched.
 test('pushCatalog() with force overwrites without a conflict check', async () => {
   seedToken(localStorage);
   const adapter = new GoogleDriveAdapter();
@@ -287,7 +290,17 @@ test('pushCatalog() with force overwrites without a conflict check', async () =>
 
   await adapter.pushCatalog({ items: [] }, { cached: { ...LINKED, lastRemoteModifiedTime: null }, force: true });
   assert.deepEqual(uploads().map((c) => c.options.method), ['PATCH']);
-  assert.equal(fetchCalls.some((c) => c.url.endsWith('/files/file-1?fields=id,name,modifiedTime,trashed')), false);
+  assert.equal(fetchCalls.some((c) => c.url.includes('alt=media')), false);
+});
+
+test('pushCatalog() with force creates a new file instead of patching a trashed one', async () => {
+  seedToken(localStorage);
+  const adapter = new GoogleDriveAdapter();
+  fetchImpl = fakeDrive({ catalogFiles: [], metadata: trashedMeta });
+
+  const res = await adapter.pushCatalog({ items: [] }, { cached: { ...LINKED, lastRemoteModifiedTime: null }, force: true });
+  assert.equal(res.fileId, 'file-new');
+  assert.deepEqual(uploads().map((c) => c.options.method), ['POST']);
 });
 
 test('pushCatalog() aborts when the remote metadata cannot be read', async () => {
@@ -307,7 +320,6 @@ test('pushCatalog() aborts when the remote metadata cannot be read', async () =>
 
 // --- getRemoteState (issue #2) ---
 const downloads = () => fetchCalls.filter((c) => c.url.includes('alt=media'));
-const trashedMeta = () => new Response(JSON.stringify({ id: 'file-1', modifiedTime: REMOTE_TIME, trashed: true }), { status: 200 });
 
 test('getRemoteState() returns metadata only, without downloading the catalog', async () => {
   seedToken(localStorage);

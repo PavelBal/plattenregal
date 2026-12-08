@@ -241,23 +241,25 @@ export class GoogleDriveAdapter {
     return await res.json();
   }
 
-  // Resolves folder and catalog file and returns metadata only (no catalog download), so a sync
-  // where nothing changed costs no transfer. A trashed or deleted cached file is dropped and the
-  // file is looked up by name instead (the lookup skips trashed files). Other errors propagate.
-  async getRemoteState(cached = {}) {
-    const { folderId, coversFolderId } = await this.ensureFolderStructure(cached);
-
-    let fileMeta = null;
-    if (cached.driveFileId) {
-      fileMeta = await this.getFileMetadata(cached.driveFileId).catch((err) => {
+  // Metadata of the live catalog.json, or null. A deleted (404) or trashed cached file counts as
+  // missing and the file is looked up by name instead (the lookup skips trashed files). Other
+  // errors propagate: without the remote state no sync decision or conflict check can run.
+  async _resolveCatalogFile(cachedFileId, folderId) {
+    if (cachedFileId) {
+      const meta = await this.getFileMetadata(cachedFileId).catch((err) => {
         if (err?.status === 404) return null;
         throw err;
       });
-      if (fileMeta?.trashed) fileMeta = null;
+      if (meta && !meta.trashed) return meta;
     }
-    if (!fileMeta) {
-      fileMeta = await this._findFile({ name: CATALOG_FILENAME, parentId: folderId });
-    }
+    return await this._findFile({ name: CATALOG_FILENAME, parentId: folderId });
+  }
+
+  // Resolves folder and catalog file and returns metadata only (no catalog download), so a sync
+  // where nothing changed costs no transfer.
+  async getRemoteState(cached = {}) {
+    const { folderId, coversFolderId } = await this.ensureFolderStructure(cached);
+    const fileMeta = await this._resolveCatalogFile(cached.driveFileId, folderId);
     return {
       exists: Boolean(fileMeta),
       fileId: fileMeta?.id || null,
@@ -284,32 +286,15 @@ export class GoogleDriveAdapter {
   async pushCatalog(catalog, { cached = {}, force = false } = {}) {
     const { folderId, coversFolderId } = await this.ensureFolderStructure(cached);
 
-    let fileId = cached.driveFileId || null;
-    let remoteMeta = null;
-    if (fileId && !force) {
-      // Without the remote state the conflict check cannot run: abort instead of overwriting
-      // blindly. A deleted or trashed file counts as missing and is looked up by name below.
-      remoteMeta = await this.getFileMetadata(fileId).catch((err) => {
-        if (err?.status === 404) return null;
-        throw err;
-      });
-      if (!remoteMeta || remoteMeta.trashed) {
-        fileId = null;
-        remoteMeta = null;
-      }
-    }
-    if (!fileId) {
-      const existing = await this._findFile({ name: CATALOG_FILENAME, parentId: folderId });
-      if (existing) {
-        fileId = existing.id;
-        remoteMeta = existing;
-      }
-    }
+    // Resolved right before the upload, also with force: a trashed file is never patched.
+    const remoteMeta = await this._resolveCatalogFile(cached.driveFileId, folderId);
+    const fileId = remoteMeta?.id || null;
 
-    // Conflict check before overwriting an existing file. A missing baseline (first connect,
-    // after "Trennen" or an account switch, or a failed first pull) never matches the remote
-    // modifiedTime, so an unseen remote file raises a conflict instead of being overwritten.
-    if (fileId && !force && remoteMeta && remoteMeta.modifiedTime !== cached.lastRemoteModifiedTime) {
+    // Conflict check before overwriting an existing file (force skips only this comparison).
+    // cached.lastRemoteModifiedTime is the remote state the caller decided on: the baseline, or
+    // the modifiedTime the sync or the conflict dialog saw. A missing value (first connect, after
+    // "Trennen" or an account switch) never matches, so an unseen remote file raises a conflict.
+    if (fileId && !force && remoteMeta.modifiedTime !== cached.lastRemoteModifiedTime) {
       const remote = await this.pullCatalog({ ...cached, driveFileId: fileId, driveFolderId: folderId, driveCoversFolderId: coversFolderId });
       throw new SyncConflictError(remote);
     }
