@@ -56,6 +56,10 @@ function setSyncIndicator(status, label) {
 // Settings that link this device to one Drive account's files. Reset when the account changes.
 const DRIVE_LINK_FIELDS = ['driveFileId', 'driveFolderId', 'driveCoversFolderId', 'lastRemoteModifiedTime'];
 
+// Incremented when the Drive link ends ("Trennen") or moves to another account. A sync that
+// started under an older session drops its results: no settings, catalog or badge updates.
+let driveSessionId = 0;
+
 // Drive is linked on this device, but the token is gone (expired, missing after a relaunch, or
 // rejected with 401). A catalog file ID or a stored account hint counts as a link: the hint is
 // saved right after sign-in, even when the first sync then fails. "Trennen" clears both.
@@ -219,7 +223,7 @@ function handleDriveError(err, { silent = false } = {}) {
   notify(err?.message || String(err), 'error');
 }
 
-async function uploadMissingLocalCovers() {
+async function uploadMissingLocalCovers(session = driveSessionId) {
   if (!driveAdapter.isConnected()) return;
   let changed = false;
   for (const item of state.catalog.items) {
@@ -228,6 +232,7 @@ async function uploadMissingLocalCovers() {
       if (blob) {
         try {
           const driveId = await driveAdapter.uploadCover(item.id, blob, { cached: state.settings });
+          if (session !== driveSessionId) return;
           item.coverDriveFileId = driveId;
           changed = true;
         } catch (err) {
@@ -248,13 +253,15 @@ async function pushToDrive({ force = false, silent = false } = {}) {
     if (!silent) notify('Bitte zuerst mit Google Drive verbinden.', 'error');
     return;
   }
+  const session = driveSessionId;
   setSyncIndicator('busy', 'Synchronisiere…');
   try {
-    await uploadMissingLocalCovers();
+    await uploadMissingLocalCovers(session);
     const res = await driveAdapter.pushCatalog(state.catalog, {
       cached: state.settings,
       force
     });
+    if (session !== driveSessionId) return;
     updateSettings({
       driveFileId: res.fileId,
       driveFolderId: res.folderId,
@@ -264,6 +271,7 @@ async function pushToDrive({ force = false, silent = false } = {}) {
     setSyncIndicator('ok', 'Synchronisiert');
     if (!silent) notify('Katalog auf Google Drive gespeichert.', 'success');
   } catch (err) {
+    if (session !== driveSessionId) return;
     if (err instanceof SyncConflictError) {
       setSyncIndicator('warn', 'Konflikt');
       openConflictModal(err.remotePayload);
@@ -274,9 +282,12 @@ async function pushToDrive({ force = false, silent = false } = {}) {
 }
 
 async function pullOrInitDrive({ interactive = false } = {}) {
+  const session = driveSessionId;
+  const stale = () => session !== driveSessionId;
   setSyncIndicator('busy', 'Prüfe Drive…');
   try {
     const remote = await driveAdapter.pullCatalog(state.settings);
+    if (stale()) return;
     updateSettings({
       driveFolderId: remote.folderId,
       driveCoversFolderId: remote.coversFolderId,
@@ -287,6 +298,7 @@ async function pullOrInitDrive({ interactive = false } = {}) {
     if (!remote.exists) {
       // First connection: push current local catalog to Drive
       await pushToDrive({ force: true, silent: true });
+      if (stale()) return;
       notify('Ordner /Plattenregal/catalog.json auf Google Drive angelegt.', 'success');
       return;
     }
@@ -320,9 +332,11 @@ async function pullOrInitDrive({ interactive = false } = {}) {
       renderAll();
     } else if (localHasItems) {
       await pushToDrive({ force: true, silent: true });
+      if (stale()) return;
     }
     setSyncIndicator('ok', 'Synchronisiert');
   } catch (err) {
+    if (stale()) return;
     handleDriveError(err, { silent: !interactive });
   }
 }
@@ -345,7 +359,9 @@ async function connectDrive({ prompt = '' } = {}) {
       notify(err.message, 'error');
       return;
     }
+    const session = driveSessionId;
     const email = await driveAdapter.getAccountEmail();
+    if (session !== driveSessionId) return; // "Trennen" while the email was loading
     if (!driveAdapter.isConnected()) {
       // getAccountEmail() hit a 401
       handleDriveError(new Error('AUTH_EXPIRED'), { silent: false });
@@ -365,6 +381,7 @@ async function connectDrive({ prompt = '' } = {}) {
       (switchingAccount && (!email || !previousHint));
     const patch = { driveAccountHint: email || (switchingAccount ? '' : previousHint) };
     if (accountChanged) {
+      driveSessionId++;
       for (const field of DRIVE_LINK_FIELDS) patch[field] = null;
     }
     updateSettings(patch);
@@ -573,6 +590,7 @@ const settingsModal = setupSettingsModal({
     await pullOrInitDrive({ interactive: true });
   },
   onDisconnectDrive: () => {
+    driveSessionId++;
     driveAdapter.signOut();
     // Unlink the device: the same account finds /Plattenregal/catalog.json by name on the next
     // connect; another account must not inherit these IDs.

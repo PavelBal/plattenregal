@@ -92,10 +92,12 @@ def seed_script(local=None, session=None, gis_mode='ok'):
     return ''.join(lines)
 
 
-def make_drive(status_override=None, email=HINT, fresh=False, missing_ids=(), about_status=200, media_failures=0):
+def make_drive(status_override=None, email=HINT, fresh=False, missing_ids=(), about_status=200, media_failures=0,
+               held=None):
     """fresh: the account has no Plattenregal files yet. missing_ids: IDs that answer 404.
     about_status: HTTP status of the about endpoint (account email lookup).
-    media_failures: how many catalog downloads (alt=media) answer 500 before succeeding."""
+    media_failures: how many catalog downloads (alt=media) answer 500 before succeeding.
+    held: if a list, catalog downloads are not answered; a callable that answers is appended."""
     log = []
     media_left = [media_failures]
 
@@ -138,6 +140,9 @@ def make_drive(status_override=None, email=HINT, fresh=False, missing_ids=(), ab
                 if media_left[0] > 0:
                     media_left[0] -= 1
                     return reply({'error': {'code': 500}}, 500)
+                if held is not None:
+                    held.append(lambda: reply(REMOTE_CATALOG))
+                    return None
                 return reply(REMOTE_CATALOG)
             return reply({'id': 'file-1', 'name': 'catalog.json', 'modifiedTime': REMOTE_MODIFIED, 'trashed': False})
         if u.path == '/upload/drive/v3/files' and req.method == 'POST':
@@ -569,6 +574,28 @@ try:
         pg.wait_for_timeout(100)
         check(is_reconnect(badge(pg)), f'badge reconnect after resume ({badge(pg)})')
         check(len(gis(pg)['requests']) == 0, 'no requestAccessToken call')
+        ctx.close()
+
+        print('22. "Trennen" while a sync is downloading the catalog')
+        held = []
+        ctx, pg, log = open_page(b, held=held, local={SETTINGS_KEY: CONNECTED_SETTINGS, TOKEN_KEY: valid_token()})
+        open_settings(pg)
+        pg.click('#btn-gdrive-sync-now')
+        for _ in range(100):
+            if held:
+                break
+            pg.wait_for_timeout(50)
+        check(len(held) == 1, 'catalog download in flight')
+        pg.click('#btn-gdrive-disconnect')
+        pg.wait_for_timeout(100)
+        for answer in held:
+            answer()
+        pg.wait_for_timeout(500)
+        s = ls(pg, SETTINGS_KEY)
+        check(all(s.get(k) is None for k in ('driveFileId', 'driveFolderId', 'driveCoversFolderId', 'lastRemoteModifiedTime'))
+              and s.get('driveAccountHint') == '', f'settings stay unlinked ({s})')
+        check(badge(pg)['label'] == 'Drive getrennt', f'badge ({badge(pg)})')
+        check(pg.locator('.media-card').count() == 0, 'remote catalog not applied')
         ctx.close()
 
         b.close()
