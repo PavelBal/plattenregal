@@ -6,11 +6,14 @@ const COVERS_SUBFOLDER = 'covers';
 const CATALOG_FILENAME = 'catalog.json';
 const TOKEN_STORAGE_KEY = 'plattenregal_gdrive_token';
 
+// The Drive file changed since the state the caller decided on. Carries only that file's
+// metadata; the caller decides again with a fresh sync instead of using a downloaded catalog.
 export class SyncConflictError extends Error {
-  constructor(remotePayload) {
+  constructor({ fileId, modifiedTime }) {
     super('Die Datenbank auf Google Drive wurde zwischenzeitlich von einem anderen Gerät geändert.');
     this.name = 'SyncConflictError';
-    this.remotePayload = remotePayload;
+    this.fileId = fileId;
+    this.modifiedTime = modifiedTime;
   }
 }
 
@@ -276,13 +279,6 @@ export class GoogleDriveAdapter {
     return migrateCatalog(await res.json());
   }
 
-  // Metadata plus the downloaded catalog (null when no file exists).
-  async pullCatalog(cached = {}) {
-    const state = await this.getRemoteState(cached);
-    const catalog = state.exists ? await this.downloadCatalog(state.fileId) : null;
-    return { ...state, catalog };
-  }
-
   async pushCatalog(catalog, { cached = {}, force = false } = {}) {
     const { folderId, coversFolderId } = await this.ensureFolderStructure(cached);
 
@@ -295,8 +291,7 @@ export class GoogleDriveAdapter {
     // the modifiedTime the sync or the conflict dialog saw. A missing value (first connect, after
     // "Trennen" or an account switch) never matches, so an unseen remote file raises a conflict.
     if (fileId && !force && remoteMeta.modifiedTime !== cached.lastRemoteModifiedTime) {
-      const remote = await this.pullCatalog({ ...cached, driveFileId: fileId, driveFolderId: folderId, driveCoversFolderId: coversFolderId });
-      throw new SyncConflictError(remote);
+      throw new SyncConflictError({ fileId, modifiedTime: remoteMeta.modifiedTime });
     }
 
     const boundary = `plattenregal_${Date.now().toString(36)}`;

@@ -244,9 +244,11 @@ test('pushCatalog() raises a conflict instead of overwriting an existing file wi
 
   await assert.rejects(
     () => adapter.pushCatalog({ items: [] }, { cached: { ...LINKED, lastRemoteModifiedTime: null } }),
-    (err) => err instanceof SyncConflictError && err.remotePayload.fileId === 'file-1'
+    (err) => err instanceof SyncConflictError && err.fileId === 'file-1' && err.modifiedTime === REMOTE_TIME
   );
   assert.deepEqual(uploads(), []);
+  // The caller decides again with a fresh sync: no catalog download for the error.
+  assert.equal(fetchCalls.some((c) => c.url.includes('alt=media')), false);
 });
 
 test('pushCatalog() also checks a file found by name when no IDs are stored', async () => {
