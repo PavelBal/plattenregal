@@ -140,6 +140,7 @@ class FakeDrive:
         self.counter = 0
         self.lose_upload_reply = lose_upload_reply
         self.email = email
+        self.failed = []              # (method, url) of Drive requests the page aborted
 
     def push_from_other_device(self, cat, modified):
         self.remote, self.modified, self.trashed = cat, modified, False
@@ -150,7 +151,7 @@ class FakeDrive:
             try:
                 answer()
             except Exception:
-                pass  # the page aborted the request (deadline, "Trennen"): the late answer is lost
+                pass  # the page aborted the request (deadline, "Trennen", clear)
 
     def handle(self, route):
         req = route.request
@@ -289,6 +290,8 @@ def open_page(browser, drive, local, settle=True, init=None, clock=False):
         return route.abort()
 
     pg.route('**/*', router)
+    pg.on('requestfailed', lambda r: drive.failed.append((r.method, r.url))
+          if r.url.startswith('https://www.googleapis.com/') else None)
     pg.add_init_script(seed_script(local))
     pg.add_init_script(GIS_MOCK)
     pg.add_init_script(CLOCK_OFFSET)
@@ -941,6 +944,7 @@ try:
             check(cards(pg) == 0 and baseline(pg) == (None, None), f'old push wrote nothing locally ({baseline(pg)})')
             check(label(pg) != 'Synchronisiert' and not success_toasts(pg), f'no success ({label(pg)}, {toasts(pg)})')
             check(len(d.uploaded) == 1 and d.uploaded[0].get('items'), 'no empty catalog uploaded')
+            check(not [u for m, u in d.failed if '/upload/' in u], f'the clear did not abort the upload in flight ({d.failed})')
 
         with scenario('28. "Drive-Version übernehmen" waiting for a sync, then "Trennen": nothing applied'):
             d = FakeDrive(remote=REMOTE_OTHER, modified=M1, hold={'download': [1, 3]})
@@ -1542,6 +1546,7 @@ try:
             pg.click('#btn-sync-status')  # no clock advance: the hanging read was aborted
             check(wait_cards(pg, 3), f'pulled at once ({cards(pg)} cards)')
             check(baseline(pg) == (M1, U1), f'baseline after the pull ({baseline(pg)})')
+            check([u for m, u in d.failed if 'alt=media' in u], f'the held read was aborted ({d.failed})')
 
         with scenario('108. a cover upload that never answers ends the pass as "Offline"; the next sync sends the rest'):
             two_covers = {**LOCAL_EDITED, 'items': [{**item(0, 'l'), 'hasLocalCover': True}, {**item(1, 'l'), 'hasLocalCover': True}]}
