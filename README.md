@@ -48,11 +48,43 @@ Die App nutzt ausschließlich den minimalen Scope `https://www.googleapis.com/au
 
 ### 3. Gemini API-Key hinterlegen (für Foto-Erkennung & KI-Sortierung)
 
-1. Erstelle in [Google AI Studio](https://aistudio.google.com/apikey) einen kostenlosen **Gemini API-Key**.
-2. Trage den Key in der App unter **⚙ Einstellungen → Gemini API-Key** ein.
-3. Der Key wird ausschließlich lokal im `localStorage` deines Browsers gespeichert und **niemals** in `catalog.json` auf Google Drive geschrieben.
+Die App ruft die Gemini API direkt aus dem Browser auf und sendet den Key im Header `x-goog-api-key`, nicht in der URL. Der Key liegt trotzdem auf deinem Gerät – schränke ihn deshalb so weit wie möglich ein.
 
-> **Tipp für Smartphone & Tablet:** Nutze in den Einstellungen **Konfig-Code kopieren** am PC und **Konfig-Code einfügen** auf dem Smartphone/Tablet, um Client-ID und API-Key ohne Abtippen zu übernehmen.
+**Welcher Key?** Nutze einen **Standard-API-Key aus der Google Cloud Console**. Neue Keys aus Google AI Studio sind seit dem 28. Mai 2026 an ein Dienstkonto gebundene *Autorisierungs-Keys*, die sich nur auf IP-Adressen einschränken lassen – für eine PWA auf dem Smartphone nutzlos. Uneingeschränkte Standard-Keys lehnt die Gemini API ab; mindestens die API-Einschränkung ist also nötig, die Website-Einschränkung empfehlen wir zusätzlich (Stand: Dezember 2026, siehe [Gemini-API-Doku](https://ai.google.dev/gemini-api/docs/api-key)). Einen schon in AI Studio erstellten Key kannst du in der Cloud Console unter **Anmeldedaten** prüfen: Steht dort ein Dienstkonto, lässt er sich nur per IP einschränken – erstelle dann einen neuen Standard-Key.
+
+#### Key erstellen und eintragen
+
+1. Öffne die [Google Cloud Console](https://console.cloud.google.com/) im **selben Projekt wie die OAuth-Client-ID** (Abschnitt 2) und aktiviere unter **APIs & Dienste → Bibliothek** die **Generative Language API**.
+   Für die kostenlose Stufe verlangt Google bei Projekten, die nicht in AI Studio angelegt wurden, eine [Projekt-Verifizierung](https://aistudio.google.com/docs/verification); ohne sie scheitert der Verbindungstest mit HTTP 403 `FREE_TIER_VERIFICATION_REQUIRED`. Die Verifizierung gilt pro Projekt (ein neuer Key im selben Projekt hilft nicht) und läuft über einen QR-Code, den du mit einem Android-Smartphone oder iPhone scannst – am Desktop lässt sie sich nicht abschließen. Alternativ richtest du die Abrechnung für die kostenpflichtige Stufe ein.
+2. **APIs & Dienste → Anmeldedaten → Anmeldedaten erstellen → API-Schlüssel**. Die Option, API-Aufrufe über ein Dienstkonto zu authentifizieren (engl. *Authenticate API calls through a service account*), **nicht** aktivieren.
+3. **API-Einschränkungen:** **Schlüssel einschränken** → nur **Generative Language API**.
+4. **Anwendungseinschränkungen:** **Websites** mit den Einträgen `https://<dein-github-name>.github.io` und `https://<dein-github-name>.github.io/*`. Ein Muster mit Pfad wie `…github.io/plattenregal/*` passt nicht, weil Browser bei Anfragen an eine andere Domain als `Referer` nur den Ursprung ohne Pfad senden.
+5. Für lokales Testen (`http://localhost:8000`) lieber einen zweiten Key mit eigener Website-Einschränkung anlegen, statt den Key für GitHub Pages zu erweitern.
+6. Key in der App unter **⚙ Einstellungen → Gemini API-Key** eintragen. Er wird ausschließlich lokal im `localStorage` deines Browsers gespeichert und **niemals** in `catalog.json` auf Google Drive geschrieben.
+
+> **Tipp für Smartphone & Tablet:** Nutze in den Einstellungen **Konfig-Code kopieren** am PC und **Konfig-Code einfügen** auf dem Smartphone/Tablet, um Client-ID und API-Key ohne Abtippen zu übernehmen. Der Konfig-Code enthält den Key, der auf dem Quellgerät eingetragen ist – übertrage also den auf GitHub Pages eingeschränkten Key (nicht einen Key nur für lokales Testen) oder ersetze den Key nach dem Import auf dem Zielgerät.
+
+#### Einschränkungen prüfen
+
+1. Nach dem Speichern der Einschränkungen in der Cloud Console kann es einige Minuten dauern, bis sie greifen.
+2. In der App unter `https://<dein-github-name>.github.io/plattenregal/`: **⚙ Einstellungen → KI-Verbindung testen** muss erfolgreich sein.
+3. Im Terminal (macOS/Linux) muss dieselbe Anfrage ohne `Referer` mit **HTTP 403** scheitern, und die Fehlermeldung muss den blockierten Referer nennen. Ein anderer 403-Fehler (z. B. API nicht aktiviert) bedeutet etwas anderes; HTTP 200 heißt, die Website-Einschränkung greift nicht.
+
+   ```bash
+   read -rs GEMINI_KEY   # Key einfügen (bleibt unsichtbar), Enter
+   printf 'header = "x-goog-api-key: %s"\n' "$GEMINI_KEY" | curl --config - -i \
+     https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent \
+     -H "Content-Type: application/json" -d '{"contents":[{"parts":[{"text":"Hallo"}]}]}'
+   ```
+
+   Der Key geht dabei per Standardeingabe an `curl` und taucht nicht in der Prozessliste auf (`printf` ist in die Shell eingebaut).
+
+#### Grenzen dieses Schutzes
+
+- Die Website-Einschränkung gilt für **jede Seite** unter `https://<dein-github-name>.github.io`, also auch für deine anderen GitHub-Pages-Projekte.
+- Außerhalb eines Browsers lässt sich der `Referer` fälschen: Wer deinen Key kennt, kann ihn weiter nutzen. Die Einschränkungen begrenzen nur den Schaden; Google rät generell von API-Keys im Browser ab, für eine private App ohne eigenen Server ist das ein bewusster Kompromiss.
+- Google hat angekündigt, die Gemini API von Standard-Keys auf Autorisierungs-Keys umzustellen (ohne Datum). Diese Einrichtung muss dann eventuell angepasst werden.
+- Kosten begrenzen: Ein **Kontingent (Quota)** für die Generative Language API deckelt die Nutzung. Ein **Budget** benachrichtigt nur und stoppt keine Kosten. Ohne verknüpftes Rechnungskonto bleibt das Projekt in der kostenlosen Stufe.
 
 ---
 

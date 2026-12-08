@@ -16,15 +16,27 @@ function extractJson(text) {
 }
 
 async function callGemini({ apiKey, model, parts, temperature = 0.2 }) {
-  if (!apiKey) {
+  const key = (apiKey || '').trim();
+  if (!key) {
     throw new Error('Kein Gemini API-Key hinterlegt. Bitte in den Einstellungen eintragen.');
   }
+  // Header values must be visible ASCII. Reject anything else up front with a
+  // fixed message so the browser's own error (which may quote the value) never shows.
+  if (!/^[\x21-\x7E]+$/.test(key)) {
+    throw new Error('Der Gemini API-Key enthält ungültige Zeichen. Bitte in den Einstellungen neu eintragen.');
+  }
   const cleanModel = (model || 'gemini-2.5-flash').trim();
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModel)}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
+  // The key goes into the x-goog-api-key header, never into the URL,
+  // so it stays out of server and proxy URL logs and copied request URLs.
+  // Devtools and HAR exports still show request headers, including this one.
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModel)}:generateContent`;
 
   const res = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': key
+    },
     body: JSON.stringify({
       contents: [{ role: 'user', parts }],
       generationConfig: {
@@ -36,7 +48,9 @@ async function callGemini({ apiKey, model, parts, temperature = 0.2 }) {
 
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    const msg = err?.error?.message || `HTTP ${res.status}`;
+    const rawMsg = String(err?.error?.message || `HTTP ${res.status}`);
+    // Never show the key, even if the API echoes it back.
+    const msg = rawMsg.split(key).join('***');
     throw new Error(`Gemini API Fehler: ${msg}`);
   }
 
