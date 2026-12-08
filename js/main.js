@@ -280,49 +280,43 @@ async function uploadMissingLocalCovers(session = driveSessionId) {
   }
 }
 
-// Uploads the local catalog and records the baseline on success. Shows a conflict and reports
-// errors itself; the success badge and toast come from reportPushed().
-// expectedRemoteModifiedTime: the remote state the caller decided on (defaults to the baseline).
+// The sync baseline: Drive modifiedTime and local catalog.updatedAt after a successful sync.
+function recordBaseline(remoteModifiedTime, localUpdatedAt) {
+  updateSettings({ lastRemoteModifiedTime: remoteModifiedTime, lastSyncedLocalUpdatedAt: localUpdatedAt });
+}
+
+// Uploads the local catalog and records the baseline on success. Never forced: pushCatalog()
+// compares the remote modifiedTime with expectedRemoteModifiedTime (the remote state the caller
+// decided on). Shows a conflict and reports errors itself (an expired token surfaces as
+// AUTH_EXPIRED before any request); the success badge and toast come from reportPushed().
 // decisionStamp: the local updatedAt the caller decided on; a newer one returns 'retry'.
-// Returns 'ok' | 'retry' | 'conflict' | 'auth' | 'error' | 'stale'.
-async function pushToDrive({ force = false, silent = false, expectedRemoteModifiedTime, decisionStamp } = {}) {
-  if (!driveAdapter.isConnected()) {
-    // The token can expire between a debounced edit and this push; don't leave "Synchronisiere…".
-    refreshSyncBadge();
-    if (!silent) notify('Bitte zuerst mit Google Drive verbinden.', 'error');
-    return 'auth';
-  }
+// Returns 'ok' (uploaded), 'retry' (catalog changed since the decision, nothing uploaded) or
+// null (conflict shown, error reported, or the Drive link changed meanwhile).
+async function pushToDrive({ silent = false, expectedRemoteModifiedTime, decisionStamp } = {}) {
   const session = driveSessionId;
   setSyncIndicator('busy', 'Synchronisiere…');
   try {
     await uploadMissingLocalCovers(session);
     // After "Trennen" or an account switch the token and settings belong to another link:
     // this push must not write the catalog there.
-    if (session !== driveSessionId) return 'stale';
+    if (session !== driveSessionId) return null;
     // Snapshot: an edit made during the upload keeps the catalog dirty for the next sync.
     const snapshot = JSON.parse(JSON.stringify(state.catalog));
-    if (!force && decisionStamp !== undefined && snapshot.updatedAt !== decisionStamp) return 'retry';
-    const cached = expectedRemoteModifiedTime === undefined
-      ? state.settings
-      : { ...state.settings, lastRemoteModifiedTime: expectedRemoteModifiedTime };
-    const res = await driveAdapter.pushCatalog(snapshot, { cached, force });
-    if (session !== driveSessionId) return 'stale';
-    updateSettings({
-      driveFileId: res.fileId,
-      driveFolderId: res.folderId,
-      driveCoversFolderId: res.coversFolderId,
-      lastRemoteModifiedTime: res.modifiedTime,
-      lastSyncedLocalUpdatedAt: snapshot.updatedAt
-    });
+    if (decisionStamp !== undefined && snapshot.updatedAt !== decisionStamp) return 'retry';
+    const cached = { ...state.settings, lastRemoteModifiedTime: expectedRemoteModifiedTime };
+    const res = await driveAdapter.pushCatalog(snapshot, { cached });
+    if (session !== driveSessionId) return null;
+    updateSettings({ driveFileId: res.fileId, driveFolderId: res.folderId, driveCoversFolderId: res.coversFolderId });
+    recordBaseline(res.modifiedTime, snapshot.updatedAt);
     return 'ok';
   } catch (err) {
-    if (session !== driveSessionId) return 'stale';
+    if (session !== driveSessionId) return null;
     if (err instanceof SyncConflictError) {
       showConflict(err.remotePayload, 'remote-changed', { automatic: silent });
-      return 'conflict';
+    } else {
+      handleDriveError(err, { silent });
     }
-    handleDriveError(err, { silent });
-    return err?.message === 'AUTH_EXPIRED' ? 'auth' : 'error';
+    return null;
   }
 }
 
@@ -332,13 +326,8 @@ function applyRemoteCatalog(remote) {
   clearTimeout(syncDebounceTimer);
   state.catalog = remote.catalog;
   localStore.saveCatalog(state.catalog);
-  updateSettings({
-    driveFileId: remote.fileId,
-    driveFolderId: remote.folderId,
-    driveCoversFolderId: remote.coversFolderId,
-    lastRemoteModifiedTime: remote.modifiedTime,
-    lastSyncedLocalUpdatedAt: remote.catalog.updatedAt
-  });
+  updateSettings({ driveFileId: remote.fileId, driveFolderId: remote.folderId, driveCoversFolderId: remote.coversFolderId });
+  recordBaseline(remote.modifiedTime, remote.catalog.updatedAt);
   renderAll();
 }
 
@@ -443,7 +432,7 @@ async function runSync({ interactive }) {
 
     switch (action) {
       case 'adopt-baseline':
-        updateSettings({ lastRemoteModifiedTime: remote.modifiedTime, lastSyncedLocalUpdatedAt: localStamp });
+        recordBaseline(remote.modifiedTime, localStamp);
       // falls through
       case 'noop':
         setSyncIndicator('ok', 'Synchronisiert');
