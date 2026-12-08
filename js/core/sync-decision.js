@@ -37,7 +37,9 @@ export function decideSyncAction({
     if (!remoteChanged) return 'noop';
     return unknown(remoteHasItems) ? 'conflict' : 'pull';
   }
-  if (remoteChanged) return 'conflict';
+  // Both changed. Equal updatedAt means Drive holds this device's catalog: an upload that reached
+  // Drive while its response was lost (a timeout). Adopt instead of asking.
+  if (remoteChanged) return sameUpdatedAt === true ? 'adopt-baseline' : 'conflict';
   // An emptied local catalog never replaces a non-empty Drive catalog without asking.
   if (!localHasItems) {
     if (unknown(remoteHasItems) || remoteHasItems) return 'conflict';

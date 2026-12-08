@@ -127,3 +127,12 @@ test('conflictReason() selects the dialog text', () => {
   assert.equal(conflictReason({ hasBaseline: true, localHasItems: true, remoteHasItems: true }), 'remote-changed');
   assert.equal(conflictReason({ hasBaseline: true, localHasItems: false, remoteHasItems: false }), 'remote-changed');
 });
+
+// --- issue #7: an upload that reached Drive while its response was lost ---
+test('with a baseline, both changed and equal updatedAt: adopt the baseline instead of a conflict', () => {
+  assert.equal(decide({ localDirty: true, remoteChanged: true, sameUpdatedAt: true }), 'adopt-baseline');
+  assert.equal(decide({ localDirty: true, remoteChanged: true, sameUpdatedAt: false }), 'conflict');
+  // Unknown content stays a conflict; the content is always downloaded for this case.
+  assert.equal(decide({ localDirty: true, remoteChanged: true, sameUpdatedAt: null }), 'conflict');
+  assert.equal(needsRemoteCatalog({ ...base, localDirty: true, remoteChanged: true }), true);
+});
