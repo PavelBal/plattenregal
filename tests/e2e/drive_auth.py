@@ -230,6 +230,13 @@ def uploads(log):
     return [(m, u) for m, u, _ in log if '/upload/' in u]
 
 
+def poll_label(pg, label, timeout=5.0):
+    # Python-side polling for pages with an installed fake clock (page timers do not advance).
+    end = time.time() + timeout
+    while time.time() < end and badge(pg)['label'] != label:
+        time.sleep(0.05)
+
+
 def valid_token(token='tok-valid', seconds=3600):
     return {'accessToken': token, 'expiresAt': now_ms() + seconds * 1000}
 
@@ -549,6 +556,19 @@ try:
         check(not used_ids(log, a_ids), 'no request used account A IDs')
         s = ls(pg, SETTINGS_KEY)
         check((s.get('driveFileId'), s.get('driveAccountHint')) == ('file-B', 'b@example.com'), 'relinked to account B')
+        ctx.close()
+
+        print('21. app resumes after the token expired while the badge showed "Sync-Fehler"')
+        ctx, pg, log = open_page(b, clock=True, media_failures=1,
+                                 local={SETTINGS_KEY: CONNECTED_SETTINGS, TOKEN_KEY: valid_token(seconds=120)})
+        pg.click('#btn-sync-status')
+        poll_label(pg, 'Sync-Fehler')
+        check(badge(pg)['label'] == 'Sync-Fehler', f'sync failed while connected ({badge(pg)})')
+        pg.clock.set_system_time(now_ms() + 3600 * 1000)
+        pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        pg.wait_for_timeout(100)
+        check(is_reconnect(badge(pg)), f'badge reconnect after resume ({badge(pg)})')
+        check(len(gis(pg)['requests']) == 0, 'no requestAccessToken call')
         ctx.close()
 
         b.close()

@@ -378,7 +378,8 @@ async function connectDrive({ prompt = '' } = {}) {
 function onAppResume() {
   // Safety reset: a GIS popup that never calls back must not block further taps for the session.
   connecting = false;
-  if (state.syncStatus === 'ok' && !driveAdapter.isConnected()) {
+  // Also replaces a stale warn state such as "Sync-Fehler"; a running operation sets its own.
+  if (state.syncStatus !== 'busy' && !driveAdapter.isConnected()) {
     refreshSyncBadge();
   }
 }
