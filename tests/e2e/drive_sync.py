@@ -8,7 +8,7 @@
 import sys, os, json, base64, threading, http.server, functools, socketserver, time
 from contextlib import contextmanager
 from urllib.parse import urlparse, parse_qs
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, Error as PlaywrightError
 
 root = sys.argv[1]
 
@@ -150,7 +150,7 @@ class FakeDrive:
         for answer in held:
             try:
                 answer()
-            except Exception:
+            except PlaywrightError:
                 pass  # the page aborted the request (deadline, "Trennen", clear)
 
     def handle(self, route):
@@ -274,6 +274,8 @@ def scenario(title):
 
 
 def open_page(browser, drive, local, settle=True, init=None, clock=False):
+    """clock=True installs Playwright's fake clock, which replaces the window.__nowOffset shim;
+    such scenarios move time with pg.clock.run_for() instead."""
     ctx = browser.new_context(service_workers='block')
     contexts.append(ctx)
     ctx.set_default_timeout(5000)
@@ -1460,9 +1462,9 @@ try:
             ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: LOCAL_SYNCED},
                                 settle=False, clock=True)
             check(wait_py(pg, lambda: len(d.held) == 1), 'metadata request held')
-            pg.clock.run_for(19000)
+            pg.clock.run_for(18000)
             check(label(pg) == 'Prüfe Drive…', f'still waiting before the deadline ({label(pg)})')
-            pg.clock.run_for(1100)
+            pg.clock.run_for(2100)
             check(wait_label(pg, 'Offline'), f'badge after the deadline ({label(pg)})')
             check('sync-warn' in pg.evaluate("document.getElementById('btn-sync-status').className"), 'warn badge')
             check(not toasts(pg), f'no toast ({toasts(pg)})')
@@ -1534,6 +1536,8 @@ try:
             check(wait_label(pg, 'Synchronisiert'), f'account B synced without a deadline ({label(pg)}, {toasts(pg)})')
             check(ls(pg, SETTINGS_KEY).get('driveAccountHint') == 'b@example.com', 'linked to account B')
             check(not any('Verbindung' in t for t in toasts(pg)), f'no error toast ({toasts(pg)})')
+            check([u for m, u in d.failed if 'fields=id,name,modifiedTime,trashed' in u],
+                  f'the held metadata request of account A was aborted ({d.failed})')
 
         with scenario('107. "Lokalen Katalog leeren" during a hanging download: the next pull does not wait'):
             d = FakeDrive(remote=REMOTE_OTHER, modified=M1, hold={'download': [1]})
@@ -1584,6 +1588,35 @@ try:
             check(not conflict_open(pg), 'no conflict dialog')
             check(len(d.uploaded) == 1, f'no second upload ({len(d.uploaded)})')
             check(baseline(pg) == (d.modified, U2), f'baseline adopted ({baseline(pg)})')
+
+        with scenario('110. "Lokale Version hochladen" times out: "Offline" and a toast, no baseline, asked again'):
+            d = FakeDrive(remote=REMOTE_OTHER, modified=M1, hold={'upload': [1]})
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: LOCAL_EDITED},
+                                clock=True)
+            check(conflict_open(pg) is True, 'conflict dialog')
+            pg.click('#btn-conflict-local')
+            check(wait_py(pg, lambda: len(d.held) == 1), 'upload held')
+            pg.clock.run_for(30100)
+            check(wait_toast(pg, 'Keine Verbindung zu Google Drive.'), f'German toast ({toasts(pg)})')
+            check(label(pg) == 'Offline' and not conflict_open(pg), f'"Offline", dialog closed ({label(pg)})')
+            check(baseline(pg) == (M0, U0) and not d.uploaded, f'no baseline, nothing written ({baseline(pg)})')
+            pg.click('#btn-sync-status')
+            check(wait_conflict(pg), 'the next sync finds the conflict again')
+
+        with scenario('111. "Drive-Version übernehmen" times out: "Offline" and a toast, nothing applied, asked again'):
+            # Metadata requests: 1 and 2 by the startup sync (before and after the download), 3 by the choice.
+            d = FakeDrive(remote=REMOTE_OTHER, modified=M1, hold={'meta': [3]})
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: LOCAL_EDITED},
+                                clock=True)
+            check(conflict_open(pg) is True, 'conflict dialog')
+            pg.click('#btn-conflict-remote')
+            check(wait_py(pg, lambda: len(d.held) == 1), "the choice's metadata request held")
+            pg.clock.run_for(20100)
+            check(wait_toast(pg, 'Keine Verbindung zu Google Drive.'), f'German toast ({toasts(pg)})')
+            check(label(pg) == 'Offline' and not conflict_open(pg), f'"Offline", dialog closed ({label(pg)})')
+            check(cards(pg) == 2 and baseline(pg) == (M0, U0), f'nothing applied ({cards(pg)} cards, {baseline(pg)})')
+            pg.click('#btn-sync-status')
+            check(wait_conflict(pg), 'the next sync finds the conflict again')
 
         b.close()
 except Exception as exc:
