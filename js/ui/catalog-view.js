@@ -7,10 +7,10 @@ export function escapeHtml(str) {
     .replace(/'/g, '&#39;');
 }
 
-export function renderSortingsBar({ catalog, onSelectSorting }) {
+export function renderSortingsBar({ catalog, activeSortingId, onSelectSorting }) {
   const container = document.getElementById('sortings-pills');
   const descEl = document.getElementById('active-sorting-desc');
-  const active = catalog.sortings.find((s) => s.id === catalog.activeSortingId) || catalog.sortings[0];
+  const active = catalog.sortings.find((s) => s.id === activeSortingId) || catalog.sortings[0];
 
   container.innerHTML = catalog.sortings
     .map((s) => {

@@ -567,7 +567,12 @@ try:
         check(s.get('lastRemoteModifiedTime') is None and s.get('lastSyncedLocalUpdatedAt') is None,
               'no baseline after the failed pull')
         pg.click('[data-close-modal="settings-modal"]')
-        pg.click('.sort-pill:not(.active)')  # selecting another sorting persists the catalog
+        # A real catalog edit (selecting a sorting is not one): new notes for the item.
+        pg.click('.media-card')
+        pg.wait_for_function("document.getElementById('media-modal').open")
+        pg.fill('#field-notes', 'local edit')
+        pg.click('#btn-save-media')
+        pg.wait_for_function("!document.getElementById('media-modal').open")
         try:
             pg.wait_for_function("document.getElementById('conflict-modal').open", timeout=5000)
         except Exception:

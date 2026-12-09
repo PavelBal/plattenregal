@@ -5,7 +5,7 @@
 # in-memory fake (page.route) that stores catalog.json and its modifiedTime, so "another
 # device" is simulated by changing the fake between page loads or while a request is held.
 # All tokens and IDs are fake. Prints "E2E PASS" and exits 0 on success.
-import sys, os, json, threading, http.server, functools, socketserver, time
+import sys, os, json, base64, threading, http.server, functools, socketserver, time
 from contextlib import contextmanager
 from urllib.parse import urlparse, parse_qs
 from playwright.sync_api import sync_playwright
@@ -262,7 +262,7 @@ def scenario(title):
                 pass
 
 
-def open_page(browser, drive, local, settle=True):
+def open_page(browser, drive, local, settle=True, init=None):
     ctx = browser.new_context(service_workers='block')
     contexts.append(ctx)
     ctx.set_default_timeout(5000)
@@ -282,6 +282,8 @@ def open_page(browser, drive, local, settle=True):
     pg.add_init_script(seed_script(local))
     pg.add_init_script(GIS_MOCK)
     pg.add_init_script(CLOCK_OFFSET)
+    if init:
+        pg.add_init_script(init)
     pg.goto(f'{base}/index.html', wait_until='load')
     pg.wait_for_function("document.getElementById('sync-status-label').textContent !== ''")
     if settle:
@@ -383,12 +385,51 @@ def resume(pg):
     pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
 
 
+edit_counter = [0]
+
+
 def edit_locally(pg):
-    """Selecting another sorting persists the catalog (new updatedAt) and schedules an auto-push."""
+    """A real catalog edit: new notes for the first item in the media dialog (new updatedAt,
+    schedules an auto-push). Selecting a sorting is not a catalog change (issue #10)."""
     before = local_stamp(pg)
-    pg.click('.sort-pill:not(.active)')
+    edit_counter[0] += 1
+    pg.click('.media-card')
+    wait_js(pg, "document.getElementById('media-modal').open")
+    pg.fill('#field-notes', f'local edit {edit_counter[0]}')
+    pg.click('#btn-save-media')
+    wait_js(pg, "!document.getElementById('media-modal').open")
     wait_js(pg, f"JSON.parse(localStorage.getItem({json.dumps(CATALOG_KEY)})).updatedAt !== {json.dumps(before)}")
     return local_stamp(pg)
+
+
+def active_pill(pg):
+    return pg.evaluate("document.querySelector('.sort-pill.active')?.dataset.sortId || null")
+
+
+def setting(pg, key):
+    return (ls(pg, SETTINGS_KEY) or {}).get(key)
+
+
+def reload(pg):
+    pg.reload(wait_until='load')
+    pg.wait_for_function("document.getElementById('sync-status-label').textContent !== ''")
+    wait_idle(pg)
+
+
+def download_text(pg, button):
+    with pg.expect_download() as info:
+        pg.click(button)
+    with open(info.value.path(), encoding='utf-8') as fh:
+        return fh.read()
+
+
+def rules_sorting(sid, name):
+    return {'id': sid, 'name': name, 'type': 'rules', 'builtin': False, 'description': name,
+            'groupBy': 'none', 'criteria': [{'field': 'year', 'direction': 'desc'}]}
+
+
+SORT_X = rules_sorting('sort-x', 'Sortierung X')
+SORT_Y = rules_sorting('sort-y', 'Sortierung Y')
 
 
 def open_editor(pg):
@@ -441,8 +482,18 @@ def manual_sync_with_editor(b):
     return d, pg
 
 
+# The sync's own success messages (the pull message ends with the item count).
+SYNC_SUCCESS = (
+    'Katalog auf Google Drive gespeichert.',
+    'Katalog von Google Drive aktualisiert (',
+    'Ordner /Plattenregal/catalog.json auf Google Drive angelegt.',
+    UP_TO_DATE,
+    'Google-Drive-Version übernommen.',
+)
+
+
 def success_toasts(pg):
-    return [t for t in toasts(pg) if any(w in t for w in ('gespeichert', 'aktualisiert', 'angelegt', 'übernommen'))]
+    return [t for t in toasts(pg) if t.startswith(SYNC_SUCCESS)]
 
 
 try:
@@ -481,8 +532,8 @@ try:
             uploaded = json.dumps(d.remote)
             check('lastSyncedLocalUpdatedAt' not in uploaded and 'lastRemoteModifiedTime' not in uploaded,
                   'baseline fields not in catalog.json')
-            check(set(d.remote) <= {'schemaVersion', 'updatedAt', 'revision', 'items', 'shelf', 'sortings', 'activeSortingId'},
-                  f'catalog.json keys unchanged ({sorted(d.remote)})')
+            check(set(d.remote) == {'schemaVersion', 'updatedAt', 'revision', 'items', 'shelf', 'sortings'},
+                  f'catalog.json keys, no activeSortingId ({sorted(d.remote)})')
             print('2b. a later local edit is auto-pushed')
             stamp = edit_locally(pg)
             check(wait_py(pg, lambda: len(d.uploaded) == 2), f'edit pushed ({d.kinds("upload")})')
@@ -1186,6 +1237,204 @@ try:
             pg.keyboard.press('Escape')
             check(wait_cards(pg, 3), f'pulled after the dialog closed ({cards(pg)} cards)')
             check(wait_toast(pg, 'Katalog von Google Drive aktualisiert (3 Medien).'), f'pull toast ({toasts(pg)})')
+
+        with scenario('47. switching the sorting: no Drive request, same stamp, kept after a reload'):
+            local = {**LOCAL_SYNCED, 'sortings': [SORT_X]}
+            d = FakeDrive(remote=catalog(U0, 1, 'l'), modified=M0)
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: local})
+            check(active_pill(pg) == 'builtin-shelf', f'starts with "Mein Regal" ({active_pill(pg)})')
+            stored = ls(pg, CATALOG_KEY)
+            n0 = len(d.log)
+            pg.click('.sort-pill[data-sort-id="builtin-artist"]')
+            check(active_pill(pg) == 'builtin-artist' and setting(pg, 'activeSortingId') == 'builtin-artist',
+                  f'pill switches the view ({active_pill(pg)}, {setting(pg, "activeSortingId")})')
+            pg.click('#btn-manage-sortings')
+            wait_js(pg, "document.getElementById('sort-modal').open")
+            pg.click('.js-activate-sort[data-id="sort-x"]')  # "Aktivieren" in the sortings dialog
+            wait_js(pg, "!document.getElementById('sort-modal').open")
+            check(active_pill(pg) == 'sort-x' and setting(pg, 'activeSortingId') == 'sort-x',
+                  f'sortings dialog switches the view ({active_pill(pg)})')
+            pg.wait_for_timeout(1800)  # longer than the auto-sync debounce
+            check(len(d.log) == n0, f'no Drive request ({d.log[n0:]})')
+            after = ls(pg, CATALOG_KEY)
+            check((after.get('updatedAt'), after.get('revision')) == (stored.get('updatedAt'), stored.get('revision')),
+                  'catalog updatedAt and revision unchanged')
+            check(label(pg) == 'Synchronisiert', f'badge ({label(pg)})')
+            reload(pg)
+            check(active_pill(pg) == 'sort-x', f'view kept after a reload ({active_pill(pg)})')
+            check(not d.uploaded, 'nothing uploaded')
+
+        with scenario('48. saving a sorting is a catalog change: upload, and it becomes this device\'s view'):
+            d = FakeDrive(remote=catalog(U0, 1, 'l'), modified=M0)
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: LOCAL_SYNCED})
+            pg.click('#btn-manage-sortings')
+            wait_js(pg, "document.getElementById('sort-modal').open")
+            pg.fill('#sort-name', 'Neue Sortierung')
+            pg.click('#custom-sort-form button[type="submit"]')
+            check(wait_py(pg, lambda: len(d.uploaded) == 1), f'saved sorting uploaded ({d.kinds("upload")})')
+            new_id = next((s['id'] for s in d.remote.get('sortings', []) if s.get('name') == 'Neue Sortierung'), None)
+            check(new_id is not None, 'Drive catalog has the new sorting')
+            check('activeSortingId' not in d.remote, 'no activeSortingId in catalog.json')
+            check(local_stamp(pg) != U0, 'local updatedAt changed')
+            check(setting(pg, 'activeSortingId') == new_id and active_pill(pg) == new_id,
+                  f'saved sorting is this device\'s view ({active_pill(pg)})')
+            wait_idle(pg)
+            pg.click(f'.js-del-sort[data-id="{new_id}"]')  # confirm() is accepted
+            check(wait_py(pg, lambda: len(d.uploaded) == 2), f'deletion uploaded ({d.kinds("upload")})')
+            check(not any(s.get('id') == new_id for s in d.remote.get('sortings', [])), 'Drive catalog lost the sorting')
+            pg.keyboard.press('Escape')
+            check(active_pill(pg) == 'builtin-shelf', f'view falls back to "Mein Regal" ({active_pill(pg)})')
+            wait_idle(pg)
+            check(not conflict_open(pg), 'no conflict dialog')
+
+        with scenario('49. update from schema v2: this device keeps its sorting, no upload, same stamp'):
+            v2 = {**LOCAL_SYNCED, 'revision': 5, 'sortings': [SORT_X], 'activeSortingId': 'sort-x'}
+            d = FakeDrive(remote=catalog(U0, 1, 'l'), modified=M0)
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: v2})
+            check(active_pill(pg) == 'sort-x', f'same sorting active after the update ({active_pill(pg)})')
+            check(setting(pg, 'activeSortingId') == 'sort-x', f'setting holds it ({setting(pg, "activeSortingId")})')
+            stored = ls(pg, CATALOG_KEY)
+            check('activeSortingId' not in stored and stored.get('schemaVersion') == 3,
+                  f'stored catalog migrated ({sorted(stored)})')
+            check((stored.get('updatedAt'), stored.get('revision')) == (U0, 5), 'updatedAt and revision unchanged')
+            check(not d.uploaded and not d.kinds('download'), f'no upload, no download ({d.log})')
+            check(label(pg) == 'Synchronisiert' and baseline(pg) == (M0, U0), f'still in sync ({label(pg)}, {baseline(pg)})')
+            reload(pg)
+            check(active_pill(pg) == 'sort-x', f'kept after a reload ({active_pill(pg)})')
+            print('49b. a view already in the settings wins over the old catalog value')
+            ctx, pg = open_page(b, FakeDrive(remote=catalog(U0, 1, 'l'), modified=M0),
+                                {SETTINGS_KEY: {**BASELINE, 'activeSortingId': 'builtin-artist'}, TOKEN_KEY: valid_token(),
+                                 CATALOG_KEY: v2})
+            check(active_pill(pg) == 'builtin-artist', f'settings view kept ({active_pill(pg)})')
+            check('activeSortingId' not in ls(pg, CATALOG_KEY), 'stored catalog migrated')
+
+        with scenario('50. a pull keeps this device\'s view; without the viewed sorting it falls back'):
+            local = {**LOCAL_SYNCED, 'sortings': [SORT_X, SORT_Y]}
+            settings = {**BASELINE, 'activeSortingId': 'sort-x'}
+            remote = {**REMOTE_OTHER, 'sortings': [SORT_X, SORT_Y], 'activeSortingId': 'sort-y'}  # older client
+            d = FakeDrive(remote=remote, modified=M1)
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: settings, TOKEN_KEY: valid_token(), CATALOG_KEY: local})
+            check(cards(pg) == 3 and baseline(pg) == (M1, U1), f'pulled ({cards(pg)} cards)')
+            check(active_pill(pg) == 'sort-x' and setting(pg, 'activeSortingId') == 'sort-x',
+                  f'view unchanged by the pull ({active_pill(pg)})')
+            check('activeSortingId' not in ls(pg, CATALOG_KEY), 'pulled catalog stored without activeSortingId')
+            print('50b. the viewed sorting was deleted on another device')
+            d = FakeDrive(remote={**REMOTE_OTHER, 'sortings': [SORT_Y]}, modified=M1)
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: settings, TOKEN_KEY: valid_token(), CATALOG_KEY: local})
+            check(cards(pg) == 3, f'pulled ({cards(pg)} cards)')
+            check(active_pill(pg) == 'builtin-shelf', f'falls back to "Mein Regal" ({active_pill(pg)})')
+            check(setting(pg, 'activeSortingId') is None, 'fallback sticks: setting cleared')
+
+        with scenario('51. JSON export and Konfig-Code carry no view; Markdown exports this device\'s view'):
+            ctx, pg = open_page(b, FakeDrive(), {SETTINGS_KEY: {'activeSortingId': 'builtin-artist'},
+                                                 CATALOG_KEY: {**LOCAL_SYNCED, 'activeSortingId': 'builtin-recent'}})
+            check(active_pill(pg) == 'builtin-artist', f'view from the settings ({active_pill(pg)})')
+            pg.click('#btn-open-settings')
+            exported = json.loads(download_text(pg, '#btn-export-json'))
+            check('activeSortingId' not in exported and exported.get('schemaVersion') == 3,
+                  f'JSON export without activeSortingId ({sorted(exported)})')
+            md = download_text(pg, '#btn-export-md')
+            check('**Aktive Sortierung:** Interpret A–Z' in md, 'Markdown export names this device\'s view')
+            pg.evaluate("""() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+              writeText(text) { window.__clip = text; return Promise.resolve(); } } })""")
+            pg.click('#btn-copy-config-code')
+            wait_js(pg, "typeof window.__clip === 'string'")
+            cfg = json.loads(base64.b64decode(pg.evaluate('window.__clip').split(':', 1)[1]).decode('utf-8'))
+            check('activeSortingId' not in cfg and 'builtin-artist' not in json.dumps(cfg), f'Konfig-Code without the view ({sorted(cfg)})')
+
+        with scenario('52. a new device and "Lokalen Katalog leeren" start with "Mein Regal"'):
+            ctx, pg = open_page(b, FakeDrive(), {})
+            check(active_pill(pg) == 'builtin-shelf', f'new device ({active_pill(pg)})')
+            pg.click('.sort-pill[data-sort-id="builtin-artist"]')
+            check(active_pill(pg) == 'builtin-artist', 'view switched')
+            pg.click('#btn-open-settings')
+            pg.click('#btn-clear-local')  # confirm() is accepted
+            wait_js(pg, "!document.getElementById('settings-modal').open")
+            check(active_pill(pg) == 'builtin-shelf', f'after "Lokalen Katalog leeren" ({active_pill(pg)})')
+            reload(pg)
+            check(active_pill(pg) == 'builtin-shelf', f'also after a reload ({active_pill(pg)})')
+            print('52b. "Demo-Sammlung laden" also starts with "Mein Regal"')
+            pg.click('.sort-pill[data-sort-id="builtin-artist"]')
+            pg.click('#btn-open-settings')
+            pg.click('#btn-load-demo')
+            wait_js(pg, "!document.getElementById('settings-modal').open")
+            check(cards(pg) == 6, f'demo loaded ({cards(pg)} cards)')
+            check(active_pill(pg) == 'builtin-shelf' and setting(pg, 'activeSortingId') is None,
+                  f'view reset by the demo ({active_pill(pg)})')
+
+        with scenario('53. a JSON import is a catalog change but keeps this device\'s view'):
+            local = {**LOCAL_SYNCED, 'sortings': [SORT_X]}
+            d = FakeDrive(remote=catalog(U0, 1, 'l'), modified=M0)
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: {**BASELINE, 'activeSortingId': 'sort-x'}, TOKEN_KEY: valid_token(),
+                                       CATALOG_KEY: local})
+            check(active_pill(pg) == 'sort-x', f'viewing sort-x ({active_pill(pg)})')
+            v2_export = {**catalog('2026-11-20T10:00:00.000Z', 2, 'i'), 'sortings': [SORT_X, SORT_Y],
+                         'activeSortingId': 'sort-y'}
+            pg.click('#btn-open-settings')
+            pg.set_input_files('#import-json-input', files=[{
+                'name': 'plattenregal-v2.json', 'mimeType': 'application/json',
+                'buffer': json.dumps(v2_export).encode('utf-8')}])  # confirm() is accepted
+            check(wait_cards(pg, 2), f'imported ({cards(pg)} cards)')
+            check(active_pill(pg) == 'sort-x' and setting(pg, 'activeSortingId') == 'sort-x',
+                  f'view unchanged by the import ({active_pill(pg)})')
+            stored = ls(pg, CATALOG_KEY)
+            check('activeSortingId' not in stored and stored.get('schemaVersion') == 3, f'stored catalog v3 ({sorted(stored)})')
+            check(stored.get('updatedAt') not in (U0, v2_export['updatedAt']), 'import got a new stamp')
+            check(wait_py(pg, lambda: len(d.uploaded) == 1), f'import uploaded ({d.kinds("upload")})')
+            check(len(d.remote.get('items', [])) == 2 and 'activeSortingId' not in d.remote, 'Drive holds the import without a view')
+
+        with scenario('54. the v2 update cannot write the catalog: the app still renders, captured later'):
+            v2 = {**LOCAL_SYNCED, 'sortings': [SORT_X], 'activeSortingId': 'sort-x'}
+            # The first catalog write of the page fails (storage full); later writes work.
+            block_once = f"""(() => {{
+              const realSet = Storage.prototype.setItem;
+              let blocked = false;
+              Storage.prototype.setItem = function (key, value) {{
+                if (key === {json.dumps(CATALOG_KEY)} && !blocked) {{ blocked = true; throw new Error('QuotaExceededError'); }}
+                return realSet.call(this, key, value);
+              }};
+            }})();"""
+            ctx, pg = open_page(b, FakeDrive(), {CATALOG_KEY: v2}, init=block_once)
+            check(cards(pg) == 1, f'app renders ({cards(pg)} cards)')
+            check(active_pill(pg) == 'sort-x', f'view taken over ({active_pill(pg)})')
+            check(ls(pg, CATALOG_KEY).get('activeSortingId') == 'sort-x', 'stored v2 value kept for the next start')
+
+        # The next settings write after window.__failSettingsOnce = true throws once (storage full).
+        fail_settings_once = f"""(() => {{
+          const realSet = Storage.prototype.setItem;
+          Storage.prototype.setItem = function (key, value) {{
+            if (key === {json.dumps(SETTINGS_KEY)} && window.__failSettingsOnce) {{
+              window.__failSettingsOnce = false;
+              throw new Error('QuotaExceededError');
+            }}
+            return realSet.call(this, key, value);
+          }};
+        }})();"""
+
+        with scenario('55. saving a sorting while the view cannot be stored: catalog saved and uploaded'):
+            d = FakeDrive(remote=catalog(U0, 1, 'l'), modified=M0)
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: LOCAL_SYNCED},
+                                init=fail_settings_once)
+            pg.click('#btn-manage-sortings')
+            wait_js(pg, "document.getElementById('sort-modal').open")
+            pg.fill('#sort-name', 'Trotzdem gespeichert')
+            pg.evaluate('window.__failSettingsOnce = true')
+            pg.click('#custom-sort-form button[type="submit"]')
+            check(pg.evaluate('window.__failSettingsOnce') is False, 'the view write failed')
+            stored = ls(pg, CATALOG_KEY)
+            new_id = next((x['id'] for x in stored.get('sortings', []) if x.get('name') == 'Trotzdem gespeichert'), None)
+            check(new_id is not None and stored.get('updatedAt') != U0, 'catalog saved with the new sorting')
+            check(wait_py(pg, lambda: len(d.uploaded) == 1), f'and uploaded ({d.kinds("upload")})')
+            check(active_pill(pg) == new_id, f'view kept in memory ({active_pill(pg)})')
+            check(cards(pg) == 1, f'app keeps rendering ({cards(pg)} cards)')
+            print('55b. the startup fallback for a missing sorting cannot be stored: render and sync go on')
+            d = FakeDrive(remote=REMOTE_OTHER, modified=M1)
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: {**BASELINE, 'activeSortingId': 'sort-gone'}, TOKEN_KEY: valid_token(),
+                                       CATALOG_KEY: LOCAL_SYNCED},
+                                init=fail_settings_once + 'window.__failSettingsOnce = true;')
+            check(pg.evaluate('window.__failSettingsOnce') is False, 'the fallback write failed')
+            check(active_pill(pg) == 'builtin-shelf', f'view falls back ({active_pill(pg)})')
+            check(cards(pg) == 3 and baseline(pg) == (M1, U1), f'startup sync still pulled ({cards(pg)} cards)')
 
         b.close()
 except Exception as exc:
