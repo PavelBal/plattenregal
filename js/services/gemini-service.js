@@ -1,3 +1,16 @@
+// Default model for photo recognition and AI sortings.
+export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+// The default before gemini-3.5-flash-lite. New API keys get HTTP 404 for it.
+const LEGACY_DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+
+// Model to use for a stored or imported value: an empty value and the old default become the
+// current default, any other model stays as the user typed it (trimmed).
+export function migrateGeminiModel(model) {
+  const clean = typeof model === 'string' ? model.trim() : '';
+  if (!clean || clean === LEGACY_DEFAULT_GEMINI_MODEL) return DEFAULT_GEMINI_MODEL;
+  return clean;
+}
+
 function extractJson(text) {
   if (!text) throw new Error('Leere Antwort von der Gemini API.');
   const trimmed = text.trim();
@@ -25,7 +38,7 @@ async function callGemini({ apiKey, model, parts, temperature = 0.2 }) {
   if (!/^[\x21-\x7E]+$/.test(key)) {
     throw new Error('Der Gemini API-Key enthält ungültige Zeichen. Bitte in den Einstellungen neu eintragen.');
   }
-  const cleanModel = (model || 'gemini-2.5-flash').trim();
+  const cleanModel = (model || '').trim() || DEFAULT_GEMINI_MODEL;
   // The key goes into the x-goog-api-key header, never into the URL,
   // so it stays out of server and proxy URL logs and copied request URLs.
   // Devtools and HAR exports still show request headers, including this one.

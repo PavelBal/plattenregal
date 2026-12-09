@@ -690,6 +690,38 @@ try:
         check(badge(pg)['label'] == 'Synchronisiert', f'badge ({badge(pg)})')
         ctx.close()
 
+        print('24. settings and Konfig-Codes with the old default model gemini-2.5-flash')
+        NEW_MODEL, OLD_MODEL = 'gemini-3.5-flash-lite', 'gemini-2.5-flash'
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: {'geminiModel': OLD_MODEL, 'geminiApiKey': 'k-1', 'autoSync': False}})
+        open_settings(pg)
+        model_input = lambda: pg.input_value('#setting-gemini-model')
+        check(model_input() == NEW_MODEL, f'stored old default shown as the new default ({model_input()})')
+        options = pg.evaluate("[...document.querySelectorAll('#gemini-models option')].map((o) => o.value)")
+        check(options and options[0] == NEW_MODEL and not any(o.startswith('gemini-2.5') for o in options),
+              f'model suggestions ({options})')
+        pg.click('#btn-save-settings')
+        check(ls(pg, SETTINGS_KEY).get('geminiModel') == NEW_MODEL, 'saving stores the new default')
+        pg.fill('#setting-gemini-model', f'  {OLD_MODEL} ')
+        pg.click('#btn-save-settings')
+        check(ls(pg, SETTINGS_KEY).get('geminiModel') == NEW_MODEL and model_input() == NEW_MODEL,
+              f'a typed old default is saved as the new default ({model_input()})')
+
+        def import_code(cfg):
+            code = 'PLATTENREGAL_CFG:' + base64.b64encode(json.dumps(cfg).encode('utf-8')).decode('ascii')
+            pg.once('dialog', lambda d: d.accept(code))
+            pg.click('#btn-import-config-code')
+            pg.wait_for_timeout(100)
+
+        import_code({'googleClientId': '', 'geminiApiKey': 'k-2', 'geminiModel': 'gemini-3.6-flash'})
+        s = ls(pg, SETTINGS_KEY)
+        check(s.get('geminiModel') == 'gemini-3.6-flash' and s.get('geminiApiKey') == 'k-2', f'Konfig-Code model kept ({s.get("geminiModel")})')
+        import_code({'googleClientId': '', 'geminiApiKey': 'k-3', 'geminiModel': OLD_MODEL})
+        s = ls(pg, SETTINGS_KEY)
+        check(s.get('geminiModel') == NEW_MODEL and s.get('geminiApiKey') == 'k-3' and model_input() == NEW_MODEL,
+              f'Konfig-Code with the old default imports the new default ({s.get("geminiModel")}, {model_input()})')
+        check(not log, f'no Drive request ({log})')
+        ctx.close()
+
         b.close()
 except Exception as exc:
     failures.append(f'exception: {exc}')

@@ -74,7 +74,7 @@ Die App ruft die Gemini API direkt aus dem Browser auf und sendet den Key im Hea
    ```bash
    read -rs GEMINI_KEY   # Key einfügen (bleibt unsichtbar), Enter
    printf 'header = "x-goog-api-key: %s"\n' "$GEMINI_KEY" | curl --config - -i \
-     https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent \
+     https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent \
      -H "Content-Type: application/json" -d '{"contents":[{"parts":[{"text":"Hallo"}]}]}'
    ```
 

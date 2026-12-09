@@ -1,4 +1,4 @@
-import { testGeminiConnection } from '../services/gemini-service.js';
+import { DEFAULT_GEMINI_MODEL, migrateGeminiModel, testGeminiConnection } from '../services/gemini-service.js';
 
 export function setupSettingsModal({
   getState,
@@ -31,7 +31,7 @@ export function setupSettingsModal({
     clientIdInput.value = settings.googleClientId || '';
     autoSyncCheck.checked = Boolean(settings.autoSync);
     geminiKeyInput.value = settings.geminiApiKey || '';
-    geminiModelInput.value = settings.geminiModel || 'gemini-2.5-flash';
+    geminiModelInput.value = settings.geminiModel || DEFAULT_GEMINI_MODEL;
 
     btnConnect.textContent = driveConnected ? 'Neu anmelden' : 'Mit Google verbinden';
     btnSyncNow.hidden = !driveConnected;
@@ -55,7 +55,7 @@ export function setupSettingsModal({
       googleClientId: clientIdInput.value.trim(),
       autoSync: autoSyncCheck.checked,
       geminiApiKey: geminiKeyInput.value.trim(),
-      geminiModel: geminiModelInput.value.trim() || 'gemini-2.5-flash'
+      geminiModel: migrateGeminiModel(geminiModelInput.value)
     });
   }
 
@@ -126,7 +126,7 @@ export function setupSettingsModal({
       onUpdateSettings({
         googleClientId: parsed.googleClientId || '',
         geminiApiKey: parsed.geminiApiKey || '',
-        geminiModel: parsed.geminiModel || 'gemini-2.5-flash'
+        geminiModel: migrateGeminiModel(parsed.geminiModel)
       });
       refreshView();
       notify('Geräte-Konfiguration übernommen.', 'success');

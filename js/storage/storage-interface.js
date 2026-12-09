@@ -1,4 +1,5 @@
 import { migrateCatalog } from '../schema.js';
+import { DEFAULT_GEMINI_MODEL, migrateGeminiModel } from '../services/gemini-service.js';
 
 const CATALOG_KEY = 'plattenregal_catalog_v2';
 const SETTINGS_KEY = 'plattenregal_settings_v1';
@@ -7,7 +8,7 @@ const COVER_CACHE_NAME = 'plattenregal-covers-v1';
 export const DEFAULT_SETTINGS = {
   googleClientId: '',
   geminiApiKey: '',
-  geminiModel: 'gemini-2.5-flash',
+  geminiModel: DEFAULT_GEMINI_MODEL,
   autoSync: true,
   driveFileId: null,
   driveFolderId: null,
@@ -62,7 +63,10 @@ export class LocalStorageAdapter {
     try {
       const raw = localStorage.getItem(SETTINGS_KEY);
       if (!raw) return { ...DEFAULT_SETTINGS };
-      return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+      const settings = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+      // A browser that saved the old default model would otherwise keep a model new API keys cannot use.
+      settings.geminiModel = migrateGeminiModel(settings.geminiModel);
+      return settings;
     } catch {
       return { ...DEFAULT_SETTINGS };
     }
