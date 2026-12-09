@@ -6,6 +6,18 @@ const COVERS_SUBFOLDER = 'covers';
 const CATALOG_FILENAME = 'catalog.json';
 const TOKEN_STORAGE_KEY = 'plattenregal_gdrive_token';
 
+// Deadlines per Drive request, including reading the response body. A request that misses its
+// deadline is aborted and rejects with code 'TIMEOUT' (handled like a network error).
+const DEADLINE_METADATA_MS = 20000; // file metadata, lookups by name, folders, account email
+const DEADLINE_CATALOG_MS = 30000; // catalog.json download and upload
+const DEADLINE_COVER_MS = 60000; // own cover photos: upload, download, delete
+
+function requestError(code, message) {
+  const err = new Error(message);
+  err.code = code;
+  return err;
+}
+
 // The Drive file changed since the state the caller decided on. Carries only that file's
 // metadata; the caller decides again with a fresh sync instead of using a downloaded catalog.
 export class SyncConflictError extends Error {
@@ -23,6 +35,7 @@ export class GoogleDriveAdapter {
     this.tokenClient = null;
     this.accessToken = null;
     this.tokenExpiresAt = 0;
+    this._inFlight = new Set(); // { controller, write, abort(code) } per running request
     this._restoreToken();
   }
 
@@ -147,32 +160,69 @@ export class GoogleDriveAdapter {
     }
   }
 
-  async _fetchDrive(url, options = {}) {
+  // One Drive request with its own AbortController. The deadline stays armed until the body is
+  // read and parsed (parse: 'json' | 'blob' | 'none'); the parsed body is returned. A missed
+  // deadline rejects with code 'TIMEOUT', abortInFlight() with code 'ABORTED'.
+  async _fetchDrive(url, options = {}, { timeoutMs = DEADLINE_METADATA_MS, parse = 'json' } = {}) {
     if (!this.isConnected()) {
       throw new Error('AUTH_EXPIRED');
     }
     const headers = new Headers(options.headers || {});
     headers.set('Authorization', `Bearer ${this.accessToken}`);
-    const res = await fetch(url, { ...options, headers });
-    if (res.status === 401) {
-      this._clearToken({ onlyIfOwn: true });
-      throw new Error('AUTH_EXPIRED');
-    }
-    if (!res.ok) {
-      const errText = await res.text().catch(() => '');
-      const err = new Error(`Google Drive API Fehler (${res.status}): ${errText.slice(0, 200)}`);
-      err.status = res.status;
+    const controller = new AbortController();
+    let stopped = null; // 'TIMEOUT' | 'ABORTED'
+    const entry = {
+      write: (options.method || 'GET') !== 'GET',
+      abort: (code) => {
+        if (stopped) return;
+        stopped = code;
+        controller.abort();
+      }
+    };
+    const timer = setTimeout(() => entry.abort('TIMEOUT'), timeoutMs);
+    this._inFlight.add(entry);
+    try {
+      const res = await fetch(url, { ...options, headers, signal: controller.signal });
+      if (res.status === 401) {
+        this._clearToken({ onlyIfOwn: true });
+        throw new Error('AUTH_EXPIRED');
+      }
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        if (stopped) throw new Error(stopped);
+        const err = new Error(`Google Drive API Fehler (${res.status}): ${errText.slice(0, 200)}`);
+        err.status = res.status;
+        throw err;
+      }
+      let body = null;
+      if (parse === 'json') body = await res.json();
+      else if (parse === 'blob') body = await res.blob();
+      // A deadline that fired while the body was parsed still counts.
+      if (stopped) throw new Error(stopped);
+      return body;
+    } catch (err) {
+      if (stopped === 'TIMEOUT') throw requestError('TIMEOUT', 'Google Drive antwortet nicht (Zeitüberschreitung).');
+      if (stopped === 'ABORTED') throw requestError('ABORTED', 'Google-Drive-Anfrage abgebrochen.');
       throw err;
+    } finally {
+      clearTimeout(timer);
+      this._inFlight.delete(entry);
     }
-    return res;
+  }
+
+  // Aborts running Drive requests ("Trennen", account switch, clear). includeWrites: false
+  // leaves uploads, folder creation and deletions running (a clear keeps an upload in flight).
+  abortInFlight({ includeWrites = true } = {}) {
+    for (const entry of [...this._inFlight]) {
+      if (includeWrites || !entry.write) entry.abort('ABORTED');
+    }
   }
 
   // Email of the signed-in Google account, used only as login_hint for a silent reconnect.
   // Returns '' on any error (offline, missing scope, unexpected payload).
   async getAccountEmail() {
     try {
-      const res = await this._fetchDrive('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)');
-      const data = await res.json();
+      const data = await this._fetchDrive('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)');
       const email = data?.user?.emailAddress;
       return typeof email === 'string' ? email : '';
     } catch {
@@ -190,8 +240,7 @@ export class GoogleDriveAdapter {
 
     const q = encodeURIComponent(parts.join(' and '));
     const url = `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name,modifiedTime)&orderBy=modifiedTime desc&pageSize=5`;
-    const res = await this._fetchDrive(url);
-    const data = await res.json();
+    const data = await this._fetchDrive(url);
     return data.files?.[0] || null;
   }
 
@@ -202,12 +251,11 @@ export class GoogleDriveAdapter {
     };
     if (parentId) metadata.parents = [parentId];
 
-    const res = await this._fetchDrive('https://www.googleapis.com/drive/v3/files?fields=id,name', {
+    return await this._fetchDrive('https://www.googleapis.com/drive/v3/files?fields=id,name', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(metadata)
     });
-    return await res.json();
   }
 
   async ensureFolderStructure(cached = {}) {
@@ -238,10 +286,9 @@ export class GoogleDriveAdapter {
   }
 
   async getFileMetadata(fileId) {
-    const res = await this._fetchDrive(
+    return await this._fetchDrive(
       `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=id,name,modifiedTime,trashed`
     );
-    return await res.json();
   }
 
   // Metadata of the live catalog.json, or null. A deleted (404) or trashed cached file counts as
@@ -273,10 +320,12 @@ export class GoogleDriveAdapter {
   }
 
   async downloadCatalog(fileId) {
-    const res = await this._fetchDrive(
-      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`
+    const json = await this._fetchDrive(
+      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`,
+      {},
+      { timeoutMs: DEADLINE_CATALOG_MS }
     );
-    return migrateCatalog(await res.json());
+    return migrateCatalog(json);
   }
 
   async pushCatalog(catalog, { cached = {}, force = false } = {}) {
@@ -316,12 +365,11 @@ export class GoogleDriveAdapter {
       ? `https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(fileId)}?uploadType=multipart&fields=id,modifiedTime`
       : 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,modifiedTime';
 
-    const res = await this._fetchDrive(url, {
+    const uploaded = await this._fetchDrive(url, {
       method: fileId ? 'PATCH' : 'POST',
       headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
       body: multipartBody
-    });
-    const uploaded = await res.json();
+    }, { timeoutMs: DEADLINE_CATALOG_MS });
 
     return {
       fileId: uploaded.id,
@@ -366,20 +414,20 @@ export class GoogleDriveAdapter {
       ? `https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(targetFileId)}?uploadType=multipart&fields=id`
       : 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id';
 
-    const res = await this._fetchDrive(url, {
+    const uploaded = await this._fetchDrive(url, {
       method: targetFileId ? 'PATCH' : 'POST',
       headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
       body: bodyBlob
-    });
-    const uploaded = await res.json();
+    }, { timeoutMs: DEADLINE_COVER_MS });
     return uploaded.id;
   }
 
   async downloadCover(driveFileId) {
-    const res = await this._fetchDrive(
-      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(driveFileId)}?alt=media`
+    return await this._fetchDrive(
+      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(driveFileId)}?alt=media`,
+      {},
+      { timeoutMs: DEADLINE_COVER_MS, parse: 'blob' }
     );
-    return await res.blob();
   }
 
   async deleteCover(driveFileId) {
@@ -387,7 +435,8 @@ export class GoogleDriveAdapter {
     try {
       await this._fetchDrive(
         `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(driveFileId)}`,
-        { method: 'DELETE' }
+        { method: 'DELETE' },
+        { timeoutMs: DEADLINE_COVER_MS, parse: 'none' }
       );
     } catch {
       // Ignore if already deleted
