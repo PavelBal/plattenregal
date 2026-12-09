@@ -11,6 +11,7 @@ export const CONFIG_CODE_ERRORS = {
   damaged: 'Der Konfig-Code ist unvollständig oder beschädigt. Bitte auf dem anderen Gerät neu kopieren und vollständig einfügen.',
   'no-data': 'Der Konfig-Code enthält weder Client-ID noch API-Key.'
 };
+const CONFIG_SAVE_ERROR = 'Die Einstellungen ließen sich auf diesem Gerät nicht speichern (Browser-Speicher voll oder gesperrt).';
 
 export function encodeConfigCode(payload) {
   let binary = '';
@@ -18,14 +19,28 @@ export function encodeConfigCode(payload) {
   return CONFIG_CODE_PREFIX + btoa(binary);
 }
 
-function decodeConfigObject(base64) {
+// Decodes the Base64 run once and returns the first JSON object it starts with. Text stuck to the
+// end of an (unpadded) code decodes to bytes after the object's closing brace, so only the
+// positions of '}' need a parse attempt. A cut-off code has no complete object and yields null.
+function findConfigObject(run) {
+  let base64 = run.replace(/=+$/, '');
+  if (base64.length % 4 === 1) base64 = base64.slice(0, -1); // not decodable as a whole
+  let bytes;
   try {
-    const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
-    const value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
-    return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+    bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
   } catch {
     return null;
   }
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  for (let end = bytes.indexOf(0x7d); end !== -1; end = bytes.indexOf(0x7d, end + 1)) {
+    try {
+      const value = JSON.parse(decoder.decode(bytes.subarray(0, end + 1)));
+      if (value && typeof value === 'object' && !Array.isArray(value)) return value;
+    } catch {
+      // not the end of the object
+    }
+  }
+  return null;
 }
 
 // Reads a Konfig-Code as it arrives from another device: spaces, line breaks and invisible
@@ -37,14 +52,12 @@ export function parseConfigCode(raw) {
   const prefix = text.match(/PLATTENREGAL_CFG:/i);
   let rest;
   if (prefix) rest = text.slice(prefix.index + prefix[0].length);
-  else if (/^[A-Za-z0-9+/]+={0,2}$/.test(text)) rest = text; // copied without its prefix
+  // Copied without its prefix: every code encodes a JSON object with string keys, {" = eyJ.
+  else if (/^eyJ[A-Za-z0-9+/]*={0,2}$/.test(text)) rest = text;
   else return { ok: false, reason: 'no-code' };
+  // Text after the code (a word, now without the space before it) can stick to the run.
   const run = rest.match(/^[A-Za-z0-9+/]*={0,2}/)[0];
-  // Text after the code (a word, now without the space before it) can stick to it. Shorter
-  // runs decode to shorter byte prefixes, so the first object found is the code itself, and a
-  // cut-off code never yields one.
-  let parsed = null;
-  for (let n = run.length; n > 0 && !parsed; n--) parsed = decodeConfigObject(run.slice(0, n));
+  const parsed = findConfigObject(run);
   if (!parsed) return { ok: false, reason: 'damaged' };
   const field = (v) => (typeof v === 'string' ? v.trim() : '');
   const config = {
@@ -186,7 +199,13 @@ export function setupSettingsModal({
       notify(message, 'error');
       return;
     }
-    onUpdateSettings(result.config);
+    try {
+      onUpdateSettings(result.config);
+    } catch {
+      configCodeRes.textContent = `✕ ${CONFIG_SAVE_ERROR}`;
+      notify(CONFIG_SAVE_ERROR, 'error');
+      return;
+    }
     refreshView();
     const { driveConnected } = getState();
     const message = result.config.googleClientId && !driveConnected

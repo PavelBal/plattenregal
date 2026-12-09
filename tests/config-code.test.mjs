@@ -67,6 +67,7 @@ test('empty input and other text are reported as such', () => {
   for (const raw of ['', '   ', '\n​ ', null, undefined]) fails(raw, 'empty');
   fails('https://pavelbal.github.io/plattenregal/', 'no-code');
   fails('Hallo, hier ist der Code', 'no-code');
+  for (const word of ['Hallo', 'egal', 'abcd', 'e30=']) fails(word, 'no-code');
 });
 
 test('a code without client ID and API key is rejected', () => {
@@ -81,6 +82,23 @@ test('values are trimmed, missing ones become empty, the model is migrated', () 
     { googleClientId: '', geminiApiKey: 'k', geminiModel: DEFAULT_GEMINI_MODEL });
   ok(encodeConfigCode({ geminiApiKey: 'k', geminiModel: 'gemini-3.1-flash-lite', extra: 'ignored' }),
     { googleClientId: '', geminiApiKey: 'k', geminiModel: 'gemini-3.1-flash-lite' });
+});
+
+test('a code followed by text stuck to it is found without per-character decoding', () => {
+  const unpadded = encodeConfigCode({ ...CONFIG, geminiModel: 'gemini-3.6-flash-xyz' });
+  assert.ok(!unpadded.endsWith('='), 'fixture must need no padding');
+  const expected = { ...CONFIG, geminiModel: 'gemini-3.6-flash-xyz' };
+  ok(`${unpadded}Bitte nicht weitergeben`, expected);
+  ok(`${unpadded}${'x'.repeat(5000)}`, expected);
+});
+
+test('a huge paste is answered quickly', () => {
+  const junk = 'eyJ' + 'A'.repeat(20000);
+  const start = performance.now();
+  fails(`PLATTENREGAL_CFG:${junk}`, 'damaged');
+  fails(junk, 'damaged');
+  ok(`${CODE.replace(/=+$/, '')}${'y'.repeat(20000)}`);
+  assert.ok(performance.now() - start < 500, `took ${Math.round(performance.now() - start)} ms`);
 });
 
 test('non-ASCII values survive the round trip', () => {

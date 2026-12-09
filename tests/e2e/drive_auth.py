@@ -768,6 +768,19 @@ try:
         check(result_text() == '✕ Kein Konfig-Code eingefügt.', f'empty input reported ({result_text()})')
         paste(None)
         check(result_text() == '✕ Kein Konfig-Code eingefügt.' and ls(pg, SETTINGS_KEY) == s, 'cancel changes nothing')
+        save_error = 'Die Einstellungen ließen sich auf diesem Gerät nicht speichern (Browser-Speicher voll oder gesperrt).'
+        pg.evaluate('''(key) => {
+          window.__setItem = Storage.prototype.setItem;
+          Storage.prototype.setItem = function (k, v) {
+            if (k === key) throw new DOMException('quota', 'QuotaExceededError');
+            return window.__setItem.call(this, k, v);
+          };
+        }''', SETTINGS_KEY)
+        paste('PLATTENREGAL_CFG:' + base64.b64encode(json.dumps({**CFG25, 'geminiApiKey': 'k-26'}).encode('utf-8')).decode('ascii'))
+        pg.evaluate('() => { Storage.prototype.setItem = window.__setItem; }')
+        check(result_text() == f'✕ {save_error}', f'failed write reported next to the buttons ({result_text()})')
+        check(toast_on_top(save_error) == 'on top', 'failed write toast above the dialog')
+        check(ls(pg, SETTINGS_KEY) == s, 'nothing stored after the failed write')
 
         # Taps go through toasts: the footer button under a fresh toast still closes the dialog.
         pg.click('#btn-save-settings')
