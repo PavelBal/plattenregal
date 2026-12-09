@@ -84,6 +84,13 @@ for (const c of cases) {
     assert.equal(calls[0].options.method, 'POST');
     assertKeyOnlyInHeader(calls[0]);
   });
+
+  test(`${c.name} sends no sampling parameters`, async () => {
+    const calls = stubFetch(okResponse(c.response));
+    await c.run();
+    const config = JSON.parse(calls[0].options.body).generationConfig;
+    assert.deepEqual(config, { responseMimeType: 'application/json' });
+  });
 }
 
 test('a whitespace-only key is rejected before any request is sent', async () => {
