@@ -722,6 +722,68 @@ try:
         check(not log, f'no Drive request ({log})')
         ctx.close()
 
+        print('25. Konfig-Code import on a phone: mangled code, result next to the buttons, toasts above dialogs')
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: {'autoSync': False}})
+        pg.set_viewport_size({'width': 390, 'height': 844})
+        CFG25 = {'googleClientId': 'cid-25.apps.googleusercontent.com', 'geminiApiKey': 'k-25', 'geminiModel': 'gemini-3.6-flash'}
+        code = 'PLATTENREGAL_CFG:' + base64.b64encode(json.dumps(CFG25).encode('utf-8')).decode('ascii')
+        result_text = lambda: pg.text_content('#config-code-result') or ''
+        container_host = lambda: pg.evaluate("document.getElementById('toast-container').parentElement.id || 'body'")
+
+        def toast_on_top(text):
+            # The container ignores pointer events, which elementFromPoint honors; check with them on.
+            return pg.evaluate('''(text) => {
+              const c = document.getElementById('toast-container');
+              const t = [...c.querySelectorAll('.toast')].find((el) => el.textContent === text);
+              if (!t) return 'missing';
+              c.style.pointerEvents = 'auto';
+              const r = t.getBoundingClientRect();
+              const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+              c.style.pointerEvents = '';
+              return t.contains(hit) ? 'on top' : `covered by ${hit && (hit.id || hit.className || hit.tagName)}`;
+            }''', text)
+
+        def paste(text):
+            pg.once('dialog', lambda d: d.accept(text) if text is not None else d.dismiss())
+            pg.click('#btn-import-config-code')
+            pg.wait_for_timeout(100)
+
+        open_settings(pg)
+        mangled = 'Konfig-Code:\n' + code[:25] + ' \u00a0' + code[25:60] + '\u200b\n ' + code[60:] + '.'
+        paste(mangled)
+        s = ls(pg, SETTINGS_KEY)
+        check(s.get('googleClientId') == CFG25['googleClientId'] and s.get('geminiApiKey') == 'k-25'
+              and s.get('geminiModel') == 'gemini-3.6-flash', f'mangled code imported ({s})')
+        ok_msg = 'Konfig-Code übernommen. Als Nächstes „Mit Google verbinden“, um deine Sammlung zu laden.'
+        check(result_text() == f'✓ {ok_msg}', f'success next to the buttons ({result_text()})')
+        check(container_host() == 'settings-modal', f'toast container in the open dialog ({container_host()})')
+        check(toast_on_top(ok_msg) == 'on top', f'success toast above the dialog ({toast_on_top(ok_msg)})')
+
+        damaged_msg = 'Der Konfig-Code ist unvollständig oder beschädigt. Bitte auf dem anderen Gerät neu kopieren und vollständig einfügen.'
+        paste(code[:-12])
+        check(ls(pg, SETTINGS_KEY) == s, 'cut-off code changes nothing')
+        check(result_text() == f'✕ {damaged_msg}', f'error next to the buttons ({result_text()})')
+        check(toast_on_top(damaged_msg) == 'on top', f'error toast above the dialog ({toast_on_top(damaged_msg)})')
+        paste('')
+        check(result_text() == '✕ Kein Konfig-Code eingefügt.', f'empty input reported ({result_text()})')
+        paste(None)
+        check(result_text() == '✕ Kein Konfig-Code eingefügt.' and ls(pg, SETTINGS_KEY) == s, 'cancel changes nothing')
+
+        # Taps go through toasts: the footer button under a fresh toast still closes the dialog.
+        pg.click('#btn-save-settings')
+        check(toast_on_top('Einstellungen lokal gespeichert.') == 'on top', 'save toast above the dialog')
+        pg.click('#settings-modal .modal-footer [data-close-modal="settings-modal"]')
+        check(not settings_open(pg), 'dialog closed by a tap next to the toasts')
+        check(container_host() == 'body', f'toast container back in <body> ({container_host()})')
+        check(toast_on_top('Einstellungen lokal gespeichert.') == 'on top', 'toast still shown after closing')
+        open_settings(pg)
+        pg.wait_for_timeout(50)
+        check(container_host() == 'settings-modal', f'toast container follows a reopened dialog ({container_host()})')
+        check(toast_on_top('Einstellungen lokal gespeichert.') == 'on top', 'running toast above the reopened dialog')
+        check(result_text() == '', 'result cleared when the dialog opens again')
+        check(not log, f'no Drive request ({log})')
+        ctx.close()
+
         b.close()
 except Exception as exc:
     failures.append(f'exception: {exc}')

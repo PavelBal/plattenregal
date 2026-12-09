@@ -900,6 +900,8 @@ dialog.modal-sm { max-width: 460px; }
   flex-direction: column;
   gap: 0.5rem;
   max-width: 340px;
+  /* Toasts now cover dialog buttons too; taps go through to them. */
+  pointer-events: none;
 }
 .toast {
   background: var(--surface);
