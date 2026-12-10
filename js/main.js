@@ -416,8 +416,12 @@ async function uploadMissingLocalCovers(epoch = syncEpoch) {
 // The sync baseline: Drive modifiedTime and local catalog.updatedAt after a successful sync.
 // Both sides agree from here on (or, when cleared, nothing is decided yet), so a conflict still
 // shown is outdated and is closed.
-function recordBaseline(remoteModifiedTime, localUpdatedAt) {
-  updateSettings({ lastRemoteModifiedTime: remoteModifiedTime, lastSyncedLocalUpdatedAt: localUpdatedAt });
+// extra: settings from the same result (Drive IDs, the pending stamp list without the settled
+// entry), stored in the same write as the baseline. Separate writes could store one without the
+// other: a removed entry with the old baseline lets the next sync settle a second entry for the
+// same version, and the timed-out attempt it stood for is then pulled when it lands.
+function recordBaseline(remoteModifiedTime, localUpdatedAt, extra = {}) {
+  updateSettings({ ...extra, lastRemoteModifiedTime: remoteModifiedTime, lastSyncedLocalUpdatedAt: localUpdatedAt });
   pendingConflict = null;
   const dialog = document.getElementById('conflict-modal');
   if (dialog.open) dialog.close();
@@ -453,14 +457,13 @@ async function pushToDrive({ silent = false, expectedRemoteModifiedTime, decisio
     const res = await driveAdapter.pushCatalog(snapshot, { cached });
     if (epoch !== syncEpoch) return null;
     // Only this attempt is confirmed: one entry goes. An older timed-out upload, or an earlier
-    // attempt of this same snapshot, may still land later.
-    updateSettings({
+    // attempt of this same snapshot, may still land later. One write with the baseline.
+    recordBaseline(res.modifiedTime, snapshot.updatedAt, {
       driveFileId: res.fileId,
       driveFolderId: res.folderId,
       driveCoversFolderId: res.coversFolderId,
       pendingPushStamps: dropPendingStamp(state.settings.pendingPushStamps, snapshot.updatedAt)
     });
-    recordBaseline(res.modifiedTime, snapshot.updatedAt);
     return 'ok';
   } catch (err) {
     if (epoch !== syncEpoch) return null;
@@ -493,8 +496,11 @@ function commitPull(remote, basis, { interactive, conflict = false }) {
   clearTimeout(syncDebounceTimer);
   state.catalog = remote.catalog;
   localStore.saveCatalog(state.catalog);
-  updateSettings({ driveFileId: remote.fileId, driveFolderId: remote.folderId, driveCoversFolderId: remote.coversFolderId });
-  recordBaseline(remote.modifiedTime, remote.catalog.updatedAt);
+  recordBaseline(remote.modifiedTime, remote.catalog.updatedAt, {
+    driveFileId: remote.fileId,
+    driveFolderId: remote.folderId,
+    driveCoversFolderId: remote.coversFolderId
+  });
   renderAll();
   return true;
 }
@@ -661,19 +667,24 @@ async function runSync({ interactive }) {
         // not accounted for yet (decideSyncAction() checks isUnaccountedRemote()). Record it as
         // the baseline and decide again: newer local work is then pushed without a dialog, and
         // the older snapshot is never pulled over it. One entry goes: another attempt may still
-        // land later.
-        recordBaseline(remote.modifiedTime, remoteCatalog.updatedAt);
-        setPendingPushStamps(dropPendingStamp(state.settings.pendingPushStamps, remoteCatalog.updatedAt));
+        // land later. Baseline and removal in one write.
+        recordBaseline(remote.modifiedTime, remoteCatalog.updatedAt, {
+          pendingPushStamps: dropPendingStamp(state.settings.pendingPushStamps, remoteCatalog.updatedAt)
+        });
         return 'adopted';
       case 'adopt-baseline':
         // A local edit made during the download: decide again (no false "Synchronisiert").
         if (state.catalog.updatedAt !== localStamp) return 'retry';
-        recordBaseline(remote.modifiedTime, localStamp);
         // Also the late attempt of a snapshot this device still holds: one entry goes, but only
-        // for a Drive version not accounted for yet (never for the baseline's own version).
-        if (isUnaccountedRemote(input)) {
-          setPendingPushStamps(dropPendingStamp(state.settings.pendingPushStamps, localStamp));
-        }
+        // for a Drive version not accounted for yet (never for the baseline's own version). In
+        // the same write as the baseline.
+        recordBaseline(
+          remote.modifiedTime,
+          localStamp,
+          isUnaccountedRemote(input)
+            ? { pendingPushStamps: dropPendingStamp(state.settings.pendingPushStamps, localStamp) }
+            : {}
+        );
       // falls through
       case 'noop':
         setSyncIndicator('ok', 'Synchronisiert');

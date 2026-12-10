@@ -1790,6 +1790,88 @@ try:
             check(baseline(pg) == (d.modified, stamp), f'baseline recorded ({baseline(pg)})')
             check(setting(pg, 'pendingPushStamps') == [], f'no pending stamps ({setting(pg, "pendingPushStamps")})')
 
+        # Armed by window.__failConfirmWrite: 'shrink' fails the first settings write that stores a
+        # shorter pending list, 'baseline' the first that stores another lastRemoteModifiedTime
+        # (storage full). Either way the confirmation of retry B fails to store.
+        fail_confirm_write = f"""(() => {{
+          const realSet = Storage.prototype.setItem;
+          const realGet = Storage.prototype.getItem;
+          window.__failConfirmWrite = null;
+          window.__confirmWriteFailed = false;
+          Storage.prototype.setItem = function (key, value) {{
+            const mode = window.__failConfirmWrite;
+            if (key === {json.dumps(SETTINGS_KEY)} && mode) {{
+              const before = JSON.parse(realGet.call(this, key) || '{{}}');
+              const next = JSON.parse(value);
+              const shrinks = (next.pendingPushStamps || []).length < (before.pendingPushStamps || []).length;
+              const moves = next.lastRemoteModifiedTime !== before.lastRemoteModifiedTime;
+              if ((mode === 'shrink' && shrinks) || (mode === 'baseline' && moves)) {{
+                window.__failConfirmWrite = null;
+                window.__confirmWriteFailed = true;
+                throw new Error('QuotaExceededError');
+              }}
+            }}
+            return realSet.call(this, key, value);
+          }};
+        }})();"""
+
+        def retry_confirmed_unstored(mode):
+            """Attempt A of U2 times out, retry B of the unchanged U2 is confirmed, but storing the
+            confirmation fails (mode as in fail_confirm_write)."""
+            d = FakeDrive(remote=catalog(U0, 1, 'l'), modified=M0, hold={'upload': [1]})
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: catalog(U2, 1, 'l')},
+                                settle=False, clock=True, init=fail_confirm_write)
+            check(wait_py(pg, lambda: len(d.held) == 1), 'attempt A of U2 held')
+            pg.clock.run_for(30100)
+            check(wait_label(pg, 'Offline'), f'badge after the deadline ({label(pg)})')
+            pg.evaluate(f'window.__failConfirmWrite = {json.dumps(mode)}')
+            pg.click('#btn-sync-status')  # retry B of the unchanged U2
+            check(wait_py(pg, lambda: len(d.uploaded) == 1), f'retry B uploaded ({len(d.uploaded)})')
+            wait_idle(pg)
+            check(pg.evaluate('window.__confirmWriteFailed') is True, 'storing the confirmation failed')
+            check(baseline(pg) == (M0, U0) and setting(pg, 'pendingPushStamps') == [U2, U2],
+                  f'storage keeps the old baseline and both entries ({baseline(pg)}, {setting(pg, "pendingPushStamps")})')
+            return d, pg
+
+        def late_attempt_after_edit(d, pg):
+            """An edit is pushed and confirmed, then attempt A lands late: the edit is uploaded again."""
+            stamp = edit_locally(pg)
+            check(wait_py(pg, lambda: len(d.uploaded) == 2), f'the edit is uploaded ({len(d.uploaded)})')
+            wait_idle(pg)
+            check(baseline(pg) == (d.modified, stamp) and setting(pg, 'pendingPushStamps') == [U2],
+                  f'edit confirmed, attempt A still listed ({setting(pg, "pendingPushStamps")})')
+            d.release()  # attempt A lands late, over the edit
+            check(d.remote.get('updatedAt') == U2 and len(d.uploaded) == 3, 'Drive now holds the older U2')
+            pg.evaluate("""() => {
+              window.__toastLog = [];
+              new MutationObserver((records) => {
+                for (const r of records) for (const n of r.addedNodes) {
+                  if (n.classList?.contains('toast')) window.__toastLog.push(n.textContent);
+                }
+              }).observe(document.body, { subtree: true, childList: true });
+            }""")
+            pg.click('#btn-sync-status')
+            check(wait_py(pg, lambda: len(d.uploaded) == 4), f'the edit uploaded again ({len(d.uploaded)})')
+            wait_idle(pg)
+            log = pg.evaluate('window.__toastLog')
+            check(not any(t.startswith('Katalog von Google Drive aktualisiert') for t in log), f'no pull toast ({log})')
+            check(not conflict_open(pg), 'no conflict dialog')
+            check(local_stamp(pg) == stamp, f'no pull of the older U2 ({local_stamp(pg)})')
+            check(d.remote.get('updatedAt') == stamp, f'Drive holds the edit ({d.remote.get("updatedAt")})')
+            check(baseline(pg) == (d.modified, stamp), f'baseline recorded ({baseline(pg)})')
+            check(setting(pg, 'pendingPushStamps') == [], f'no pending stamps ({setting(pg, "pendingPushStamps")})')
+
+        with scenario('113e. the confirmed retry cannot be stored; after an edit the timed-out attempt lands: no pull'):
+            d, pg = retry_confirmed_unstored('shrink')
+            late_attempt_after_edit(d, pg)
+
+        with scenario('113f. the confirmed retry\'s baseline cannot be stored, then a reload; the timed-out attempt lands: no pull'):
+            d, pg = retry_confirmed_unstored('baseline')
+            reload(pg)  # the old baseline and both entries come back; B's version settles one of them
+            check(baseline(pg) == (d.modified, U2), f'B adopted after the reload ({baseline(pg)})')
+            check(setting(pg, 'pendingPushStamps') == [U2], f'attempt A still listed ({setting(pg, "pendingPushStamps")})')
+            late_attempt_after_edit(d, pg)
+
         with scenario('114. pending stamps stay in the settings and are cleared by "Trennen" and "Leeren"'):
             d, pg = lost_upload_answer()
             check('pendingPushStamps' not in json.dumps(d.remote), 'not in catalog.json')
