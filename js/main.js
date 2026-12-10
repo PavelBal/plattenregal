@@ -386,6 +386,7 @@ function downloadCurrentCover(item) {
       const hadCopy = coverObjectUrls.has(item.id);
       const url = setCoverUrl(item.id, blob, version);
       if (!hadCopy) fillEmptyCoverSlots(item, url); // a retry for a card that shows no photo yet
+      mediaModal.showArrivedCover(item.id, url); // and for an open editor of that item
       return url;
     } catch (err) {
       coverDownloadFailures.add(key);

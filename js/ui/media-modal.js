@@ -285,5 +285,13 @@ export function setupMediaModal({
     dialog.close();
   });
 
-  return { open };
+  // A photo that arrived after the editor opened (a retried download): shown when the editor still
+  // shows that item and this edit has not changed its cover.
+  function showArrivedCover(itemId, src) {
+    if (!dialog.open || document.getElementById('field-id').value !== itemId) return;
+    if (draftCoverState.pendingPhoto || draftCoverState.removedCover || draftCoverState.officialChosen) return;
+    renderPreview(src);
+  }
+
+  return { open, showArrivedCover };
 }

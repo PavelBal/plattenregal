@@ -3079,6 +3079,40 @@ try:
             check(wait_shown(pg, 'l0', 'drive-v1'), f"Drive's photo is fetched and shown ({shown_cover(pg, 'l0')})")
             check(cached_cover(pg, 'l0') == {'text': 'drive-v1', 'version': CV1}, 'and cached')
 
+        with scenario('139. a retried photo arrives while its editor is open: the empty preview shows it'):
+            local = cover_catalog(U0, [own_photo(0, 'l', 'cov-l0', CV1), item(1, 'l')])
+            preview = """async () => {
+              const img = document.querySelector('#media-cover-preview img');
+              if (!img) return null;
+              const src = img.getAttribute('src');
+              if (!(await img.decode().then(() => true, () => false))) return 'broken image';
+              if (src.startsWith('data:')) return 'picked photo';
+              const m = /fixture:([^;]+);/.exec(await (await fetch(src)).text());
+              return m ? m[1] : 'other';
+            }"""
+            for picks_photo in (False, True):
+                d = FakeDrive(remote=local, modified=M0, covers={'cov-l0': photo('drive-v1')}, hold={'meta': [1]})
+                d.cover_status = 404  # the first download fails: no copy, the card and the editor show none
+                ctx, pg = open_page(b, d, {SETTINGS_KEY: MANUAL, TOKEN_KEY: valid_token(), CATALOG_KEY: local})
+                check(wait_py(pg, lambda: len(d.kinds('cover-download')) == 1), 'the first download failed')
+                d.cover_status = 200
+                pg.click('#btn-sync-status')
+                check(wait_py(pg, lambda: len(d.held) == 1), "the sync's metadata request held")
+                pg.click('.media-card[data-item-id="l0"]')
+                wait_js(pg, "document.getElementById('media-modal').open")
+                check(pg.evaluate(preview) is None, 'the editor shows "Kein Cover"')
+                if picks_photo:
+                    pg.set_input_files('#media-photo-input', files=[{'name': 'cover.png', 'mimeType': 'image/png', 'buffer': tiny_png()}])
+                    wait_js(pg, "document.getElementById('media-ai-status').textContent.startsWith('Foto bereit')")
+                d.release()  # a no-op sync; its retry downloads the photo
+                check(wait_shown(pg, 'l0', 'drive-v1'), f'the card gets the photo ({shown_cover(pg, "l0")})')
+                if picks_photo:
+                    quiet(pg)
+                    check(pg.evaluate(preview) == 'picked photo', f'a photo picked in the editor stays ({pg.evaluate(preview)})')
+                else:
+                    check(wait_py(pg, lambda: pg.evaluate(preview) == 'drive-v1'), f'the preview gets it too ({pg.evaluate(preview)})')
+                    check(pg.evaluate("!document.getElementById('btn-remove-cover').hidden"), 'and the photo can be removed')
+
         b.close()
 except Exception as exc:
     failures.append(f'exception: {exc}')
