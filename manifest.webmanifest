@@ -1,7 +1,7 @@
 {
   "name": "Plattenregal – CD & Vinyl Katalog",
   "short_name": "Plattenregal",
-  "description": "Persönlicher Musik-Katalog für CDs und Schallplatten mit Foto-Erkennung, KI-Sortierung und Google-Drive-Sync.",
+  "description": "Personal music catalog for CDs and records with photo recognition, AI sorting and Google Drive sync.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
