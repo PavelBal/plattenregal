@@ -650,6 +650,17 @@ def edit_notes(pg, item_id, notes):
 HOLD_CACHE_DELETES = "() => { window.__cacheDeleteGate = new Promise((r) => { window.__openCacheDeletes = r; }); }"
 OPEN_CACHE_DELETES = "() => { window.__openCacheDeletes(); window.__cacheDeleteGate = null; }"
 
+# A browser whose Cache API refuses (e.g. private browsing): caches.open() rejects.
+NO_CACHE_API = """
+(() => {
+  window.__cacheOpens = 0;
+  CacheStorage.prototype.open = function () {
+    window.__cacheOpens++;
+    return Promise.reject(new DOMException('The operation is insecure.', 'SecurityError'));
+  };
+})();
+"""
+
 
 def tiny_png():
     """A valid 1x1 PNG for the photo input."""
@@ -2496,7 +2507,7 @@ try:
             check(cached_cover(pg, 'l0') == {'text': 'pending-jpeg', 'version': CV1},
                   f'the pending photo stays in the cache ({cached_cover(pg, "l0")})')
 
-        with scenario('130. saving without a photo change keeps coverUpdatedAt (official cover, own photo)'):
+        with scenario('131. saving without a photo change keeps coverUpdatedAt (official cover, own photo)'):
             official = 'https://covers.example/l0.jpg'
             local = cover_catalog(U0, [{**item(0, 'l'), 'coverUrl': official}, own_photo(1, 'l', 'cov-l1', CV1)])
             d = FakeDrive(remote=local, modified=M0, covers={'cov-l1': b'l1-drive'})
@@ -2509,6 +2520,24 @@ try:
             check(cached_cover(pg, 'l1') == {'text': 'l1-jpeg', 'version': CV1}, 'cache untouched')
             check(not d.kinds('cover-delete') and not d.kinds('cover'), f'no cover request ({d.log})')
             check(wait_shown(pg, 'l1', 'l1-jpeg') and shown_cover(pg, 'l0') == official, 'covers still shown')
+
+        with scenario('132. Cache API unavailable: downloaded and newly saved photos are still shown (from memory)'):
+            local = cover_catalog(U0, [own_photo(0, 'l', 'cov-l0', CV1), item(1, 'l')])
+            d = FakeDrive(remote=local, modified=M0, covers={'cov-l0': b'v1-jpeg'})
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: MANUAL, TOKEN_KEY: valid_token(), CATALOG_KEY: local}, init=NO_CACHE_API)
+            check(wait_shown(pg, 'l0', 'v1-jpeg'), f'downloaded photo shown without a cache ({shown_cover(pg, "l0")})')
+            check(pg.evaluate('window.__cacheOpens') > 0, 'the app tried the Cache API')
+            check(len(d.kinds('cover-download')) == 1, f'one download ({len(d.kinds("cover-download"))})')
+            d.push_from_other_device(cover_catalog(U1, [own_photo(0, 'l', 'cov-l0', CV2), item(1, 'l')]), M1)
+            d.covers['cov-l0'] = b'v2-jpeg'
+            pg.click('#btn-sync-status')
+            check(wait_toast(pg, pull_toast(2)), f'pulled ({toasts(pg)})')
+            check(wait_shown(pg, 'l0', 'v2-jpeg'), f'the replaced photo is shown ({shown_cover(pg, "l0")})')
+            check(len(d.kinds('cover-download')) == 2, f'one more download ({len(d.kinds("cover-download"))})')
+            set_photo_and_save(pg, 'l1')
+            wait_js(pg, "!document.getElementById('media-modal').open")
+            check(wait_py(pg, lambda: shown_cover(pg, 'l1') not in (None, 'revoked blob URL')), 'a new own photo is shown')
+            check(len(d.kinds('cover')) == 1, f'and uploaded ({d.kinds("cover")})')
 
         b.close()
 except Exception as exc:

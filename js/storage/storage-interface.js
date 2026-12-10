@@ -112,49 +112,85 @@ export class LocalStorageAdapter {
     return new URL(`./_local_covers/${encodeURIComponent(itemId)}.jpg`, window.location.href).href;
   }
 
-  // guard: optional check, run right before the write with no await in between; false skips it.
-  async saveCoverBlob(itemId, blob, version = null, { guard } = {}) {
-    if (!('caches' in window)) return false;
-    const cache = await caches.open(COVER_CACHE_NAME);
-    const headers = { 'Content-Type': blob.type || 'image/jpeg' };
-    if (version) headers[COVER_VERSION_HEADER] = encodeURIComponent(version);
-    if (guard && !guard()) return false;
-    await cache.put(this._coverCacheUrl(itemId), new Response(blob, { headers }));
-    return true;
+  // The cover cache, or null where the Cache API is missing or refuses (e.g. private browsing).
+  async _openCoverCache() {
+    if (!('caches' in window)) return null;
+    try {
+      return await caches.open(COVER_CACHE_NAME);
+    } catch (err) {
+      if (!this._coverCacheWarned) console.warn('Cover-Cache nicht verfügbar:', err);
+      this._coverCacheWarned = true; // once: every render reads the cache
+      return null;
+    }
   }
 
-  // Returns { blob, version } or null.
-  async getCoverBlob(itemId) {
-    if (!('caches' in window)) return null;
-    const cache = await caches.open(COVER_CACHE_NAME);
-    const resp = await cache.match(this._coverCacheUrl(itemId));
-    if (!resp) return null;
-    const header = resp.headers.get(COVER_VERSION_HEADER);
-    let version = null;
+  // guard: optional check, run right before the write with no await in between.
+  // Returns 'saved', 'refused' (the guard said no: nothing written) or 'unavailable' (no Cache
+  // API, or it failed: the caller may still use the blob in memory).
+  async saveCoverBlob(itemId, blob, version = null, { guard } = {}) {
+    const cache = await this._openCoverCache();
+    if (!cache) return 'unavailable';
+    const headers = { 'Content-Type': blob.type || 'image/jpeg' };
+    if (version) headers[COVER_VERSION_HEADER] = encodeURIComponent(version);
+    if (guard && !guard()) return 'refused';
     try {
-      version = header ? decodeURIComponent(header) : null;
-    } catch {
-      version = null; // malformed header: treated like a legacy entry
+      await cache.put(this._coverCacheUrl(itemId), new Response(blob, { headers }));
+      return 'saved';
+    } catch (err) {
+      console.warn('Cover konnte nicht im Cache gespeichert werden:', err);
+      return 'unavailable';
     }
-    return { blob: await resp.blob(), version };
+  }
+
+  // Returns { blob, version }, or null (no entry, or the cache is unavailable).
+  async getCoverBlob(itemId) {
+    const cache = await this._openCoverCache();
+    if (!cache) return null;
+    try {
+      const resp = await cache.match(this._coverCacheUrl(itemId));
+      if (!resp) return null;
+      const header = resp.headers.get(COVER_VERSION_HEADER);
+      let version = null;
+      try {
+        version = header ? decodeURIComponent(header) : null;
+      } catch {
+        version = null; // malformed header: treated like a legacy entry
+      }
+      return { blob: await resp.blob(), version };
+    } catch (err) {
+      console.warn('Cover konnte nicht aus dem Cache gelesen werden:', err);
+      return null;
+    }
   }
 
   // guard: as in saveCoverBlob(). Returns true when the delete ran.
   async deleteCoverBlob(itemId, { guard } = {}) {
-    if (!('caches' in window)) return false;
-    const cache = await caches.open(COVER_CACHE_NAME);
+    const cache = await this._openCoverCache();
+    if (!cache) return false;
     if (guard && !guard()) return false;
-    await cache.delete(this._coverCacheUrl(itemId));
-    return true;
+    try {
+      await cache.delete(this._coverCacheUrl(itemId));
+      return true;
+    } catch (err) {
+      console.warn('Cover konnte nicht aus dem Cache gelöscht werden:', err);
+      return false;
+    }
   }
 
   // Item IDs of all cached own photos (for the prune after a pull).
   async listCoverIds() {
-    if (!('caches' in window)) return [];
-    const cache = await caches.open(COVER_CACHE_NAME);
+    const cache = await this._openCoverCache();
+    if (!cache) return [];
     const prefix = new URL('./_local_covers/', window.location.href).href;
     const ids = [];
-    for (const req of await cache.keys()) {
+    let requests = [];
+    try {
+      requests = await cache.keys();
+    } catch (err) {
+      console.warn('Cover-Cache konnte nicht gelesen werden:', err);
+      return [];
+    }
+    for (const req of requests) {
       if (!req.url.startsWith(prefix) || !req.url.endsWith('.jpg')) continue;
       try {
         ids.push(decodeURIComponent(req.url.slice(prefix.length, -'.jpg'.length)));

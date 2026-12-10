@@ -50,7 +50,7 @@ const jpeg = (text) => new Blob([text], { type: 'image/jpeg' });
 
 test('the version round-trips URI-encoded in X-Cover-Version, keyed relative to the app', async () => {
   const V = '2026-12-03T10:00:00.000Z';
-  assert.equal(await store.saveCoverBlob('l0', jpeg('photo'), V), true);
+  assert.equal(await store.saveCoverBlob('l0', jpeg('photo'), V), 'saved');
   const stored = entries.get(url('l0'));
   assert.ok(stored, 'stored under ./_local_covers/<id>.jpg');
   const header = new Headers(stored.headers).get('X-Cover-Version');
@@ -85,15 +85,15 @@ test('a legacy entry or a malformed header reads as version null', async () => {
   assert.equal(await store.getCoverBlob('missing'), null);
 });
 
-test('saveCoverBlob: the guard runs after the cache is open, right before the put; false writes nothing', async () => {
+test('saveCoverBlob: the guard runs after the cache is open, right before the put; false writes nothing ("refused")', async () => {
   const refused = await store.saveCoverBlob('l0', jpeg('p'), 'v', {
     guard: () => { calls.push('guard'); return false; }
   });
-  assert.equal(refused, false);
+  assert.equal(refused, 'refused');
   assert.equal(entries.size, 0);
   assert.deepEqual(calls, ['open', 'guard']);
   calls.length = 0;
-  assert.equal(await store.saveCoverBlob('l0', jpeg('p'), 'v', { guard: () => { calls.push('guard'); return true; } }), true);
+  assert.equal(await store.saveCoverBlob('l0', jpeg('p'), 'v', { guard: () => { calls.push('guard'); return true; } }), 'saved');
   assert.deepEqual(calls, ['open', 'guard', `put ${url('l0')}`]);
 });
 
@@ -130,7 +130,7 @@ test('without the Cache API every helper is a safe no-op', async () => {
   const saved = window.caches;
   delete window.caches;
   try {
-    assert.equal(await store.saveCoverBlob('l0', jpeg('p'), 'v'), false);
+    assert.equal(await store.saveCoverBlob('l0', jpeg('p'), 'v'), 'unavailable');
     assert.equal(await store.getCoverBlob('l0'), null);
     assert.equal(await store.deleteCoverBlob('l0'), false);
     assert.deepEqual(await store.listCoverIds(), []);
@@ -138,4 +138,32 @@ test('without the Cache API every helper is a safe no-op', async () => {
   } finally {
     window.caches = saved;
   }
+});
+
+test('a Cache API that throws or rejects: save is "unavailable", reads and deletes fail softly', async () => {
+  const realOpen = cachesStub.open;
+  const realPut = coverCache.put;
+  try {
+    cachesStub.open = () => Promise.reject(new Error('SecurityError: private mode'));
+    let guarded = false;
+    assert.equal(await store.saveCoverBlob('l0', jpeg('p'), 'v', { guard: () => { guarded = true; return true; } }), 'unavailable');
+    assert.equal(guarded, false, 'the guard does not run without a cache');
+    assert.equal(await store.getCoverBlob('l0'), null);
+    assert.equal(await store.deleteCoverBlob('l0'), false);
+    assert.deepEqual(await store.listCoverIds(), []);
+    cachesStub.open = () => { throw new Error('sync throw'); };
+    assert.equal(await store.saveCoverBlob('l0', jpeg('p'), 'v'), 'unavailable');
+    assert.equal(await store.getCoverBlob('l0'), null);
+    cachesStub.open = realOpen;
+    coverCache.put = async () => { throw new Error('QuotaExceededError'); };
+    assert.equal(await store.saveCoverBlob('l0', jpeg('p'), 'v', { guard: () => true }), 'unavailable');
+    assert.equal(entries.size, 0);
+  } finally {
+    cachesStub.open = realOpen;
+    coverCache.put = realPut;
+  }
+});
+
+test('a refused guard wins over an available cache: "refused", not "unavailable"', async () => {
+  assert.equal(await store.saveCoverBlob('l0', jpeg('p'), 'v', { guard: () => false }), 'refused');
 });
