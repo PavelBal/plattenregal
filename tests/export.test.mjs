@@ -7,8 +7,8 @@ import { applySorting } from '../js/core/sorting-engine.js';
 import { createDemoCatalog, normalizeItem } from '../js/schema.js';
 import { buildMarkdown } from '../js/services/export-service.js';
 
-// Midday UTC: the same calendar day in every time zone the tests may run in.
-const DATE = new Date('2026-12-10T12:00:00Z');
+// Local midday: formatDate() uses the local time zone, so the date is 10.12.2026 in every zone.
+const DATE = new Date(2026, 11, 10, 12);
 const HEAD = '| # | Interpret | Album | Format | Jahr | Genre | Zustand | Notizen |';
 const RULE = '|---:|---|---|---|---:|---|---|---|';
 
