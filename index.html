@@ -12,6 +12,7 @@
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
   <link rel="apple-touch-icon" href="./icons/icon-192.png" />
   <link rel="stylesheet" href="./css/styles.css" />
+  <script src="./js/i18n/boot.js"></script>
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -470,6 +471,13 @@
               <input type="file" id="import-json-input" accept=".json,application/json" hidden />
             </label>
             <button type="button" id="btn-toggle-theme" class="btn btn-ghost btn-sm" data-i18n="settings.data.theme">Hell / Dunkel</button>
+            <label class="field field-inline">
+              <span>Sprache / Language</span>
+              <select id="setting-language" class="select select-sm">
+                <option value="de">Deutsch</option>
+                <option value="en">English</option>
+              </select>
+            </label>
           </div>
           <div class="form-actions-inline" style="margin-top: 0.75rem;">
             <button type="button" id="btn-load-demo" class="btn btn-ghost btn-sm" data-i18n="common.loadDemo">Demo-Sammlung laden</button>
@@ -522,7 +530,7 @@
           </ol>
           <ul class="help-notes">
             <li data-i18n-html="help.gemini.noteFreeTier.html"><strong>Kostenlose Stufe:</strong> Sie reicht für eine private Sammlung. Es gibt Limits pro Minute und pro Tag; ist das Tageslimit erreicht, geht es am nächsten Tag weiter.</li>
-            <li data-i18n-html="help.gemini.noteDataUse.html"><strong>Datennutzung:</strong> In der kostenlosen Stufe darf Google die gesendeten Inhalte (deine Cover-Fotos und die Medienliste für die KI-Sortierung) und die Antworten nutzen, um seine Produkte zu verbessern; dabei können auch Menschen sie lesen. Für Nutzer im EWR, in der Schweiz und im Vereinigten Königreich gelten laut den <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noopener noreferrer">Nutzungsbedingungen der Gemini API</a> auch in der kostenlosen Stufe die Datenregeln der bezahlten Stufe: Google nutzt die Inhalte dann nicht, um seine Produkte zu verbessern, speichert sie aber für begrenzte Zeit, um Missbrauch zu erkennen. Sende trotzdem nichts Vertrauliches.</li>
+            <li data-i18n-html="help.gemini.noteDataUse.html"><strong>Datennutzung:</strong> In der kostenlosen Stufe darf Google die gesendeten Inhalte (deine Cover-Fotos, die Genres deiner Sammlung und die Medienliste für die KI-Sortierung) und die Antworten nutzen, um seine Produkte zu verbessern; dabei können auch Menschen sie lesen. Für Nutzer im EWR, in der Schweiz und im Vereinigten Königreich gelten laut den <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noopener noreferrer">Nutzungsbedingungen der Gemini API</a> auch in der kostenlosen Stufe die Datenregeln der bezahlten Stufe: Google nutzt die Inhalte dann nicht, um seine Produkte zu verbessern, speichert sie aber für begrenzte Zeit, um Missbrauch zu erkennen. Sende trotzdem nichts Vertrauliches.</li>
             <li data-i18n-html="help.gemini.noteDeviceOnly.html"><strong>Nur auf diesem Gerät:</strong> Der Key wird nie auf Google Drive gespeichert. Er steckt aber im Konfig-Code: Gib den Code nur an deine eigenen Geräte weiter.</li>
           </ul>
           <details class="help-details">

@@ -52,6 +52,10 @@ export const DEFAULT_SETTINGS = {
   // The sorting this device shows (schema v3). null means "Mein Regal". Device-local: not in
   // the catalog, catalog.json, exports or the Konfig-Code.
   activeSortingId: null,
+  // The UI language this device chose ('de' | 'en'); null: not chosen, the browser language
+  // decides at each start (detectLanguage()). Device-local: not in the catalog, catalog.json,
+  // exports or the Konfig-Code.
+  language: null,
   theme: 'dark',
   viewMode: 'grid'
 };
@@ -84,6 +88,15 @@ export class LocalStorageAdapter {
     localStorage.setItem(CATALOG_KEY, JSON.stringify(catalog));
   }
 
+  // Whether this device has ever saved a catalog (any edit, pull, import, demo or clear saves one).
+  hasStoredCatalog() {
+    try {
+      return localStorage.getItem(CATALOG_KEY) !== null;
+    } catch {
+      return false;
+    }
+  }
+
   clearCatalog() {
     localStorage.removeItem(CATALOG_KEY);
   }
@@ -95,6 +108,7 @@ export class LocalStorageAdapter {
       const settings = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
       // A browser that saved the old default model would otherwise keep a model new API keys cannot use.
       settings.geminiModel = migrateGeminiModel(settings.geminiModel);
+      if (settings.language !== 'de' && settings.language !== 'en') settings.language = null;
       return settings;
     } catch {
       return { ...DEFAULT_SETTINGS };

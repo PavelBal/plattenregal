@@ -75,10 +75,31 @@ async function callGemini({ apiKey, model, parts }) {
   return extractJson(text);
 }
 
-export async function analyzeCoverImage({ apiKey, model, base64, mimeType = 'image/jpeg' }) {
-  const prompt = t('gemini.prompt.cover');
+// At most this many of the collection's genres go into the photo prompt.
+export const MAX_PROMPT_GENRES = 60;
 
-  return await callGemini({
+// The collection's genres, most frequent first (ties in German collation, like the genre filter),
+// each once.
+export function collectionGenres(items = []) {
+  const counts = new Map();
+  for (const item of items) {
+    const genre = String(item?.genre ?? '').trim();
+    if (genre) counts.set(genre, (counts.get(genre) || 0) + 1);
+  }
+  return [...counts.keys()].sort((a, b) => counts.get(b) - counts.get(a) || a.localeCompare(b, 'de', { sensitivity: 'base' }));
+}
+
+// Photo → metadata in the app language. existingGenres (collectionGenres()): the model is asked to
+// prefer one of them (Q57), and a returned genre that equals one apart from case takes its
+// spelling, so the genre filter does not split.
+export async function analyzeCoverImage({ apiKey, model, base64, mimeType = 'image/jpeg', existingGenres = [] }) {
+  const genres = existingGenres.filter((g) => typeof g === 'string' && g.trim());
+  let prompt = t('gemini.prompt.cover');
+  if (genres.length) {
+    prompt = `${prompt}\n${t('gemini.prompt.coverGenres', { genres: JSON.stringify(genres.slice(0, MAX_PROMPT_GENRES)) })}`;
+  }
+
+  const info = await callGemini({
     apiKey,
     model,
     parts: [
@@ -86,6 +107,12 @@ export async function analyzeCoverImage({ apiKey, model, base64, mimeType = 'ima
       { inlineData: { mimeType, data: base64 } }
     ]
   });
+  if (info && typeof info.genre === 'string') {
+    const wanted = info.genre.trim().toLowerCase();
+    const known = genres.find((g) => g.trim().toLowerCase() === wanted);
+    if (known) info.genre = known;
+  }
+  return info;
 }
 
 export async function suggestSorting({ apiKey, model, items, promptText }) {

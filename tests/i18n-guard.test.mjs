@@ -1,5 +1,6 @@
-// Guards the string catalog (issue #24): no visible German text outside js/i18n/de.js, every key
-// used exists and every key exists for a use, markup only through .html keys, and the German
+// Guards the string catalogs (issue #24): no visible German text outside js/i18n/de.js and
+// js/i18n/en.js (whose keys tests/i18n-parity.test.mjs keeps equal), every key used exists and
+// every key exists for a use, markup only through .html keys, and the German
 // text inline in index.html equals its catalog value.
 // The code checks are heuristic: they flag the usual ways text reaches the screen (toasts,
 // dialogs, thrown errors, text properties, attributes, markup in literals) and German letters
@@ -15,7 +16,7 @@ import de from '../js/i18n/de.js';
 import { t, tHtml } from '../js/i18n/i18n.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const CATALOG_FILES = new Set(['js/i18n/de.js']);
+const CATALOG_FILES = new Set(['js/i18n/de.js', 'js/i18n/en.js']);
 const GERMAN_CHARS = /[äöüßÄÖÜ„“…]/;
 const LETTER = /\p{L}/u;
 const KEY_LIKE = /^[a-z][A-Za-z]*(\.[A-Za-z0-9]+)+$/;
@@ -26,9 +27,8 @@ const JS_ALLOWED = new Set([
   // (getDefaultSortings()); shown through sortingName() / sortingDescription().
   'Neuzugänge',
   'Zuletzt hinzugefügte Medien zuerst',
-  // Demo collection data (artist name, tag).
+  // Demo collection data (artist name).
   'Christian Löffler',
-  'Atmosphäre',
   // Developer error for a missing key (thrown in tests only).
   'Missing i18n key: '
 ]);
@@ -37,6 +37,8 @@ const NOT_KEYS = new Set(['catalog.json']);
 // Text in index.html that is the same in every language.
 const HTML_TEXT_ALLOWED = new Set([
   'Plattenregal', // brand name
+  // The language choice reads the same in every language (Q: label and options not translated).
+  'Sprache / Language', 'Deutsch', 'English',
   // Record grading (stored values of the condition field)
   'M (Mint)', 'NM (Near Mint)', 'VG+ (Very Good+)', 'VG (Very Good)', 'G (Good)'
 ]);

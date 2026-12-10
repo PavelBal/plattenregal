@@ -67,7 +67,13 @@ export function getDefaultSortings() {
   ];
 }
 
-export function createEmptyCatalog() {
+// The two default shelf sections as migrateCatalog() stores them for a catalog without any:
+// fixed German names, so loading and migrating never depend on the app language.
+const STORED_DEFAULT_SECTION_NAMES = ['Fach 1 – Vinyl', 'Fach 2 – CDs'];
+
+// A new, empty catalog. The app passes the section names in its language (content it creates is
+// stored in the language of that moment); migrateCatalog() uses the fixed German ones.
+export function createEmptyCatalog(sectionNames = STORED_DEFAULT_SECTION_NAMES) {
   const now = new Date().toISOString();
   return {
     schemaVersion: SCHEMA_VERSION,
@@ -76,8 +82,8 @@ export function createEmptyCatalog() {
     items: [],
     shelf: {
       sections: [
-        { id: 'sec-1', name: 'Fach 1 – Vinyl', itemIds: [] },
-        { id: 'sec-2', name: 'Fach 2 – CDs', itemIds: [] }
+        { id: 'sec-1', name: sectionNames[0], itemIds: [] },
+        { id: 'sec-2', name: sectionNames[1], itemIds: [] }
       ]
     },
     sortings: getDefaultSortings()
@@ -177,8 +183,8 @@ export function migrateCatalog(raw) {
     });
   } else {
     sections = [
-      { id: 'sec-1', name: 'Fach 1 – Vinyl', itemIds: items.filter((i) => i.format === 'Vinyl').map((i) => i.id) },
-      { id: 'sec-2', name: 'Fach 2 – CDs', itemIds: items.filter((i) => i.format !== 'Vinyl').map((i) => i.id) }
+      { id: 'sec-1', name: STORED_DEFAULT_SECTION_NAMES[0], itemIds: items.filter((i) => i.format === 'Vinyl').map((i) => i.id) },
+      { id: 'sec-2', name: STORED_DEFAULT_SECTION_NAMES[1], itemIds: items.filter((i) => i.format !== 'Vinyl').map((i) => i.id) }
     ];
   }
 
@@ -243,8 +249,11 @@ export function migrateCatalog(raw) {
   };
 }
 
-export function createDemoCatalog() {
-  const catalog = createEmptyCatalog();
+// The demo collection. text(key) returns the app's string catalog text (t() in main.js): section
+// names, notes, tags and one genre are created in the app language and then stored as they are.
+// This module does not import the i18n module, so loading stays language-independent.
+export function createDemoCatalog(text) {
+  const catalog = createEmptyCatalog([text('catalog.section.vinyl'), text('catalog.section.cds')]);
   const now = Date.now();
   const demos = [
     {
@@ -258,8 +267,8 @@ export function createDemoCatalog() {
       label: 'Top Dawg Entertainment',
       condition: 'NM (Near Mint)',
       rating: 5,
-      notes: '2LP Gatefold Pressung',
-      tags: ['Favorit', 'Abend'],
+      notes: text('demo.notes.butterfly'),
+      tags: [text('demo.tag.favorite'), text('demo.tag.evening')],
       addedAt: new Date(now - 86400000 * 6).toISOString()
     },
     {
@@ -273,8 +282,8 @@ export function createDemoCatalog() {
       label: 'American Recordings',
       condition: 'VG+ (Very Good+)',
       rating: 5,
-      notes: 'Erstauflage Jewelcase',
-      tags: ['Klassiker', 'Energie'],
+      notes: text('demo.notes.toxicity'),
+      tags: [text('demo.tag.classic'), text('demo.tag.energy')],
       addedAt: new Date(now - 86400000 * 5).toISOString()
     },
     {
@@ -283,13 +292,13 @@ export function createDemoCatalog() {
       title: 're:member',
       format: 'Vinyl',
       year: 2018,
-      genre: 'Neoklassik / Ambient',
+      genre: text('demo.genre.neoclassical'),
       subgenres: ['Modern Classical', 'Electronic'],
       label: 'Mercury KX',
       condition: 'M (Mint)',
       rating: 5,
-      notes: '180g Pressung, extrem sauberer Klang',
-      tags: ['Entspannung', 'Fokus'],
+      notes: text('demo.notes.remember'),
+      tags: [text('demo.tag.relaxation'), text('demo.tag.focus')],
       addedAt: new Date(now - 86400000 * 4).toISOString()
     },
     {
@@ -303,8 +312,8 @@ export function createDemoCatalog() {
       label: 'Ki Records',
       condition: 'NM (Near Mint)',
       rating: 4,
-      notes: '2LP inkl. Artwork-Beilage',
-      tags: ['Abend', 'Atmosphäre'],
+      notes: text('demo.notes.mare'),
+      tags: [text('demo.tag.evening'), text('demo.tag.atmosphere')],
       addedAt: new Date(now - 86400000 * 3).toISOString()
     },
     {
@@ -319,7 +328,7 @@ export function createDemoCatalog() {
       condition: 'NM (Near Mint)',
       rating: 5,
       notes: 'Reissue 180g Mono',
-      tags: ['Klassiker', 'Abend'],
+      tags: [text('demo.tag.classic'), text('demo.tag.evening')],
       addedAt: new Date(now - 86400000 * 2).toISOString()
     },
     {
@@ -333,16 +342,16 @@ export function createDemoCatalog() {
       label: 'Columbia',
       condition: 'NM (Near Mint)',
       rating: 5,
-      notes: 'Digipak mit Booklet',
-      tags: ['Favorit'],
+      notes: text('demo.notes.ram'),
+      tags: [text('demo.tag.favorite')],
       addedAt: new Date(now - 86400000 * 1).toISOString()
     }
   ].map(normalizeItem);
 
   catalog.items = demos;
   catalog.shelf.sections = [
-    { id: 'sec-1', name: 'Fach 1 – Vinyl (Wohnzimmer links)', itemIds: ['demo-1', 'demo-3', 'demo-4', 'demo-5'] },
-    { id: 'sec-2', name: 'Fach 2 – CDs (Sideboard)', itemIds: ['demo-2', 'demo-6'] }
+    { id: 'sec-1', name: text('demo.section.vinyl'), itemIds: ['demo-1', 'demo-3', 'demo-4', 'demo-5'] },
+    { id: 'sec-2', name: text('demo.section.cds'), itemIds: ['demo-2', 'demo-6'] }
   ];
   return catalog;
 }

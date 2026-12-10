@@ -119,3 +119,30 @@ test('a Konfig-Code with a Client ID replaces the entered one', () => {
   const patch = configImportPatch({ googleClientId: FAKE_ENTERED, geminiApiKey: '', geminiModel: DEFAULT_GEMINI_MODEL });
   assert.equal(patch.googleClientId, FAKE_ENTERED);
 });
+
+// --- Language (issue #24): per device, only an explicit choice is stored ---
+
+test('the language setting is null by default and only de or en are loaded', () => {
+  assert.equal(DEFAULT_SETTINGS.language, null);
+  assert.equal(loadWith(undefined).language, null);
+  assert.equal(loadWith({ language: 'en' }).language, 'en');
+  assert.equal(loadWith({ language: 'de' }).language, 'de');
+  for (const odd of ['fr', 'EN', '', 7, { x: 1 }]) assert.equal(loadWith({ language: odd }).language, null, JSON.stringify(odd));
+});
+
+test('the Konfig-Code carries no language, and importing one keeps this device\'s language', () => {
+  const settings = { ...DEFAULT_SETTINGS, googleClientId: FAKE_ENTERED, geminiApiKey: 'k-1', language: 'en' };
+  const payload = configCodePayload(settings);
+  assert.equal('language' in payload, false);
+  const parsed = parseConfigCode(encodeConfigCode({ ...payload, language: 'de' }));
+  assert.equal(parsed.ok, true);
+  assert.equal('language' in parsed.config, false);
+  assert.equal('language' in configImportPatch(parsed.config), false);
+});
+
+test('hasStoredCatalog() tells whether this device ever saved a catalog', () => {
+  const adapter = new LocalStorageAdapter();
+  assert.equal(adapter.hasStoredCatalog(), false);
+  store.set('plattenregal_catalog_v2', '{"items":[]}');
+  assert.equal(adapter.hasStoredCatalog(), true);
+});

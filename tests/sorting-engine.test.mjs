@@ -5,11 +5,12 @@ import assert from 'node:assert/strict';
 
 import { applySorting, convertSortingToShelfSections } from '../js/core/sorting-engine.js';
 import { createDemoCatalog, getDefaultSortings, normalizeItem } from '../js/schema.js';
+import { t } from '../js/i18n/i18n.js';
 
 // The demo collection plus items for the edge cases: no year, no rating, an empty genre, every
 // format, a leading article, an umlaut and a non-letter initial.
 function fixture() {
-  const catalog = createDemoCatalog();
+  const catalog = createDemoCatalog(t);
   catalog.items.push(...[
     { id: 'x1', artist: 'The Ärzte', title: 'Jazz ist anders', format: 'CD', year: 2007, genre: 'Punk', rating: 0, addedAt: '2026-01-01T00:00:00.000Z' },
     { id: 'x2', artist: '2Pac', title: 'Me Against the World', format: 'Kassette', year: null, genre: 'Hip-Hop', rating: 3, addedAt: '2026-01-02T00:00:00.000Z' },
@@ -189,7 +190,7 @@ test('AI snapshot: stored groups, empty groups skipped, newer items last', () =>
 });
 
 test('counts use "Medium" for one and "Medien" otherwise', () => {
-  const catalog = createDemoCatalog();
+  const catalog = createDemoCatalog(t);
   catalog.items = catalog.items.slice(0, 1);
   const groups = applySorting(catalog, rules('format'), catalog.items);
   assert.equal(groups[0].subtitle, n(1));
@@ -222,7 +223,7 @@ test('convertSortingToShelfSections: an ungrouped sorting becomes one section, a
   assert.deepEqual(convertSortingToShelfSections(catalog, ai).map((s) => s.name),
     ['Abend', 'Neu hinzugefügt (nicht in dieser KI-Sortierung)']);
 
-  const empty = createDemoCatalog();
+  const empty = createDemoCatalog(t);
   empty.items = [];
   const sections = convertSortingToShelfSections(empty, rules('genre'));
   assert.deepEqual(sections.map((s) => [s.name, s.itemIds]), [['Fach 1', []]]);

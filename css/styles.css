@@ -63,6 +63,11 @@ body {
   min-height: 100vh;
 }
 
+/* js/i18n/boot.js: hidden until main.js has applied a non-German catalog (no flash of German). */
+html.i18n-pending body {
+  visibility: hidden;
+}
+
 code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.88em;
@@ -752,6 +757,12 @@ dialog.modal-sm { max-width: 460px; }
   font-size: 0.78rem;
   font-weight: 600;
   color: var(--text-muted);
+}
+/* A label and its control on one line (the language choice next to the theme button). */
+.field-inline {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.45rem;
 }
 
 /* Field label with a "?" help button. The button's negative margin keeps the row as tall as a

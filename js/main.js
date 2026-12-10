@@ -21,15 +21,21 @@ import { setupMediaModal } from './ui/media-modal.js';
 import { setupShelfEditor } from './ui/shelf-editor.js';
 import { setupSortManager } from './ui/sort-manager.js';
 import { setupSettingsModal } from './ui/settings-modal.js';
-import { applyTranslations, formatDateTime, sortingName, t, tHtml } from './i18n/i18n.js';
+import {
+  LANGUAGES, applyTranslations, formatDateTime, getLanguage, initLanguage, setLanguage, sortingName, t, tHtml
+} from './i18n/i18n.js';
 
 const localStore = new LocalStorageAdapter();
 const driveAdapter = new GoogleDriveAdapter();
 
 const storedCatalog = localStore.loadCatalog();
+const initialSettings = localStore.loadSettings();
+// The UI language (this device's choice, else the browser's) before anything renders or creates
+// content: a new catalog's default sections are named in it.
+initLanguage(initialSettings.language);
 const state = {
-  settings: localStore.loadSettings(),
-  catalog: storedCatalog || createEmptyCatalog(),
+  settings: initialSettings,
+  catalog: storedCatalog || newEmptyCatalog(),
   filters: {
     search: '',
     format: 'all',
@@ -79,6 +85,12 @@ if (legacyActiveSortingId !== null && storedCatalog) {
     // next start. The app still starts.
     console.warn('Could not take over the active sorting:', err);
   }
+}
+
+// A new, empty catalog whose default sections are named in the app language (content the app
+// creates is stored in the language of that moment).
+function newEmptyCatalog() {
+  return createEmptyCatalog([t('catalog.section.vinyl'), t('catalog.section.cds')]);
 }
 
 // Apply initial theme & view mode
@@ -1218,7 +1230,7 @@ function loadDemoData() {
   if (state.catalog.items.length > 0 && !confirm(t('demo.confirmReplace'))) {
     return;
   }
-  state.catalog = createDemoCatalog();
+  state.catalog = createDemoCatalog(t);
   dropStaleSessionOnlyCovers();
   setActiveView(null); // like "Lokalen Katalog leeren": start with "Mein Regal"
   persistCatalog({ triggerSync: true });
@@ -1438,6 +1450,7 @@ const settingsModal = setupSettingsModal({
     document.documentElement.dataset.theme = next;
     updateSettings({ theme: next });
   },
+  onSetLanguage: (lang) => switchLanguage(lang),
   onLoadDemo: loadDemoData,
   // Rule 1: resets this device at once, as an epoch change: every sync, choice and conflict of the
   // old epoch abandons itself and writes nothing. Without a baseline the next sync takes the
@@ -1448,7 +1461,7 @@ const settingsModal = setupSettingsModal({
     bumpSyncEpoch({ abortWrites: false });
     clearTimeout(syncDebounceTimer);
     pendingSync = null;
-    state.catalog = createEmptyCatalog();
+    state.catalog = newEmptyCatalog();
     sessionOnlyCovers.clear();
     localStore.saveCatalog(state.catalog);
     setActiveView(null); // an emptied device starts with "Mein Regal"
@@ -1458,6 +1471,35 @@ const settingsModal = setupSettingsModal({
     notify(t('settings.data.cleared'));
   }
 });
+
+// --- Language (issue #24) ---
+// The language is a per-device view setting like the theme: switching it applies at once, without
+// a reload, and changes no catalog data, no stamp and starts no sync. Only Settings can be open
+// meanwhile (every other dialog is modal); its typed, unsaved fields stay.
+function switchLanguage(lang) {
+  if (!LANGUAGES.includes(lang)) return;
+  // Only an explicit choice is stored. A failed write keeps the choice for this session.
+  state.settings = { ...state.settings, language: lang };
+  try {
+    localStore.saveSettings(state.settings);
+  } catch (err) {
+    console.warn('Could not store the language:', err);
+  }
+  if (lang === getLanguage()) return;
+  setLanguage(lang);
+  // A catalog this device never saved is still the untouched new one: its default sections follow
+  // the language. A saved catalog is never changed.
+  if (!localStore.hasStoredCatalog() && state.catalog.items.length === 0) {
+    state.catalog.shelf.sections = newEmptyCatalog().shelf.sections;
+  }
+  applyTranslations(document);
+  // The nodes the code renders (CLAUDE.md, "UI strings").
+  document.getElementById('sync-status-label').textContent = t(state.syncLabelKey);
+  renderAll();
+  renderConflictTexts();
+  settingsModal.retranslate();
+  sortManager.retranslate();
+}
 
 // --- Global Event Listeners ---
 document.getElementById('btn-add-media').addEventListener('click', () => mediaModal.open(null));
@@ -1547,4 +1589,6 @@ if ('serviceWorker' in navigator) {
 // Initial Render
 refreshSyncBadge();
 renderAll();
+// js/i18n/boot.js hid the page for a non-German start until the catalog was applied.
+document.documentElement.classList.remove('i18n-pending');
 maybeAutoSync();
