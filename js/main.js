@@ -581,11 +581,17 @@ function persistCatalog({ triggerSync = true } = {}) {
 // keeps the view in memory and is only logged: it must never stop a render, a catalog save or a
 // sync.
 function setActiveView(id) {
-  state.settings = { ...state.settings, activeSortingId: id };
+  saveDeviceSetting({ activeSortingId: id }, 'the view');
+}
+
+// Stores a per-device view setting (view, language). A failed write (storage full or blocked)
+// keeps the value in memory for this session and is only logged.
+function saveDeviceSetting(patch, what) {
+  state.settings = { ...state.settings, ...patch };
   try {
     localStore.saveSettings(state.settings);
   } catch (err) {
-    console.warn('Could not store the view:', err);
+    console.warn(`Could not store ${what}:`, err);
   }
 }
 
@@ -1484,18 +1490,13 @@ const settingsModal = setupSettingsModal({
 // meanwhile (every other dialog is modal); its typed, unsaved fields stay.
 function switchLanguage(lang) {
   if (!LANGUAGES.includes(lang)) return;
-  // Only an explicit choice is stored. A failed write keeps the choice for this session.
-  state.settings = { ...state.settings, language: lang };
-  try {
-    localStore.saveSettings(state.settings);
-  } catch (err) {
-    console.warn('Could not store the language:', err);
-  }
+  saveDeviceSetting({ language: lang }, 'the language'); // only an explicit choice is stored
   if (lang === getLanguage()) return;
   setLanguage(lang);
-  // A catalog this device never saved is still the untouched new one: its default sections follow
-  // the language. A saved catalog is never changed.
-  if (!localStore.hasStoredCatalog() && state.catalog.items.length === 0) {
+  // A catalog this device never saved nor synced is still the untouched new one: its default
+  // sections follow the language. A saved catalog, or one a sync has uploaded, is never changed.
+  const synced = state.settings.driveFileId || state.settings.lastSyncedLocalUpdatedAt || state.settings.lastRemoteModifiedTime;
+  if (!localStore.hasStoredCatalog() && !synced && state.catalog.items.length === 0) {
     state.catalog.shelf.sections = newEmptyCatalog().shelf.sections;
   }
   applyTranslations(document);

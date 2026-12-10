@@ -37,7 +37,7 @@ const NOT_KEYS = new Set(['catalog.json']);
 // Text in index.html that is the same in every language.
 const HTML_TEXT_ALLOWED = new Set([
   'Plattenregal', // brand name
-  // The language choice reads the same in every language (Q: label and options not translated).
+  // The language choice reads the same in every language (Q47: label and options not translated).
   'Sprache / Language', 'Deutsch', 'English',
   // Record grading (stored values of the condition field)
   'M (Mint)', 'NM (Near Mint)', 'VG+ (Very Good+)', 'VG (Very Good)', 'G (Good)'

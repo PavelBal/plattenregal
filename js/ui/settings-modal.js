@@ -118,9 +118,12 @@ export function setupSettingsModal({
   const languageSelect = document.getElementById('setting-language');
   const clientIdPlaceholder = clientIdInput.placeholder;
 
-  // The Drive texts: connect button and status line. Never touches the fields.
+  // The Drive texts: Client ID placeholder, connect button and status line. Never touches the
+  // fields' values. clientIdSource: 'entered' | 'preset' | null (googleClientIdSource()).
   function renderDriveTexts() {
     const { settings, driveConnected, clientIdSource } = getState();
+    // The field shows only the Client ID entered here; a preset shows as placeholder.
+    clientIdInput.placeholder = clientIdSource === 'preset' ? t('settings.drive.presetPlaceholder') : clientIdPlaceholder;
     btnConnect.textContent = t(driveConnected ? 'settings.drive.reconnect' : 'settings.drive.connect');
     if (driveConnected) {
       const last = settings.lastRemoteModifiedTime
@@ -137,12 +140,8 @@ export function setupSettingsModal({
   }
 
   function refreshView() {
-    // clientIdSource: 'entered' | 'preset' | null (googleClientIdSource()).
-    const { settings, driveConnected, driveNeedsReconnect, clientIdSource } = getState();
-    // The field shows only the Client ID entered here; a preset shows as placeholder.
+    const { settings, driveConnected, driveNeedsReconnect } = getState();
     clientIdInput.value = settings.googleClientId || '';
-    const presetActive = clientIdSource === 'preset';
-    clientIdInput.placeholder = presetActive ? t('settings.drive.presetPlaceholder') : clientIdPlaceholder;
     autoSyncCheck.checked = Boolean(settings.autoSync);
     geminiKeyInput.value = settings.geminiApiKey || '';
     geminiModelInput.value = settings.geminiModel || DEFAULT_GEMINI_MODEL;
@@ -287,8 +286,6 @@ export function setupSettingsModal({
   // module renders. Typed, unsaved fields stay as they are (no refreshView()); the results of the
   // Gemini test and the Konfig-Code are cleared, as they are on open().
   function retranslate() {
-    const { clientIdSource } = getState();
-    if (clientIdSource === 'preset') clientIdInput.placeholder = t('settings.drive.presetPlaceholder');
     languageSelect.value = getLanguage();
     renderDriveTexts();
     geminiTestRes.textContent = '';

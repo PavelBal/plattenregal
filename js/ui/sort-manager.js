@@ -279,17 +279,12 @@ export function setupSortManager({
     aiModal.showModal();
   }
 
-  // After a language switch: the texts this module renders, with the selections and the typed
-  // name kept. (The dialogs are modal, so neither is open while Settings switches.)
+  // After a language switch: the texts that open() does not render again. Both dialogs are modal,
+  // so neither is open while Settings switches; open() resets the form and the saved list.
   function retranslate() {
-    const selected = [c1Field.value, c2Field.value, c3Field.value];
     populateFieldSelects();
-    [c1Field.value, c2Field.value, c3Field.value] = selected;
     renderHeading();
-    renderSavedList();
-    // A suggestion still shown from before; its texts are the AI's own and stay.
-    if (lastAiResult) renderAiGroups();
-    aiStatus.textContent = '';
+    if (lastAiResult) renderAiGroups(); // a suggestion still shown; its texts are the AI's own
   }
 
   return { openSortManager, openAiSort, retranslate };

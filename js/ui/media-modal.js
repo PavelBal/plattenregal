@@ -43,9 +43,9 @@ export function setupMediaModal({
     }
   }
 
-  // The nodes this editor renders, before it is first opened and after a language switch.
+  // The nodes this editor renders, before it is first opened and after a language switch (the
+  // editor is closed then: Settings, where the language is chosen, is modal).
   function retranslate() {
-    if (dialog.open) return; // cannot happen: Settings, where the language is chosen, is closed meanwhile
     titleEl.textContent = t('media.titleNew');
     renderPreview(null);
   }

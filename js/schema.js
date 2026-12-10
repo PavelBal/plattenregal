@@ -253,7 +253,7 @@ export function migrateCatalog(raw) {
 // names, notes, tags and one genre are created in the app language and then stored as they are.
 // This module does not import the i18n module, so loading stays language-independent.
 export function createDemoCatalog(text) {
-  const catalog = createEmptyCatalog([text('catalog.section.vinyl'), text('catalog.section.cds')]);
+  const catalog = createEmptyCatalog(); // its sections are replaced below
   const now = Date.now();
   const demos = [
     {
