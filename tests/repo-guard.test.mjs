@@ -63,3 +63,22 @@ test('no API key, client secret or access token in any repository text file', ()
     }
   }
 });
+
+// CLAUDE.md invariant 3: every app module is cached for offline use, and every cached file exists.
+test('every js/**/*.js file is in the service worker APP_SHELL', () => {
+  const sw = fs.readFileSync(path.join(REPO_ROOT, 'sw.js'), 'utf8');
+  const shell = sw.slice(sw.indexOf('const APP_SHELL = ['), sw.indexOf('];', sw.indexOf('const APP_SHELL = [')));
+  const listed = [...shell.matchAll(/'\.\/([^']*)'/g)].map((m) => m[1]);
+  const modules = [];
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(path.join(REPO_ROOT, dir), { withFileTypes: true })) {
+      const rel = `${dir}/${e.name}`;
+      if (e.isDirectory()) walk(rel);
+      else if (e.name.endsWith('.js')) modules.push(rel);
+    }
+  };
+  walk('js');
+  assert.ok(modules.length > 10, `found ${modules.length} modules`);
+  for (const file of modules) assert.ok(listed.includes(file), `${file} is missing in APP_SHELL`);
+  for (const file of listed.filter(Boolean)) assert.ok(fs.existsSync(path.join(REPO_ROOT, file)), `APP_SHELL lists missing ${file}`);
+});
