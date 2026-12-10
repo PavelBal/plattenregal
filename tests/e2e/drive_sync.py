@@ -116,13 +116,14 @@ def seed_script(local):
 
 class FakeDrive:
     """In-memory Drive with one folder pair and at most one catalog.json.
-    hold: {'download'|'upload'|'cover': n or [i, ...]} keeps the first n (or the i-th, 1-based)
-    such requests unanswered until release().
+    hold: {kind: n or [i, ...]} keeps the first n (or the i-th, 1-based) requests of a kind
+    ('download', 'upload', 'cover', 'cover-download', 'meta', ...) unanswered until release().
     meta_status: HTTP status for catalog metadata requests. offline: every request fails.
     lose_upload_reply: how many catalog uploads reach Drive but never get an answer.
     email: the account's email address.
     covers: own cover photos on Drive, {file ID: bytes}. A download by file ID is logged as
-    'cover-download', a DELETE as 'cover-delete' (the file is removed)."""
+    'cover-download' and gets the content of request time (cover_status, read at answer time,
+    makes it fail), a DELETE as 'cover-delete' (the file is removed)."""
 
     def __init__(self, remote=None, modified=M0, trashed=False, upload_status=200, meta_status=200,
                  hold=None, offline=False, lose_upload_reply=0, email=HINT, covers=None):
@@ -136,7 +137,7 @@ class FakeDrive:
                      for k, v in (hold or {}).items()}
         self.seen = {}
         self.offline = offline
-        self.held = []                # callables that answer held requests
+        self.held = []                # (kind, callable) that answer held requests
         self.log = []                 # (kind, method, url)
         self.uploaded = []            # catalogs received by uploads
         self.counter = 0
@@ -144,12 +145,15 @@ class FakeDrive:
         self.email = email
         self.failed = []              # (method, url) of Drive requests the page aborted
         self.covers = dict(covers or {})
+        self.cover_status = 200
 
     def push_from_other_device(self, cat, modified):
         self.remote, self.modified, self.trashed = cat, modified, False
 
-    def release(self):
-        held, self.held = self.held, []
+    def release(self, kind=None):
+        """Answers the held requests (only those of one kind, if given) in request order."""
+        held = [a for k, a in self.held if kind is None or k == kind]
+        self.held = [(k, a) for k, a in self.held if kind is not None and k != kind]
         for answer in held:
             try:
                 answer()
@@ -176,7 +180,7 @@ class FakeDrive:
             self.log.append((kind, req.method, req.url))
             self.seen[kind] = self.seen.get(kind, 0) + 1
             if self.seen[kind] in self.hold.get(kind, ()):
-                self.held.append(respond)
+                self.held.append((kind, respond))
             else:
                 respond()
 
@@ -202,10 +206,13 @@ class FakeDrive:
                     route.fulfill(status=204, headers=cors, body='')
                 return logged('cover-delete', delete)
             if qs.get('alt') == ['media'] and fid in self.covers:
-                # Answered with the content at release time; a deleted file is not found.
-                return logged('cover-download', lambda: route.fulfill(
-                    status=200, headers={**cors, 'Content-Type': 'image/jpeg'}, body=self.covers[fid])
-                    if fid in self.covers else reply({'error': {'code': 404}}, 404))
+                content = self.covers[fid]  # the photo as it was when the download started
+
+                def send_cover():
+                    if self.cover_status != 200:
+                        return reply({'error': {'code': self.cover_status}}, self.cover_status)
+                    route.fulfill(status=200, headers={**cors, 'Content-Type': 'image/jpeg'}, body=content)
+                return logged('cover-download', send_cover)
             if qs.get('alt') == ['media']:
                 if self.remote is None or fid != self.file_id:
                     return logged('download', lambda: reply({'error': {'code': 404}}, 404))
@@ -336,8 +343,8 @@ def open_page(browser, drive, local, settle=True, init=None, clock=False, preset
     if clock:  # fake timers that keep running; run_for() jumps to a Drive request deadline
         pg.clock.install()
     if covers:
-        # A same-origin page without the app: the cache is filled before the app's first render.
-        pg.goto(f'{base}/tests/e2e/', wait_until='load')
+        # A same-origin static file without the app: the cache is filled before its first render.
+        pg.goto(f'{base}/icons/icon.svg', wait_until='load')
         for item_id, (content, version) in covers.items():
             put_cover(pg, item_id, content, version)
     pg.goto(f'{base}/index.html', wait_until='load')
@@ -352,24 +359,25 @@ def label(pg):
 
 
 def put_cover(pg, item_id, content, version=None):
-    """Stores an own cover photo in the app's cover cache, like saveCoverBlob() does."""
-    pg.evaluate("""async ([id, content, version]) => {
+    """Stores an own cover photo in the app's cover cache, like saveCoverBlob() does: key relative
+    to the app (index.html at the served root), version URI-encoded in X-Cover-Version."""
+    pg.evaluate("""async ([id, content, version, base]) => {
       const cache = await caches.open('plattenregal-covers-v1');
       const headers = { 'Content-Type': 'image/jpeg' };
-      if (version !== null) headers['X-Cover-Version'] = version;
-      await cache.put(new URL(`/_local_covers/${encodeURIComponent(id)}.jpg`, location.origin).href,
+      if (version !== null) headers['X-Cover-Version'] = encodeURIComponent(version);
+      await cache.put(new URL(`./_local_covers/${encodeURIComponent(id)}.jpg`, base + '/').href,
         new Response(new Blob([content], { type: 'image/jpeg' }), { headers }));
-    }""", [item_id, content, version])
+    }""", [item_id, content, version, base])
 
 
 def cached_cover(pg, item_id):
     """{text, version} of the cover cache entry (the app URI-encodes the header), or None."""
-    return pg.evaluate("""async (id) => {
+    return pg.evaluate("""async ([id, base]) => {
       const cache = await caches.open('plattenregal-covers-v1');
-      const resp = await cache.match(new URL(`/_local_covers/${encodeURIComponent(id)}.jpg`, location.origin).href);
+      const resp = await cache.match(new URL(`./_local_covers/${encodeURIComponent(id)}.jpg`, base + '/').href);
       const header = resp && resp.headers.get('X-Cover-Version');
       return resp ? { text: await resp.text(), version: header ? decodeURIComponent(header) : null } : null;
-    }""", item_id)
+    }""", [item_id, base])
 
 
 def shown_cover(pg, item_id):
@@ -614,11 +622,33 @@ def cover_catalog(updated_at, items, schema=4):
 
 
 def pull_toast(n):
-    return f'Katalog von Google Drive aktualisiert ({n} Medien).'
+    return f'Katalog von Google Drive aktualisiert ({n} Medium).' if n == 1 else f'Katalog von Google Drive aktualisiert ({n} Medien).'
 
 
 def local_item(pg, item_id):
     return next((i for i in (ls(pg, CATALOG_KEY) or {}).get('items', []) if i.get('id') == item_id), None)
+
+
+def set_photo_and_save(pg, item_id):
+    """Opens the item's editor, picks a new photo and saves (waits only for the save click)."""
+    pg.click(f'.media-card[data-item-id="{item_id}"]')
+    wait_js(pg, "document.getElementById('media-modal').open")
+    pg.set_input_files('#media-photo-input', files=[{'name': 'cover.png', 'mimeType': 'image/png', 'buffer': tiny_png()}])
+    wait_js(pg, "document.getElementById('media-ai-status').textContent.startsWith('Foto bereit')")
+    pg.click('#btn-save-media')
+
+
+def edit_notes(pg, item_id, notes):
+    pg.click(f'.media-card[data-item-id="{item_id}"]')
+    wait_js(pg, "document.getElementById('media-modal').open")
+    pg.fill('#field-notes', notes)
+    pg.click('#btn-save-media')
+    wait_js(pg, "!document.getElementById('media-modal').open")
+
+
+# Holds Cache.delete() at the CLOCK_OFFSET gate (evaluate must not return the pending promise).
+HOLD_CACHE_DELETES = "() => { window.__cacheDeleteGate = new Promise((r) => { window.__openCacheDeletes = r; }); }"
+OPEN_CACHE_DELETES = "() => { window.__openCacheDeletes(); window.__cacheDeleteGate = null; }"
 
 
 def tiny_png():
@@ -1270,7 +1300,7 @@ try:
         with scenario('39. manual sync with an editor opened during the download: pull after it closes'):
             d, pg = manual_sync_with_editor(b)
             pg.keyboard.press('Escape')  # editor cancelled
-            check(wait_toast(pg, 'Katalog von Google Drive aktualisiert (1 Medium).'), f'pulled after close ({toasts(pg)})')
+            check(wait_toast(pg, pull_toast(1)), f'pulled after close ({toasts(pg)})')
             titles = [i.get('title') for i in (ls(pg, CATALOG_KEY) or {}).get('items', [])]
             check(titles == ['DRIVE TITLE'] and baseline(pg) == (M1, U1), f'Drive version applied ({titles})')
 
@@ -2303,6 +2333,182 @@ try:
             check(wait_shown(pg, 'l0', 'pending-jpeg'), f'shown after a reload ({shown_cover(pg, "l0")})')
             check(cached_cover(pg, 'l0') == {'text': 'pending-jpeg', 'version': CV1}, 'still cached after the reload')
             check(not d.kinds('cover-download'), f'no cover download ({d.kinds("cover-download")})')
+
+        with scenario('126. one download per photo: repeated renders share a held download'):
+            local = cover_catalog(U0, [own_photo(0, 'l', 'cov-l0', CV2), item(1, 'l')])  # Drive moved on to CV2
+            d = FakeDrive(remote=local, modified=M0, covers={'cov-l0': b'new-jpeg'}, hold={'cover-download': 1})
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: MANUAL, TOKEN_KEY: valid_token(), CATALOG_KEY: local},
+                                covers={'l0': ('old-jpeg', CV1)})
+            check(wait_py(pg, lambda: len(d.held) == 1), 'download of the current photo held')
+            check(wait_shown(pg, 'l0', 'old-jpeg'), f'the old photo stays visible meanwhile ({shown_cover(pg, "l0")})')
+            pg.fill('#search-input', 'L')
+            pg.fill('#search-input', '')
+            quiet(pg)
+            check(len(d.kinds('cover-download')) == 1, f'renders share the download ({len(d.kinds("cover-download"))})')
+            check(shown_cover(pg, 'l0') == 'old-jpeg', 'old photo still shown')
+            d.release()
+            check(wait_shown(pg, 'l0', 'new-jpeg'), f'swapped to the new photo ({shown_cover(pg, "l0")})')
+            check(cached_cover(pg, 'l0') == {'text': 'new-jpeg', 'version': CV2}, f'cached ({cached_cover(pg, "l0")})')
+            check(len(d.kinds('cover-download')) == 1, 'still one download')
+
+            print('126b. the editor saves a new photo while an older download is held')
+            d = FakeDrive(remote=local, modified=M0, covers={'cov-l0': b'new-jpeg'}, hold={'cover-download': 1, 'cover': 1})
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: MANUAL, TOKEN_KEY: valid_token(), CATALOG_KEY: local},
+                                covers={'l0': ('old-jpeg', CV1)})
+            check(wait_py(pg, lambda: len(d.held) == 1), 'download held')
+            set_photo_and_save(pg, 'l0')
+            check(wait_py(pg, lambda: len(d.held) == 2), 'photo upload of the editor held')
+            mine = (cached_cover(pg, 'l0') or {}).get('version')
+            check(mine not in (None, CV1, CV2), f'editor stored its photo ({mine})')
+            d.release('cover-download')
+            quiet(pg)
+            check((cached_cover(pg, 'l0') or {}).get('version') == mine, f'the late download did not overwrite it ({(cached_cover(pg, "l0") or {}).get("version")})')
+            d.release('cover')
+            wait_js(pg, "!document.getElementById('media-modal').open")
+            check((local_item(pg, 'l0') or {}).get('coverUpdatedAt') == mine, 'catalog holds the editor\'s version')
+            check(wait_py(pg, lambda: shown_cover(pg, 'l0') not in (None, 'old-jpeg', 'new-jpeg', 'revoked blob URL')),
+                  'the card shows the new photo')
+            cached = cached_cover(pg, 'l0') or {}
+            check(cached.get('version') == mine and cached.get('text') not in ('old-jpeg', 'new-jpeg'), 'cache holds the new photo')
+
+            print('126c. a prune running while the editor saves a photo onto an item keeps the new entry')
+            local = cover_catalog(U0, [own_photo(0, 'l', 'cov-l0', CV1), own_photo(1, 'l', 'cov-l1', CV1)])
+            remote = cover_catalog(U1, [{**item(0, 'l'), 'coverUpdatedAt': CV2}, {**item(1, 'l'), 'coverUpdatedAt': CV2}])
+            d = FakeDrive(remote=remote, modified=M1, hold={'cover': 1})
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: MANUAL, TOKEN_KEY: valid_token(), CATALOG_KEY: local},
+                                covers={'l0': ('l0-jpeg', CV1), 'l1': ('l1-jpeg', CV1)})
+            pg.evaluate(HOLD_CACHE_DELETES)  # the prune's first delete (l0) waits at the gate
+            pg.click('#btn-sync-status')
+            check(wait_toast(pg, pull_toast(2)), f'pulled ({toasts(pg)})')
+            quiet(pg)
+            check(cached_cover(pg, 'l0') is not None, "l0's delete waits at the gate")
+            set_photo_and_save(pg, 'l1')
+            check(wait_py(pg, lambda: len(d.held) == 1), 'photo upload of the editor held (save in progress)')
+            mine = (cached_cover(pg, 'l1') or {}).get('version')
+            check(mine not in (None, CV1, CV2), f'editor stored its photo ({mine})')
+            pg.evaluate(OPEN_CACHE_DELETES)
+            check(wait_py(pg, lambda: cached_cover(pg, 'l0') is None), 'the prune went on (l0 deleted)')
+            quiet(pg)
+            check((cached_cover(pg, 'l1') or {}).get('version') == mine, f"the prune kept the editor's photo ({(cached_cover(pg, 'l1') or {}).get('version')})")
+            d.release('cover')
+            wait_js(pg, "!document.getElementById('media-modal').open")
+            check((local_item(pg, 'l1') or {}).get('coverUpdatedAt') == mine, 'catalog holds the new photo')
+            check((cached_cover(pg, 'l1') or {}).get('version') == mine, 'still cached')
+
+            print('126d. a pull to a newer version while the download of the older one is held')
+            local = cover_catalog(U0, [own_photo(0, 'l', 'cov-l0', CV1)])
+            d = FakeDrive(remote=local, modified=M0, covers={'cov-l0': b'v1-jpeg'}, hold={'cover-download': [1]})
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: MANUAL, TOKEN_KEY: valid_token(), CATALOG_KEY: local})
+            check(wait_py(pg, lambda: len(d.held) == 1), 'download of CV1 held')
+            d.push_from_other_device(cover_catalog(U1, [own_photo(0, 'l', 'cov-l0', CV2, notes='x')]), M1)
+            d.covers['cov-l0'] = b'v2-jpeg'
+            pg.click('#btn-sync-status')
+            check(wait_toast(pg, pull_toast(1)), f'pulled ({toasts(pg)})')
+            check(wait_shown(pg, 'l0', 'v2-jpeg'), f'the newer photo is shown ({shown_cover(pg, "l0")})')
+            d.release()
+            quiet(pg)
+            check(cached_cover(pg, 'l0') == {'text': 'v2-jpeg', 'version': CV2}, f'the late older download is dropped ({cached_cover(pg, "l0")})')
+            check(shown_cover(pg, 'l0') == 'v2-jpeg', f'and not shown ({shown_cover(pg, "l0")})')
+            check(len(d.kinds('cover-download')) == 2, f'two downloads ({len(d.kinds("cover-download"))})')
+
+        with scenario('127. the new photo cannot be downloaded yet: the old one stays until it can (Q36)'):
+            local = cover_catalog(U0, [own_photo(0, 'l', 'cov-l0', CV1)])
+            remote = cover_catalog(U1, [own_photo(0, 'l', 'cov-l0', CV2, notes='x')])
+            d = FakeDrive(remote=remote, modified=M1, covers={'cov-l0': b'new-jpeg'})
+            d.cover_status = 503
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: MANUAL, TOKEN_KEY: valid_token(), CATALOG_KEY: local},
+                                covers={'l0': ('old-jpeg', CV1)})
+            pg.click('#btn-sync-status')
+            check(wait_toast(pg, pull_toast(1)), f'pulled ({toasts(pg)})')
+            check(wait_py(pg, lambda: len(d.kinds('cover-download')) == 1), 'download tried')
+            quiet(pg)
+            check(shown_cover(pg, 'l0') == 'old-jpeg', f'download error: old photo stays ({shown_cover(pg, "l0")})')
+            check(cached_cover(pg, 'l0') == {'text': 'old-jpeg', 'version': CV1}, 'old copy kept in the cache')
+            d.cover_status = 200
+            pg.click('#btn-sync-status')
+            check(wait_toast(pg, UP_TO_DATE), f'next sync ({toasts(pg)})')
+            check(wait_shown(pg, 'l0', 'new-jpeg'), f'the next sync fetches the new photo ({shown_cover(pg, "l0")})')
+            check(cached_cover(pg, 'l0') == {'text': 'new-jpeg', 'version': CV2}, 'cached with its version')
+
+            print('127b. token expires during the download: old photo stays; after reconnecting the new one')
+            d = FakeDrive(remote=remote, modified=M1, covers={'cov-l0': b'new-jpeg'}, hold={'cover-download': [1]})
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: MANUAL, TOKEN_KEY: valid_token(), CATALOG_KEY: local},
+                                covers={'l0': ('old-jpeg', CV1)})
+            pg.click('#btn-sync-status')
+            check(wait_py(pg, lambda: len(d.held) == 1), 'download held')
+            d.cover_status = 401
+            d.release()
+            check(wait_label(pg, 'Neu verbinden'), f'badge ({label(pg)})')
+            check(shown_cover(pg, 'l0') == 'old-jpeg', f'old photo stays ({shown_cover(pg, "l0")})')
+            d.cover_status = 200
+            pg.click('#btn-sync-status')  # reconnects with login_hint, then syncs
+            check(wait_shown(pg, 'l0', 'new-jpeg'), f'new photo after reconnecting ({shown_cover(pg, "l0")})')
+
+            print('127c. "Trennen" aborts the download: old photo stays, no error; after reconnecting the new one')
+            d = FakeDrive(remote=remote, modified=M1, covers={'cov-l0': b'new-jpeg'}, hold={'cover-download': [1]})
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: MANUAL, TOKEN_KEY: valid_token(), CATALOG_KEY: local},
+                                covers={'l0': ('old-jpeg', CV1)})
+            pg.click('#btn-sync-status')
+            check(wait_py(pg, lambda: len(d.held) == 1), 'download held')
+            pg.click('#btn-open-settings')
+            pg.click('#btn-gdrive-disconnect')
+            check(wait_py(pg, lambda: any('alt=media' in u for m, u in d.failed)), f'download aborted ({d.failed})')
+            quiet(pg)
+            check(shown_cover(pg, 'l0') == 'old-jpeg', f'old photo stays ({shown_cover(pg, "l0")})')
+            check(label(pg) == 'Drive getrennt', f'no error badge ({label(pg)})')
+            check(toasts(pg) == [pull_toast(1), 'Google-Drive-Verbindung getrennt.'],
+                  f'no error toast ({toasts(pg)})')
+            pg.click('#btn-gdrive-connect')
+            check(wait_shown(pg, 'l0', 'new-jpeg'), f'new photo after reconnecting ({shown_cover(pg, "l0")})')
+
+        with scenario("128. another device's pending photo: no upload of the older local copy, old photo shown"):
+            local = cover_catalog(U0, [own_photo(0, 'l', 'cov-l0', CV1)])
+            # The other device replaced the photo offline (CV2) and pushed the catalog without it.
+            remote = cover_catalog(U1, [own_photo(0, 'l', None, CV2)])
+            d = FakeDrive(remote=remote, modified=M1, covers={'cov-l0': b'old-on-drive'})
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: MANUAL, TOKEN_KEY: valid_token(), CATALOG_KEY: local},
+                                covers={'l0': ('old-jpeg', CV1)})
+            pg.click('#btn-sync-status')
+            check(wait_toast(pg, pull_toast(1)), f'pulled ({toasts(pg)})')
+            check(wait_shown(pg, 'l0', 'old-jpeg'), f'the old photo is shown ({shown_cover(pg, "l0")})')
+            edit_notes(pg, 'l0', 'edit here')
+            pg.click('#btn-sync-status')
+            check(wait_py(pg, lambda: len(d.uploaded) == 1), 'catalog pushed')
+            check(not d.kinds('cover'), f'no cover upload ({d.kinds("cover")})')
+            check(d.covers == {'cov-l0': b'old-on-drive'}, 'Drive photos untouched')
+            up = d.uploaded[0]['items'][0]
+            check((up.get('hasLocalCover'), up.get('coverDriveFileId'), up.get('coverUpdatedAt')) == (True, None, CV2),
+                  f'the pending state stays for the other device ({up})')
+            check(cached_cover(pg, 'l0') == {'text': 'old-jpeg', 'version': CV1}, 'old copy kept')
+            check(shown_cover(pg, 'l0') == 'old-jpeg', 'old photo still shown')
+            check(not d.kinds('cover-download'), 'nothing to download')
+
+        with scenario('129. "Drive-Version übernehmen" over a pending local photo keeps its cache entry'):
+            local = cover_catalog(U2, [own_photo(0, 'l', None, CV1), own_photo(9, 'l', 'cov-l9', CV1)])
+            d = FakeDrive(remote=cover_catalog(U1, [item(0, 'r'), item(1, 'r')]), modified=M1)
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: MANUAL, TOKEN_KEY: valid_token(), CATALOG_KEY: local},
+                                covers={'l0': ('pending-jpeg', CV1), 'l9': ('l9-jpeg', CV1)})
+            pg.click('#btn-sync-status')
+            check(wait_conflict(pg), 'conflict dialog')
+            pg.click('#btn-conflict-remote')
+            check(wait_toast(pg, 'Google-Drive-Version übernommen.'), f'Drive version taken ({toasts(pg)})')
+            check(wait_py(pg, lambda: cached_cover(pg, 'l9') is None), 'the prune removed the uploaded photo of l9')
+            check(cached_cover(pg, 'l0') == {'text': 'pending-jpeg', 'version': CV1},
+                  f'the pending photo stays in the cache ({cached_cover(pg, "l0")})')
+
+        with scenario('130. saving without a photo change keeps coverUpdatedAt (official cover, own photo)'):
+            official = 'https://covers.example/l0.jpg'
+            local = cover_catalog(U0, [{**item(0, 'l'), 'coverUrl': official}, own_photo(1, 'l', 'cov-l1', CV1)])
+            d = FakeDrive(remote=local, modified=M0, covers={'cov-l1': b'l1-drive'})
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: MANUAL, TOKEN_KEY: valid_token(), CATALOG_KEY: local},
+                                covers={'l1': ('l1-jpeg', CV1)})
+            edit_notes(pg, 'l0', 'official cover item edited')
+            edit_notes(pg, 'l1', 'own photo item edited')
+            check((local_item(pg, 'l0') or {}).get('coverUpdatedAt') is None, f'official cover: no version ({local_item(pg, "l0")})')
+            check((local_item(pg, 'l1') or {}).get('coverUpdatedAt') == CV1, f'own photo: version kept ({local_item(pg, "l1")})')
+            check(cached_cover(pg, 'l1') == {'text': 'l1-jpeg', 'version': CV1}, 'cache untouched')
+            check(not d.kinds('cover-delete') and not d.kinds('cover'), f'no cover request ({d.log})')
+            check(wait_shown(pg, 'l1', 'l1-jpeg') and shown_cover(pg, 'l0') == official, 'covers still shown')
 
         b.close()
 except Exception as exc:
