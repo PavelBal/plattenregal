@@ -1161,6 +1161,7 @@ try:
                 gemini: shown('help-gemini'),
                 clientId: shown('help-client-id'),
                 presetNote: shown('help-client-id-preset'),
+                presetConnect: shown('help-client-id-preset-connect'),
                 focus: document.activeElement?.id || null,
               };
             }""")
@@ -1220,6 +1221,15 @@ try:
         hs = help_state(pg)
         check(not hs['open'] and settings_open(pg) and hs['focus'] == 'btn-help-client-id',
               f'"✕" closes the help, focus back on its button ({hs})')
+        gemini_btn.click()
+        pg.click('#help-modal .modal-footer [data-close-modal="help-modal"]')
+        pg.wait_for_timeout(100)
+        hs = help_state(pg)
+        check(not hs['open'] and settings_open(pg) and hs['focus'] == 'btn-help-gemini',
+              f'footer "Schließen" closes the help, focus back on its button ({hs})')
+        origins = pg.locator('#help-modal .help-origin').all_text_contents()
+        check(len(origins) == 3 and set(origins) == {base}, f'Cloud Console origins are this app\'s origin ({origins})')
+        check(base in pg.text_content('#help-client-id'), 'own Client ID: the JavaScript origin is named')
         check(not seen and not log, f'opening the guides sends no request ({seen})')
         check(len(ctx.pages) == 1, 'no tab opened without a tap on a link')
         check('README' not in pg.text_content('#gdrive-status-detail'),
@@ -1231,7 +1241,8 @@ try:
         open_settings(pg)
         pg.click('#btn-help-client-id')
         hs = help_state(pg)
-        check(hs['open'] and hs['clientId'] and hs['presetNote'], f'preset note shown ({hs})')
+        check(hs['open'] and hs['clientId'] and hs['presetNote'] and hs['presetConnect'],
+              f'preset note shown, with the tap on "Mit Google verbinden" ({hs})')
         check(FAKE_PRESET not in pg.text_content('#help-modal'), 'the preset value itself is not shown')
         pg.keyboard.press('Escape')
         ctx.close()
@@ -1239,6 +1250,15 @@ try:
         open_settings(pg)
         pg.click('#btn-help-client-id')
         check(not help_state(pg)['presetNote'], 'no preset note when a Client ID is entered')
+        ctx.close()
+        preset_connected = {k: v for k, v in CONNECTED_SETTINGS.items() if k != 'googleClientId'}
+        ctx, pg, log = open_page(b, preset=FAKE_PRESET, local={SETTINGS_KEY: preset_connected, TOKEN_KEY: valid_token()})
+        open_settings(pg)
+        check(pg.text_content('#btn-gdrive-connect') == 'Neu anmelden', 'connected: the button reads "Neu anmelden"')
+        pg.click('#btn-help-client-id')
+        hs = help_state(pg)
+        check(hs['presetNote'] and not hs['presetConnect'],
+              f'connected with the preset: note without the "Mit Google verbinden" step ({hs})')
         ctx.close()
 
         print('35c. the help is no editor dialog: a sync started meanwhile pulls')

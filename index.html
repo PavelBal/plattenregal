@@ -535,18 +535,18 @@
               <li>„Anwendungseinschränkungen“: „Websites“ mit den beiden Einträgen <code><span class="help-origin">https://pavelbal.github.io</span></code> und <code><span class="help-origin">https://pavelbal.github.io</span>/*</code>.</li>
               <li>Trage den Key hier ein und teste ihn wie oben. Bis die Einschränkungen greifen, kann es einige Minuten dauern.</li>
             </ol>
-            <p class="hint-text">Für die kostenlose Stufe kann Google bei Projekten, die nicht in AI Studio angelegt wurden, eine Verifizierung per Smartphone verlangen. Alle Details: <a href="https://github.com/PavelBal/plattenregal#3-gemini-api-key-hinterlegen-f%C3%BCr-foto-erkennung--ki-sortierung" target="_blank" rel="noopener noreferrer">README, Abschnitt 3</a>.</p>
+            <p class="hint-text">Für die kostenlose Stufe verlangt Google bei Projekten, die nicht in AI Studio angelegt wurden, eine Verifizierung per Smartphone; ohne sie scheitert „KI-Verbindung testen“ mit HTTP 403 (<code>FREE_TIER_VERIFICATION_REQUIRED</code>). Hast du schon einen Key in AI Studio erstellt, wähle in Schritt 1 einfacher das Projekt, das AI Studio dafür angelegt hat. Alle Details: <a href="https://github.com/PavelBal/plattenregal#3-gemini-api-key-hinterlegen-f%C3%BCr-foto-erkennung--ki-sortierung" target="_blank" rel="noopener noreferrer">README, Abschnitt 3</a>.</p>
           </details>
         </section>
 
         <section id="help-client-id" aria-labelledby="help-title-client-id" hidden>
           <p>Die Client-ID sagt Google, welche App sich anmeldet. Sie ist kein Passwort und nur für die Synchronisation mit Google Drive nötig.</p>
-          <p id="help-client-id-preset" class="help-callout" hidden>Auf diesem Gerät ist bereits eine Client-ID voreingestellt. Du musst nichts eintragen: Tippe auf „Mit Google verbinden“.</p>
+          <p id="help-client-id-preset" class="help-callout" hidden>Auf diesem Gerät ist bereits eine Client-ID voreingestellt. Du musst nichts eintragen.<span id="help-client-id-preset-connect"> Tippe auf „Mit Google verbinden“.</span></p>
           <h3>Du nutzt die App schon auf einem anderen Gerät</h3>
           <ol class="help-steps">
             <li>Öffne dort die Einstellungen und tippe auf „Konfig-Code kopieren“.</li>
             <li>Schicke dir den Code auf dieses Gerät, zum Beispiel als Notiz an dich selbst.</li>
-            <li>Tippe hier auf „Konfig-Code einfügen“.</li>
+            <li>Tippe hier auf „Konfig-Code einfügen“ und füge den Code in das Feld ein, das sich öffnet.</li>
             <li>Tippe auf „Mit Google verbinden“ und wähle dasselbe Google-Konto.</li>
           </ol>
           <h3>Jemand hat dir die App empfohlen</h3>
@@ -557,7 +557,7 @@
           </ol>
           <p class="hint-text">Deine Sammlung liegt in deinem eigenen Google Drive. Die andere Person sieht sie nicht.</p>
           <h3>Für Fortgeschrittene</h3>
-          <p>Lege in der Google Cloud Console eine eigene OAuth-Client-ID vom Typ „Webanwendung“ an. Schritt für Schritt: <a href="https://github.com/PavelBal/plattenregal#2-google-drive-sync-einrichten-oauth-20-client-id" target="_blank" rel="noopener noreferrer">README, Abschnitt 2</a>.</p>
+          <p>Lege in der Google Cloud Console eine eigene OAuth-Client-ID vom Typ „Webanwendung“ an. Als autorisierten JavaScript-Ursprung trägst du <code><span class="help-origin">https://pavelbal.github.io</span></code> ein (ohne Pfad und ohne Schrägstrich am Ende). Schritt für Schritt: <a href="https://github.com/PavelBal/plattenregal#2-google-drive-sync-einrichten-oauth-20-client-id" target="_blank" rel="noopener noreferrer">README, Abschnitt 2</a>.</p>
         </section>
       </div>
 

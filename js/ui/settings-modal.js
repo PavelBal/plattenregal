@@ -285,6 +285,7 @@ export function setupSettingsModal({
 function setupHelpGuides(getState) {
   const dialog = document.getElementById('help-modal');
   const presetNote = document.getElementById('help-client-id-preset');
+  const presetConnect = document.getElementById('help-client-id-preset-connect');
   const guides = {
     gemini: { button: 'btn-help-gemini', section: 'help-gemini', title: 'help-title-gemini' },
     'client-id': { button: 'btn-help-client-id', section: 'help-client-id', title: 'help-title-client-id' }
@@ -301,7 +302,10 @@ function setupHelpGuides(getState) {
       document.getElementById(ids.title).hidden = !active;
     }
     dialog.setAttribute('aria-labelledby', guides[topic].title);
-    presetNote.hidden = !(topic === 'client-id' && getState().clientIdSource === 'preset');
+    const { clientIdSource, driveConnected } = getState();
+    presetNote.hidden = !(topic === 'client-id' && clientIdSource === 'preset');
+    // While connected the button reads "Neu anmelden": nothing left to tap.
+    presetConnect.hidden = Boolean(driveConnected);
     for (const details of dialog.querySelectorAll('details')) details.open = false;
   }
 
