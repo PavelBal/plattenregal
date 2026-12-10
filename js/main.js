@@ -12,13 +12,7 @@ import {
   isUnaccountedRemote
 } from './core/sync-decision.js';
 import { exportCatalogJson, exportActiveViewMarkdown, readImportedJsonFile } from './services/export-service.js';
-import {
-  renderSortingsBar,
-  renderGenreFilterOptions,
-  renderCatalog,
-  setEmptyStateDriveConnected,
-  escapeHtml
-} from './ui/catalog-view.js';
+import { renderSortingsBar, renderGenreFilterOptions, renderCatalog, escapeHtml } from './ui/catalog-view.js';
 import { setupMediaModal } from './ui/media-modal.js';
 import { setupShelfEditor } from './ui/shelf-editor.js';
 import { setupSortManager } from './ui/sort-manager.js';
@@ -131,8 +125,14 @@ function setSyncIndicator(status, label) {
   const lbl = document.getElementById('sync-status-label');
   pill.className = `sync-pill sync-${status}`;
   lbl.textContent = label;
-  // Every change of the token state passes through here: keep the empty state's Drive button in step.
-  setEmptyStateDriveConnected(driveAdapter.isConnected());
+  // The empty state's Drive button and hint show only while Drive is not connected (CSS on
+  // html.drive-connected). Sign-in, "Trennen" and a 401 pass through here; a token that just
+  // expires does not, until the next badge refresh (resume, edit, sync).
+  const connected = driveAdapter.isConnected();
+  document.documentElement.classList.toggle('drive-connected', connected);
+  if (connected && document.activeElement?.classList.contains('js-empty-drive')) {
+    document.querySelector('#empty-add-btn')?.focus(); // the focused Drive button was hidden
+  }
 }
 
 // Settings that link this device to one Drive account's files. Reset when the account changes.
@@ -314,7 +314,6 @@ function renderAll() {
     onLoadDemo: loadDemoData,
     onConnectDrive: connectDriveFromEmptyState,
     onOpenSettings: () => settingsModal.open(),
-    driveConnected: driveAdapter.isConnected(),
     onOpenShelfEditor: () => shelfEditor.open()
   });
 
@@ -786,7 +785,10 @@ async function connectDrive({ prompt = '' } = {}) {
 // or preset) connectDrive() runs synchronously from the tap, so the GIS popup opens before the
 // first await; a known account (expired token) is passed as login_hint, as from the badge.
 function connectDriveFromEmptyState() {
+  // A sign-in is running: its own sync follows once the account hint and Drive IDs are settled.
+  if (connecting) return;
   if (driveAdapter.isConnected()) {
+    // The button is hidden while connected; this covers a stale one (token restored meanwhile).
     syncWithDrive({ interactive: true });
   } else if (effectiveGoogleClientId(state.settings)) {
     connectDrive({ prompt: '' });

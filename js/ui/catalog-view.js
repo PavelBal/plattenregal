@@ -40,14 +40,6 @@ export function renderGenreFilterOptions(items, currentGenre) {
   select.value = genres.includes(currentGenre) ? currentGenre : 'all';
 }
 
-// Shows the empty state's Drive button and hint only while Drive is not connected. A no-op when
-// the empty state is not shown.
-export function setEmptyStateDriveConnected(connected) {
-  document.querySelectorAll('#catalog-root .empty-onboarding .js-empty-drive').forEach((el) => {
-    el.hidden = Boolean(connected);
-  });
-}
-
 export function renderCatalog({
   catalog,
   groups,
@@ -59,7 +51,6 @@ export function renderCatalog({
   onLoadDemo,
   onConnectDrive,
   onOpenSettings,
-  driveConnected,
   onOpenShelfEditor
 }) {
   const root = document.getElementById('catalog-root');
@@ -70,8 +61,8 @@ export function renderCatalog({
   stats.textContent = `${catalog.items.length} Medien (${vinylCount} Vinyl · ${cdCount} CD)`;
 
   if (catalog.items.length === 0) {
-    // Onboarding for a new user or a new device. The Drive button and its hint show only while
-    // no valid token exists (setEmptyStateDriveConnected() keeps them current between renders).
+    // Onboarding for a new user or a new device. The Drive button and its hint (.js-empty-drive)
+    // show only while Drive is not connected: main.js sets html.drive-connected, CSS hides them.
     root.innerHTML = `
       <div class="empty-state empty-onboarding">
         <h3>Dein Plattenregal ist noch leer</h3>
@@ -85,7 +76,6 @@ export function renderCatalog({
         <p class="empty-settings-line">Gemini-API-Key oder Konfig-Code: in den <button type="button" class="btn-link" id="empty-settings-btn">Einstellungen</button>.</p>
       </div>
     `;
-    setEmptyStateDriveConnected(driveConnected);
     root.querySelector('#empty-add-btn')?.addEventListener('click', onOpenAdd);
     // Must stay synchronous: the handler opens the Google sign-in popup before any await.
     root.querySelector('#empty-drive-btn')?.addEventListener('click', onConnectDrive);

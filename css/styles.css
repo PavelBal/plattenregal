@@ -579,12 +579,15 @@ code {
   margin: 0.6rem 0 0;
   font-size: 0.8rem;
 }
-.empty-state .empty-hint[hidden] { display: none; }
+/* The Drive button and its hint only while Drive is not connected (main.js setSyncIndicator). */
+.drive-connected .empty-onboarding .js-empty-drive { display: none; }
 
 /* Link-style button (inline in text) */
 .btn-link {
-  display: inline;
-  padding: 0;
+  display: inline-block;
+  /* A larger tap target; the negative margin keeps the line layout unchanged. */
+  padding: 0.35rem 0.15rem;
+  margin: -0.35rem -0.15rem;
   border: 0;
   background: none;
   font: inherit;

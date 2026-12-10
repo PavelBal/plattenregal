@@ -979,12 +979,32 @@ try:
         check(badge(pg)['label'] == 'Drive aktiv', f'valid token after the reload ({badge(pg)})')
         es = empty_state(pg)
         check(es and 'empty-drive-btn' not in [x['id'] for x in es['buttons']], 'no Drive button with a valid token at startup')
+        # A stale button (hidden, clicked anyway): one sync, no sign-in.
+        uploads_before = len(uploads(log))
+        pg.evaluate("document.getElementById('empty-drive-btn').click()")
+        check(poll(pg, lambda: len(uploads(log)) > uploads_before), 'a stale tap while connected syncs')
+        wait_label(pg, 'Synchronisiert')
+        pg.wait_for_timeout(300)
+        check(len(uploads(log)) == uploads_before + 1, f'exactly one sync ({uploads(log)[uploads_before:]})')
+        check(gis(pg)['requests'] == [], f'no requestAccessToken while connected ({gis(pg)["requests"]})')
         open_settings(pg)
         pg.click('#btn-gdrive-disconnect')
         close_settings(pg)
         es = empty_state(pg)
         check(es and [x['id'] for x in es['buttons']] == ['empty-add-btn', 'empty-drive-btn', 'empty-demo-btn']
               and es['hint'] == EMPTY_HINT, f'Drive button back after "Trennen" ({es and es["buttons"]})')
+        ctx.close()
+
+        print('29b. a 401 while the empty state shows brings the Drive button back')
+        ctx, pg, log = open_page(b, status_override=401, local={
+            SETTINGS_KEY: {'googleClientId': 'test-client.example', 'autoSync': False, 'driveAccountHint': HINT},
+            TOKEN_KEY: valid_token()})
+        check(badge(pg)['label'] == 'Drive aktiv' and drive_controls(pg) == 0, 'no Drive button with a valid token')
+        pg.click('#btn-sync-status')
+        wait_label(pg, 'Neu verbinden')
+        check(is_reconnect(badge(pg)), f'badge reconnect after the 401 ({badge(pg)})')
+        check(drive_controls(pg) == 2, f'Drive button and hint back ({drive_controls(pg)})')
+        check(not gis(pg)['requests'], 'no sign-in without a tap')
         ctx.close()
 
         print('30. preset Client ID: used when nothing is entered, never stored or exported; an entered ID wins')
@@ -1058,6 +1078,31 @@ try:
               f'reconnect like the badge ({gis(pg)["requests"]})')
         check(pg.locator('.media-card').count() == 2 and not conflict_open(pg), 'Drive catalog pulled without a dialog')
         check(not settings_open(pg), 'Settings did not open')
+        ctx.close()
+
+        print('32. a second tap while the sign-in is still running starts nothing')
+        ctx, pg, log = open_page(b, gis_mode='pending', local={SETTINGS_KEY: {'googleClientId': 'test-client.example', 'autoSync': False}})
+        pg.click('#empty-drive-btn')
+        pg.click('#empty-drive-btn')
+        pg.wait_for_timeout(200)
+        check(len(gis(pg)['requests']) == 1 and not log, f'popup pending: one sign-in, no request ({gis(pg)["requests"]})')
+        ctx.close()
+        held = []
+        ctx, pg, log = open_page(b, held=held, hold_if=lambda m, u, body: '/drive/v3/about' in u,
+                                 local={SETTINGS_KEY: {'googleClientId': 'test-client.example', 'autoSync': False}})
+        pg.click('#empty-drive-btn')
+        check(poll(pg, lambda: len(held) == 1), 'token granted, account email pending')
+        check(pg.evaluate('JSON.parse(localStorage.getItem("plattenregal_gdrive_token") || "null")') is not None, 'token stored')
+        pg.click('#empty-drive-btn')
+        pg.wait_for_timeout(300)
+        check(not log and len(gis(pg)['requests']) == 1, f'second tap: no sign-in, no sync before the hint is stored ({log})')
+        for answer in held:
+            answer()
+        wait_label(pg, 'Synchronisiert')
+        pg.wait_for_timeout(300)
+        downloads = [u for m, u, _ in log if 'alt=media' in u]
+        check(len(downloads) == 1 and pg.locator('.media-card').count() == 2, f'exactly one sync pulled the catalog ({downloads})')
+        check(toast_texts(pg).count(PULL_TOAST) == 1, f'one pull toast ({toast_texts(pg)})')
         ctx.close()
 
         b.close()
