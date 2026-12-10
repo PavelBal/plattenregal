@@ -572,8 +572,14 @@ function syncWithDrive({ interactive = false } = {}) {
       if (state.syncStatus === 'busy') refreshSyncBadge();
       return;
     }
-    for (let attempt = 0; attempt < MAX_SYNC_ATTEMPTS; attempt++) {
-      if ((await runSync({ interactive: entry.interactive })) !== 'retry') return;
+    // An adopted own upload is not an attempt: the pass after it must still push. Each adopt
+    // removes its stamp, and stamps are only added by the push that ends the loop, so there are
+    // at most MAX_PENDING_PUSH_STAMPS adopt passes.
+    for (let attempt = 0; attempt < MAX_SYNC_ATTEMPTS; ) {
+      const outcome = await runSync({ interactive: entry.interactive });
+      if (outcome === 'adopted') continue;
+      if (outcome !== 'retry') return;
+      attempt++;
     }
     // Edits keep arriving during the sync; the debounced sync of the latest one follows.
     refreshSyncBadge();
@@ -581,7 +587,8 @@ function syncWithDrive({ interactive = false } = {}) {
   return entry.promise;
 }
 
-// One sync pass. Returns 'retry' when the decision no longer matches the state it was made on.
+// One sync pass. Returns 'retry' when the decision no longer matches the state it was made on,
+// 'adopted' when Drive held one of this device's own unconfirmed uploads (decide again).
 async function runSync({ interactive }) {
   if (!driveAdapter.isConnected()) {
     refreshSyncBadge();
@@ -645,7 +652,7 @@ async function runSync({ interactive }) {
         // upload may still land later.
         recordBaseline(remote.modifiedTime, remoteCatalog.updatedAt);
         setPendingPushStamps(dropPendingStamp(state.settings.pendingPushStamps, remoteCatalog.updatedAt));
-        return 'retry';
+        return 'adopted';
       case 'adopt-baseline':
         // A local edit made during the download: decide again (no false "Synchronisiert").
         if (state.catalog.updatedAt !== localStamp) return 'retry';

@@ -1743,6 +1743,21 @@ try:
             check(baseline(pg) == (d.modified, t3), f'baseline recorded ({baseline(pg)})')
             check(setting(pg, 'pendingPushStamps') == [], f'no pending stamps ({setting(pg, "pendingPushStamps")})')
 
+        with scenario('117. the adopt pass is not an attempt: after two retried passes the edit is still pushed'):
+            d, pg = lost_upload_answer()
+            d.hold['download'] = {1, 2}
+            stamp = edit_locally(pg)
+            for n in (1, 2):
+                check(wait_py(pg, lambda: len(d.held) == 1), f'download {n} held')
+                d.modified = f'2026-12-10T11:00:0{n}.000Z'  # Drive touched, same content: the pass retries
+                d.release()
+            check(wait_py(pg, lambda: len(d.uploaded) == 2), f'the third pass adopts, a fourth pushes ({len(d.uploaded)})')
+            wait_idle(pg)
+            check(len(d.kinds('download')) == 3, f'three downloads ({len(d.kinds("download"))})')
+            check(not conflict_open(pg) and d.remote.get('updatedAt') == stamp, 'no dialog, Drive holds the edit')
+            check(baseline(pg) == (d.modified, stamp), f'baseline recorded ({baseline(pg)})')
+            check(setting(pg, 'pendingPushStamps') == [], f'no pending stamps ({setting(pg, "pendingPushStamps")})')
+
         b.close()
 except Exception as exc:
     failures.append(f'exception: {exc}')
