@@ -1758,6 +1758,39 @@ try:
             check(baseline(pg) == (d.modified, stamp), f'baseline recorded ({baseline(pg)})')
             check(setting(pg, 'pendingPushStamps') == [], f'no pending stamps ({setting(pg, "pendingPushStamps")})')
 
+        with scenario('118. no baseline: the first upload\'s answer is lost, then an edit: pushed without a dialog'):
+            d = FakeDrive(remote=None, lose_upload_reply=1)
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: BASE_SETTINGS, TOKEN_KEY: valid_token(), CATALOG_KEY: LOCAL_EDITED},
+                                settle=False, clock=True)
+            check(wait_py(pg, lambda: len(d.uploaded) == 1), 'catalog.json created on Drive')
+            pg.clock.run_for(30100)
+            check(wait_label(pg, 'Offline'), f'badge after the lost answer ({label(pg)})')
+            check(baseline(pg) == (None, None), f'no baseline ({baseline(pg)})')
+            check(setting(pg, 'pendingPushStamps') == [U2], f'U2 pending ({setting(pg, "pendingPushStamps")})')
+            stamp = edit_locally(pg)
+            check(wait_py(pg, lambda: len(d.uploaded) == 2), f'the edit is uploaded ({len(d.uploaded)})')
+            wait_idle(pg)
+            check(not conflict_open(pg), 'no conflict dialog')
+            check([m for m, _ in d.kinds('upload')] == ['POST', 'PATCH'], f'created, then updated ({d.kinds("upload")})')
+            check(d.remote.get('updatedAt') == stamp, f'Drive holds the edit ({d.remote.get("updatedAt")})')
+            check(baseline(pg) == (d.modified, stamp), f'baseline recorded ({baseline(pg)})')
+            check(setting(pg, 'pendingPushStamps') == [], f'no pending stamps ({setting(pg, "pendingPushStamps")})')
+
+        with scenario('119. local catalog emptied after a lost upload answer: adopted, then asked (local emptied)'):
+            d, pg = lost_upload_answer(local=catalog(U2, 1, 'l'))
+            pg.click('.media-card')
+            wait_js(pg, "document.getElementById('media-modal').open")
+            pg.click('#btn-delete-media')  # confirm() is accepted
+            wait_cards(pg, 0)
+            check(wait_conflict(pg), 'conflict dialog')
+            wait_idle(pg)
+            check(conflict_text(pg) == 'Der Katalog auf diesem Gerät ist leer, auf Google Drive liegt 1 Medium.',
+                  f'reason: emptied ({conflict_text(pg)})')
+            check(primary_conflict_button(pg) == 'btn-conflict-remote', 'Drive version preferred')
+            check(len(d.uploaded) == 1 and len(d.remote.get('items', [])) == 1, 'no upload of the empty catalog')
+            check(baseline(pg) == (d.modified, U2), f'the own upload was adopted ({baseline(pg)})')
+            check(setting(pg, 'pendingPushStamps') == [], f'no pending stamps ({setting(pg, "pendingPushStamps")})')
+
         b.close()
 except Exception as exc:
     failures.append(f'exception: {exc}')
