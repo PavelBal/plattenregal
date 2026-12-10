@@ -132,7 +132,7 @@ export function normalizeItem(raw = {}) {
     hasLocalCover: Boolean(raw.hasLocalCover),
     // Set when an own photo is added, replaced or removed. null: unknown (v3 and older, or
     // dropped by a client before v4).
-    coverUpdatedAt: typeof raw.coverUpdatedAt === 'string' && raw.coverUpdatedAt.trim() ? raw.coverUpdatedAt : null,
+    coverUpdatedAt: typeof raw.coverUpdatedAt === 'string' && raw.coverUpdatedAt.trim() ? raw.coverUpdatedAt.trim() : null,
     addedAt: raw.addedAt || now,
     updatedAt: raw.updatedAt || now
   };
@@ -141,6 +141,18 @@ export function normalizeItem(raw = {}) {
 // The item shows an own photo (cached locally and/or on Drive), not an official cover URL.
 export function hasOwnCover(item) {
   return !item.coverUrl && Boolean(item.hasLocalCover || item.coverDriveFileId);
+}
+
+// An own photo that is not on Drive yet: its only copy is in some device's cover cache.
+export function isCoverPending(item) {
+  return hasOwnCover(item) && !item.coverDriveFileId;
+}
+
+// A cached copy is this device's own pending photo (to show and to upload) only when its version
+// is the item's, or the item's version is unknown (v3 and older, or dropped by an old client).
+// A pending item with another version is another device's newer photo.
+export function isOwnPendingCopy(item, cachedVersion) {
+  return isCoverPending(item) && (item.coverUpdatedAt == null || isCoverCurrent(item, cachedVersion));
 }
 
 // A cached own photo is current while its version equals the item's coverUpdatedAt. Missing
