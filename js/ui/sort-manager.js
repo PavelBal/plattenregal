@@ -1,4 +1,5 @@
-import { generateId, SORT_FIELD_LABELS } from '../schema.js';
+import { generateId, SORT_FIELDS } from '../schema.js';
+import { ruleSortingDescription, sortFieldLabel } from '../i18n/i18n.js';
 import { suggestSorting } from '../services/gemini-service.js';
 import { convertSortingToShelfSections } from '../core/sorting-engine.js';
 import { escapeHtml } from './catalog-view.js';
@@ -28,8 +29,8 @@ export function setupSortManager({
   const savedList = document.getElementById('saved-sortings-list');
 
   function populateFieldSelects() {
-    const opts = Object.entries(SORT_FIELD_LABELS)
-      .map(([val, label]) => `<option value="${val}">${label}</option>`)
+    const opts = SORT_FIELDS
+      .map((field) => `<option value="${field}">${escapeHtml(sortFieldLabel(field))}</option>`)
       .join('');
     c1Field.innerHTML = opts;
     c2Field.innerHTML = `<option value="">– Keine –</option>${opts}`;
@@ -121,10 +122,6 @@ export function setupSortManager({
     if (c2Field.value) criteria.push({ field: c2Field.value, direction: c2Dir.value });
     if (c3Field.value) criteria.push({ field: c3Field.value, direction: c3Dir.value });
 
-    const descParts = criteria.map(
-      (c) => `${SORT_FIELD_LABELS[c.field]} (${c.direction === 'asc' ? '↑' : '↓'})`
-    );
-
     const sorting = {
       id: editIdInput.value || generateId('sort'),
       name,
@@ -132,7 +129,7 @@ export function setupSortManager({
       builtin: false,
       groupBy: groupBySelect.value,
       criteria,
-      description: `Sortiert nach ${descParts.join(' → ')}`
+      description: ruleSortingDescription(criteria)
     };
 
     onSaveSorting(sorting, true);

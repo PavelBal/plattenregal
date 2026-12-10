@@ -36,6 +36,48 @@ export default {
   'format.cassette': 'Kassette',
   'format.other': 'Sonstiges',
 
+  // --- Sort fields ---
+  'sortField.artist': 'Interpret',
+  'sortField.title': 'Albumtitel',
+  'sortField.year': 'Erscheinungsjahr',
+  'sortField.genre': 'Genre',
+  'sortField.format': 'Format',
+  'sortField.addedAt': 'Hinzugefügt am',
+  'sortField.rating': 'Bewertung',
+
+  // --- Builtin sortings (stored German canonical names in getDefaultSortings(), shown in the app language) ---
+  'sorting.shelf.name': 'Mein Regal',
+  'sorting.shelf.description': 'Physische Anordnung genau wie in deinem Regal',
+  'sorting.artist.name': 'Interpret A–Z',
+  'sorting.artist.description': 'Alphabetisch nach Interpret, dann Erscheinungsjahr',
+  'sorting.genreYear.name': 'Genre & Jahr',
+  'sorting.genreYear.description': 'Gruppiert nach Genre, innerhalb chronologisch',
+  'sorting.recent.name': 'Neuzugänge',
+  'sorting.recent.description': 'Zuletzt hinzugefügte Medien zuerst',
+  // {criteria}: "Interpret (↑) → Erscheinungsjahr (↑)"
+  'sorting.rules.description': 'Sortiert nach {criteria}',
+
+  // --- Catalog groups ---
+  'count.media': { one: '{count} Medium', other: '{count} Medien' },
+  'group.decade': '{decade}er',
+  'group.noYear': 'Ohne Jahr',
+  'group.rating': '{stars} ({rating}/5)',
+  'group.unrated': 'Unbewertet',
+  'shelf.unplaced.title': 'Noch nicht im Regal einsortiert',
+  'shelf.unplaced.subtitle': 'Über „Regal bearbeiten“ einem Fach zuweisen',
+  'ai.unplaced.title': 'Neu hinzugefügt (nicht in dieser KI-Sortierung)',
+  'ai.unplaced.subtitle': 'Nach dem Erstellen dieser Sortierung hinzugefügt',
+  // Shelf sections created from a sorting (stored as created)
+  'shelf.firstSection': 'Fach 1',
+  'shelf.firstSectionOf': 'Fach 1 – {name}',
+
+  // --- Markdown export ---
+  'export.markdown.heading': 'Plattenregal – Musiksammlung',
+  'export.markdown.date': 'Stand',
+  'export.markdown.total': 'Medien gesamt',
+  'export.markdown.sorting': 'Aktive Sortierung',
+  'export.markdown.tableHeader': '| # | Interpret | Album | Format | Jahr | Genre | Zustand | Notizen |',
+
   // --- View toggle ---
   'view.label': 'Ansicht wechseln',
   'view.grid': 'Kachelansicht',

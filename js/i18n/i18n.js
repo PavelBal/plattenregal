@@ -106,7 +106,8 @@ export function formatDate(value) {
   return new Date(value).toLocaleDateString(LOCALES[language]);
 }
 
-// Display labels of stored values. Explicit key maps: no key is built from data.
+// Display labels of stored values. Explicit key maps: no key is built from data. (Groupings are
+// labeled only in index.html.)
 const FORMAT_KEYS = { Vinyl: 'format.vinyl', CD: 'format.cd', Kassette: 'format.cassette', Sonstiges: 'format.other' };
 const SORT_FIELD_KEYS = {
   artist: 'sortField.artist',
@@ -116,14 +117,6 @@ const SORT_FIELD_KEYS = {
   format: 'sortField.format',
   addedAt: 'sortField.addedAt',
   rating: 'sortField.rating'
-};
-const GROUP_BY_KEYS = {
-  none: 'groupBy.none',
-  genre: 'groupBy.genre',
-  format: 'groupBy.format',
-  decade: 'groupBy.decade',
-  artistLetter: 'groupBy.artistLetter',
-  rating: 'groupBy.rating'
 };
 const BUILTIN_SORTING_KEYS = {
   'builtin-shelf': ['sorting.shelf.name', 'sorting.shelf.description'],
@@ -141,11 +134,6 @@ export function formatLabel(value) {
 export function sortFieldLabel(field) {
   const key = SORT_FIELD_KEYS[field];
   return key ? t(key) : String(field ?? '');
-}
-
-export function groupByLabel(id) {
-  const key = GROUP_BY_KEYS[id];
-  return key ? t(key) : String(id ?? '');
 }
 
 // Names and descriptions of builtin sortings are stored in German (getDefaultSortings()) and shown
