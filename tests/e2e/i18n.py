@@ -9,7 +9,7 @@
 # endpoints, the Gemini API and the iTunes search are faked (page.route). The clock is fixed, so
 # every date is the same on each run. Demo data and fake keys, tokens, IDs and emails only.
 # Prints "E2E PASS" and exits 0 on success.
-import sys, os, re, json, struct, zlib, threading, http.server, functools, socketserver
+import sys, os, re, json, struct, zlib, difflib, threading, http.server, functools, socketserver
 from urllib.parse import urlparse, parse_qs, unquote
 from playwright.sync_api import sync_playwright
 
@@ -125,17 +125,38 @@ SNAPSHOT = """() => {
     if (tag === 'input' && el.type === 'checkbox') attrs.push(`input#${el.id}[checked] ${el.checked}`);
   }
   toasts.style.display = display;
-  return { title: document.title, lang: document.documentElement.lang, text: text.split('\\n'), attrs };
+  return { title: document.title, lang: document.documentElement.lang, text: text.split('\\n').filter((l) => l.trim()), attrs };
 }"""
 
-# The whole document, hidden parts included: the text of each top-level block (whitespace
-# collapsed, so wrapping a text in an element changes nothing) and every text attribute.
+# The whole document, hidden parts included: one line per block of text (inline elements such as
+# span, code or a join their text, so wrapping a text in one changes nothing; whitespace runs
+# collapse), a marker per top-level block, and every text attribute.
 STATIC = """() => {
+  const BLOCK = new Set(['ARTICLE', 'BUTTON', 'DATALIST', 'DETAILS', 'DIALOG', 'DIV', 'FORM', 'H1', 'H2', 'H3', 'H4',
+    'HEADER', 'LABEL', 'LI', 'MAIN', 'OL', 'OPTION', 'P', 'SECTION', 'SELECT', 'SUMMARY', 'TEXTAREA', 'UL']);
   const out = [document.title, document.documentElement.lang,
     document.querySelector('meta[name="description"]').getAttribute('content')];
+  let line = '';
+  const flush = () => {
+    const text = line.replace(/[ \\t\\r\\n\\f]+/g, ' ').trim();
+    if (text) out.push(text);
+    line = '';
+  };
+  const walk = (node) => {
+    for (const n of node.childNodes) {
+      if (n.nodeType === 3) line += n.textContent;
+      if (n.nodeType !== 1 || n.tagName === 'SCRIPT' || n.tagName === 'STYLE') continue;
+      const block = BLOCK.has(n.tagName);
+      if (block) flush();
+      walk(n);
+      if (block) flush();
+    }
+  };
   for (const block of document.body.children) {
     if (block.tagName === 'SCRIPT') continue;
-    out.push(`<${block.tagName.toLowerCase()}${block.id ? '#' + block.id : ''}> ` + block.textContent.replace(/\\s+/g, ' ').trim());
+    out.push(`== <${block.tagName.toLowerCase()}${block.id ? '#' + block.id : ''}>`);
+    walk(block);
+    flush();
   }
   for (const el of document.body.querySelectorAll('*')) {
     for (const a of ['placeholder', 'title', 'aria-label', 'alt', 'href', 'data-prompt']) {
@@ -357,6 +378,9 @@ class Run:
         print('  recorded:', step)
 
     def record(self, step, value):
+        """A multi-line text (an export) is stored as its lines; anything else as it is."""
+        if isinstance(value, str) and '\n' in value:
+            value = value.split('\n')
         results.append(norm({'step': step, 'value': value}))
         print('  recorded:', step)
 
@@ -684,14 +708,22 @@ if not failures and not errors:
             expected = fh.read()
         if text != expected:
             want = json.loads(expected)
+
+            def lines(entry):
+                """An entry as lines for the diff; a stored catalog (one JSON line) pretty-printed."""
+                if entry is None:
+                    return []
+                shown = dict(entry)
+                if isinstance(shown.get('value'), str) and shown['value'].startswith('{'):
+                    shown['value'] = json.loads(shown['value'])
+                return json.dumps(shown, ensure_ascii=False, indent=1).splitlines()
+
             for i in range(max(len(want), len(results))):
                 a = want[i] if i < len(want) else None
                 c = results[i] if i < len(results) else None
                 if a != c:
                     failures.append(f'differs from the baseline at entry {i} ({(a or c)["step"]})')
-                    for key in sorted(set((a or {}).keys()) | set((c or {}).keys())):
-                        if (a or {}).get(key) != (c or {}).get(key):
-                            print(f'  {key}:\n    baseline: {(a or {}).get(key)!r}\n    now:      {(c or {}).get(key)!r}')
+                    print('\n'.join(difflib.unified_diff(lines(a), lines(c), 'baseline', 'now', lineterm='')))
                     break
             if not failures:
                 failures.append('differs from the baseline (formatting)')
