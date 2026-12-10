@@ -63,7 +63,7 @@ export class LocalStorageAdapter {
       if (!raw) return null;
       return migrateCatalog(JSON.parse(raw));
     } catch (err) {
-      console.error('Fehler beim Laden des lokalen Katalogs:', err);
+      console.error('Could not load the local catalog:', err);
       return null;
     }
   }
@@ -118,7 +118,7 @@ export class LocalStorageAdapter {
     try {
       return await caches.open(COVER_CACHE_NAME);
     } catch (err) {
-      if (!this._coverCacheWarned) console.warn('Cover-Cache nicht verfügbar:', err);
+      if (!this._coverCacheWarned) console.warn('Cover cache not available:', err);
       this._coverCacheWarned = true; // once: every render reads the cache
       return null;
     }
@@ -154,7 +154,7 @@ export class LocalStorageAdapter {
         await cache.put(this._coverCacheUrl(itemId), new Response(blob, { headers }));
         return 'saved';
       } catch (err) {
-        console.warn('Cover konnte nicht im Cache gespeichert werden:', err);
+        console.warn('Could not store a cover in the cache:', err);
         return 'unavailable';
       }
     });
@@ -176,7 +176,7 @@ export class LocalStorageAdapter {
       }
       return { blob: await resp.blob(), version };
     } catch (err) {
-      console.warn('Cover konnte nicht aus dem Cache gelesen werden:', err);
+      console.warn('Could not read a cover from the cache:', err);
       return null;
     }
   }
@@ -191,7 +191,7 @@ export class LocalStorageAdapter {
         await cache.delete(this._coverCacheUrl(itemId));
         return true;
       } catch (err) {
-        console.warn('Cover konnte nicht aus dem Cache gelöscht werden:', err);
+        console.warn('Could not delete a cover from the cache:', err);
         return false;
       }
     });
@@ -207,7 +207,7 @@ export class LocalStorageAdapter {
     try {
       requests = await cache.keys();
     } catch (err) {
-      console.warn('Cover-Cache konnte nicht gelesen werden:', err);
+      console.warn('Could not read the cover cache:', err);
       return [];
     }
     for (const req of requests) {

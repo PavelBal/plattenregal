@@ -17,6 +17,39 @@ export default {
   // --- Sync badge ---
   'sync.badgeTitle': 'Synchronisierungsstatus',
   'sync.local': 'Lokal',
+  'sync.driveActive': 'Drive aktiv',
+  'sync.driveDisconnected': 'Drive getrennt',
+  'sync.reconnect': 'Neu verbinden',
+  'sync.checking': 'Prüfe Drive…',
+  'sync.syncing': 'Synchronisiere…',
+  'sync.synced': 'Synchronisiert',
+  'sync.conflict': 'Abgleich nötig',
+  'sync.offline': 'Offline',
+  'sync.error': 'Sync-Fehler',
+  // {items}: "3 Medien"
+  'sync.toast.pulled': 'Katalog von Google Drive aktualisiert ({items}).',
+  'sync.toast.created': 'Ordner /Plattenregal/catalog.json auf Google Drive angelegt.',
+  'sync.toast.pushed': 'Katalog auf Google Drive gespeichert.',
+  'sync.toast.upToDate': 'Bereits auf dem neuesten Stand.',
+  'sync.toast.remoteTaken': 'Google-Drive-Version übernommen.',
+  'sync.toast.disconnected': 'Google-Drive-Verbindung getrennt.',
+  'sync.toast.sessionExpired': 'Google-Sitzung abgelaufen. Bitte kurz neu verbinden.',
+  'sync.toast.offline': 'Keine Verbindung zu Google Drive.',
+  'sync.toast.notConnected': 'Bitte zuerst mit Google Drive verbinden.',
+  'sync.toast.needClientId': 'Für Google Drive zuerst eine OAuth Client-ID eintragen oder einen Konfig-Code einfügen.',
+  'sync.error.catalogNotSaved': 'Katalog konnte auf diesem Gerät nicht gespeichert werden.',
+
+  // --- Google Drive and sign-in errors ---
+  'drive.error.conflict': 'Die Datenbank auf Google Drive wurde zwischenzeitlich von einem anderen Gerät geändert.',
+  'drive.error.noClientId': 'Bitte zuerst eine Google OAuth Client-ID in den Einstellungen eintragen.',
+  'drive.error.gisMissing': 'Google Identity Services Script konnte nicht geladen werden (Offline oder Adblocker?).',
+  'drive.error.signInFailed': 'Google-Anmeldung fehlgeschlagen: {error}',
+  'drive.error.signInCancelled': 'Google-Anmeldung abgebrochen oder blockiert ({type}).',
+  'drive.error.unknownType': 'unbekannt',
+  'drive.error.api': 'Google Drive API Fehler ({status}): {details}',
+  'drive.error.timeout': 'Google Drive antwortet nicht (Zeitüberschreitung).',
+  'drive.error.aborted': 'Google-Drive-Anfrage abgebrochen.',
+  'drive.error.coverNotImage': 'Das Cover von Google Drive ist kein lesbares Bild.',
 
   // --- Sortings bar ---
   'toolbar.label': 'Sortierungen',
@@ -148,6 +181,12 @@ export default {
   'media.error.photoUnusable': 'Foto konnte nicht verarbeitet werden. Bitte ein anderes Bild wählen.',
   'media.error.searchNeedsText': 'Bitte zuerst Interpret oder Albumtitel eingeben.',
   'media.confirmDelete': 'Dieses Medium wirklich aus dem Katalog löschen?',
+  'media.added': 'Medium hinzugefügt.',
+  'media.saved': 'Änderungen gespeichert.',
+  'media.deleted': 'Medium gelöscht.',
+  'media.sessionOnlyPhoto': 'Foto ist nur für diese Sitzung gespeichert und noch nicht auf Google Drive – vor dem Neuladen online synchronisieren.',
+  'cover.error.unreadable': 'Bild konnte nicht gelesen werden.',
+  'cover.error.invalidFormat': 'Ungültiges Bildformat.',
   'media.delete': 'Löschen',
 
   // --- Shelf editor ---
@@ -230,6 +269,60 @@ export default {
   'ai.savedToast': 'KI-Sortierung „{name}“ gespeichert und aktiviert.',
   'ai.confirmApply': 'Die vorgeschlagene KI-Gruppierung direkt als neue Fächer in „Mein Regal“ übernehmen?',
   'ai.appliedToast': 'KI-Vorschlag in „Mein Regal“ übernommen.',
+  // Stored with a new AI sorting when the answer leaves them out
+  'ai.defaultName': 'KI-Sortierung',
+  'ai.defaultGroupTitle': 'Gruppe {n}',
+  'ai.restGroup.title': 'Weitere Medien',
+  'ai.restGroup.rationale': 'Automatisch ergänzt',
+  'gemini.error.noKey': 'Kein Gemini API-Key hinterlegt. Bitte in den Einstellungen eintragen.',
+  'gemini.error.invalidKey': 'Der Gemini API-Key enthält ungültige Zeichen. Bitte in den Einstellungen neu eintragen.',
+  'gemini.error.api': 'Gemini API Fehler: {message}',
+  'gemini.error.emptyAnswer': 'Leere Antwort von der Gemini API.',
+  'gemini.error.noJson': 'Die KI-Antwort enthielt kein gültiges JSON.',
+  'gemini.error.noItems': 'Dein Katalog enthält noch keine Medien zum Sortieren.',
+
+  // --- Gemini requests (prompts) ---
+  'gemini.prompt.cover': `Du bist ein Musik-Archivar. Analysiere das Foto einer CD, Schallplatte (Vinyl), eines Covers, eines Labels oder Barcodes.
+Identifiziere das Album so präzise wie möglich. Antworte ausschließlich mit einem JSON-Objekt mit exakt diesen Feldern:
+{
+  "artist": "Name des Interpreten / der Band",
+  "title": "Titel des Albums",
+  "format": "Vinyl" | "CD" | "Kassette" | "Sonstiges",
+  "year": 2015,
+  "genre": "Hauptgenre (z. B. Rock, Hip-Hop, Jazz, Electronic, Pop, Klassik, Neoklassik / Ambient, Metal, Indie, Soul / Funk)",
+  "subgenres": ["Subgenre 1", "Subgenre 2"],
+  "label": "Plattenlabel falls bekannt oder sichtbar, sonst leerer String",
+  "catalogNumber": "Katalognummer falls sichtbar, sonst leerer String",
+  "notes": "Kurze sachliche Info (z. B. Edition, Besonderheit, Live-Album) oder leerer String",
+  "confidence": "hoch" | "mittel" | "niedrig"
+}
+Wenn etwas unklar ist, schätze plausibel oder lasse es leer (year: null). Keine Erklärtexte außerhalb des JSON.`,
+  // {goal}: the user's wish, {items}: the collection as JSON
+  'gemini.prompt.sorting': `Du bist ein Musik-Kurator und Regal-Architekt.
+Aufgabe: Erstelle eine Sortierung/Gruppierung für alle unten aufgelisteten Medien.
+Wunsch des Nutzers: "{goal}"
+
+Regeln:
+1. Jede Medium-ID aus der Liste muss genau EINMAL in genau einer Gruppe vorkommen.
+2. Erfinde keine IDs und lasse keine ID weg.
+3. Sortiere die IDs auch innerhalb jeder Gruppe sinnvoll.
+4. Antworte ausschließlich mit diesem JSON-Schema:
+{
+  "name": "Kurzer prägnanter Name der Sortierung (max. 35 Zeichen)",
+  "description": "1 Satz Beschreibung der Sortierlogik",
+  "groups": [
+    {
+      "title": "Gruppen- bzw. Fachname",
+      "rationale": "Kurze Begründung (max. 1 Satz)",
+      "itemIds": ["id-1", "id-2"]
+    }
+  ]
+}
+
+Medien-Katalog:
+{items}`,
+  'gemini.prompt.defaultGoal': 'Schlage eine sinnvolle, musikalisch stimmige Gruppierung für mein physisches Plattenregal vor (z. B. nach Stimmung, Klangwelt oder Epochen).',
+  'gemini.prompt.test': 'Antworte mit {"ok": true}',
 
   // --- Settings ---
   'settings.title': 'Einstellungen & Datenbank',
@@ -280,6 +373,12 @@ export default {
   'settings.data.theme': 'Hell / Dunkel',
   'settings.data.clear': 'Lokalen Katalog leeren',
   'settings.data.confirmClear': 'Lokalen Katalog wirklich vollständig leeren? (Deine Google-Drive-Datei bleibt bis zum nächsten Sync unberührt.)',
+  'settings.data.cleared': 'Lokaler Katalog geleert.',
+  'demo.confirmReplace': 'Demo-Sammlung laden? Aktuelle Einträge werden ersetzt.',
+  'demo.loaded': 'Demo-Sammlung geladen.',
+  'import.confirm': '{count} Medien importieren und den lokalen Katalog ersetzen?',
+  'import.done': '{count} Medien importiert.',
+  'import.failed': 'Import fehlgeschlagen: {message}',
 
   // --- Sync conflict ---
   'conflict.title': 'Synchronisations-Konflikt',
@@ -287,6 +386,15 @@ export default {
   'conflict.question': 'Wie möchtest du fortfahren?',
   'conflict.takeRemote': 'Drive-Version übernehmen',
   'conflict.uploadLocal': 'Lokale Version hochladen',
+  'conflict.localEmptied': {
+    one: 'Der Katalog auf diesem Gerät ist leer, auf Google Drive liegt {count} Medium.',
+    other: 'Der Katalog auf diesem Gerät ist leer, auf Google Drive liegen {count} Medien.'
+  },
+  'conflict.noBaseline': 'Dieses Gerät wurde noch nicht mit Google Drive abgeglichen, und die Kataloge unterscheiden sich.',
+  'conflict.local': 'Lokal:',
+  'conflict.remote': 'Google Drive:',
+  // {items}: "3 Medien", {date}: date and time of that catalog
+  'conflict.summary': '{items} (Stand: {date})',
 
   // --- Help guides ---
   'help.gemini.title': 'Gemini API-Key erstellen',

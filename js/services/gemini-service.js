@@ -1,3 +1,5 @@
+import { t } from '../i18n/i18n.js';
+
 // Default model for photo recognition and AI sortings.
 export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 // The default before gemini-3.5-flash-lite. New API keys get HTTP 404 for it.
@@ -12,7 +14,7 @@ export function migrateGeminiModel(model) {
 }
 
 function extractJson(text) {
-  if (!text) throw new Error('Leere Antwort von der Gemini API.');
+  if (!text) throw new Error(t('gemini.error.emptyAnswer'));
   const trimmed = text.trim();
   try {
     return JSON.parse(trimmed);
@@ -24,19 +26,19 @@ function extractJson(text) {
     if (start !== -1 && end > start) {
       return JSON.parse(trimmed.slice(start, end + 1));
     }
-    throw new Error('Die KI-Antwort enthielt kein gültiges JSON.');
+    throw new Error(t('gemini.error.noJson'));
   }
 }
 
 async function callGemini({ apiKey, model, parts }) {
   const key = (apiKey || '').trim();
   if (!key) {
-    throw new Error('Kein Gemini API-Key hinterlegt. Bitte in den Einstellungen eintragen.');
+    throw new Error(t('gemini.error.noKey'));
   }
   // Header values must be visible ASCII. Reject anything else up front with a
   // fixed message so the browser's own error (which may quote the value) never shows.
   if (!/^[\x21-\x7E]+$/.test(key)) {
-    throw new Error('Der Gemini API-Key enthält ungültige Zeichen. Bitte in den Einstellungen neu eintragen.');
+    throw new Error(t('gemini.error.invalidKey'));
   }
   const cleanModel = (model || '').trim() || DEFAULT_GEMINI_MODEL;
   // The key goes into the x-goog-api-key header, never into the URL,
@@ -65,7 +67,7 @@ async function callGemini({ apiKey, model, parts }) {
     const rawMsg = String(err?.error?.message || `HTTP ${res.status}`);
     // Never show the key, even if the API echoes it back.
     const msg = rawMsg.split(key).join('***');
-    throw new Error(`Gemini API Fehler: ${msg}`);
+    throw new Error(t('gemini.error.api', { message: msg }));
   }
 
   const data = await res.json();
@@ -74,21 +76,7 @@ async function callGemini({ apiKey, model, parts }) {
 }
 
 export async function analyzeCoverImage({ apiKey, model, base64, mimeType = 'image/jpeg' }) {
-  const prompt = `Du bist ein Musik-Archivar. Analysiere das Foto einer CD, Schallplatte (Vinyl), eines Covers, eines Labels oder Barcodes.
-Identifiziere das Album so präzise wie möglich. Antworte ausschließlich mit einem JSON-Objekt mit exakt diesen Feldern:
-{
-  "artist": "Name des Interpreten / der Band",
-  "title": "Titel des Albums",
-  "format": "Vinyl" | "CD" | "Kassette" | "Sonstiges",
-  "year": 2015,
-  "genre": "Hauptgenre (z. B. Rock, Hip-Hop, Jazz, Electronic, Pop, Klassik, Neoklassik / Ambient, Metal, Indie, Soul / Funk)",
-  "subgenres": ["Subgenre 1", "Subgenre 2"],
-  "label": "Plattenlabel falls bekannt oder sichtbar, sonst leerer String",
-  "catalogNumber": "Katalognummer falls sichtbar, sonst leerer String",
-  "notes": "Kurze sachliche Info (z. B. Edition, Besonderheit, Live-Album) oder leerer String",
-  "confidence": "hoch" | "mittel" | "niedrig"
-}
-Wenn etwas unklar ist, schätze plausibel oder lasse es leer (year: null). Keine Erklärtexte außerhalb des JSON.`;
+  const prompt = t('gemini.prompt.cover');
 
   return await callGemini({
     apiKey,
@@ -102,7 +90,7 @@ Wenn etwas unklar ist, schätze plausibel oder lasse es leer (year: null). Keine
 
 export async function suggestSorting({ apiKey, model, items, promptText }) {
   if (!items || items.length === 0) {
-    throw new Error('Dein Katalog enthält noch keine Medien zum Sortieren.');
+    throw new Error(t('gemini.error.noItems'));
   }
 
   const compactItems = items.map((i) => ({
@@ -116,32 +104,9 @@ export async function suggestSorting({ apiKey, model, items, promptText }) {
     tags: i.tags
   }));
 
-  const userGoal = (promptText || '').trim() ||
-    'Schlage eine sinnvolle, musikalisch stimmige Gruppierung für mein physisches Plattenregal vor (z. B. nach Stimmung, Klangwelt oder Epochen).';
+  const userGoal = (promptText || '').trim() || t('gemini.prompt.defaultGoal');
 
-  const prompt = `Du bist ein Musik-Kurator und Regal-Architekt.
-Aufgabe: Erstelle eine Sortierung/Gruppierung für alle unten aufgelisteten Medien.
-Wunsch des Nutzers: "${userGoal}"
-
-Regeln:
-1. Jede Medium-ID aus der Liste muss genau EINMAL in genau einer Gruppe vorkommen.
-2. Erfinde keine IDs und lasse keine ID weg.
-3. Sortiere die IDs auch innerhalb jeder Gruppe sinnvoll.
-4. Antworte ausschließlich mit diesem JSON-Schema:
-{
-  "name": "Kurzer prägnanter Name der Sortierung (max. 35 Zeichen)",
-  "description": "1 Satz Beschreibung der Sortierlogik",
-  "groups": [
-    {
-      "title": "Gruppen- bzw. Fachname",
-      "rationale": "Kurze Begründung (max. 1 Satz)",
-      "itemIds": ["id-1", "id-2"]
-    }
-  ]
-}
-
-Medien-Katalog:
-${JSON.stringify(compactItems)}`;
+  const prompt = t('gemini.prompt.sorting', { goal: userGoal, items: JSON.stringify(compactItems) });
 
   const result = await callGemini({
     apiKey,
@@ -165,7 +130,7 @@ ${JSON.stringify(compactItems)}`;
     if (ids.length > 0) {
       cleanGroups.push({
         id: `ai-g-${cleanGroups.length + 1}`,
-        title: String(g.title || `Gruppe ${cleanGroups.length + 1}`).trim(),
+        title: String(g.title || t('ai.defaultGroupTitle', { n: cleanGroups.length + 1 })).trim(),
         rationale: String(g.rationale || '').trim(),
         itemIds: ids
       });
@@ -177,14 +142,14 @@ ${JSON.stringify(compactItems)}`;
   if (missing.length > 0) {
     cleanGroups.push({
       id: `ai-g-rest`,
-      title: 'Weitere Medien',
-      rationale: 'Automatisch ergänzt',
+      title: t('ai.restGroup.title'),
+      rationale: t('ai.restGroup.rationale'),
       itemIds: missing
     });
   }
 
   return {
-    name: String(result.name || 'KI-Sortierung').trim().slice(0, 45),
+    name: String(result.name || t('ai.defaultName')).trim().slice(0, 45),
     description: String(result.description || '').trim(),
     prompt: userGoal,
     groups: cleanGroups
@@ -195,7 +160,7 @@ export async function testGeminiConnection({ apiKey, model }) {
   const res = await callGemini({
     apiKey,
     model,
-    parts: [{ text: 'Antworte mit {"ok": true}' }]
+    parts: [{ text: t('gemini.prompt.test') }]
   });
   return Boolean(res && res.ok);
 }
