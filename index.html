@@ -21,14 +21,14 @@
         <img src="./icons/icon.svg" alt="" class="brand-icon" width="32" height="32" />
         <div>
           <h1 class="brand-title">Plattenregal</h1>
-          <span class="brand-sub" id="catalog-stats" data-i18n="header.statsInitial">0 Medien</span>
+          <span class="brand-sub" id="catalog-stats">0 Medien</span>
         </div>
       </div>
 
       <div class="header-actions">
         <button type="button" id="btn-sync-status" class="sync-pill sync-local" title="Synchronisierungsstatus" data-i18n-title="sync.badgeTitle">
           <span class="sync-dot"></span>
-          <span id="sync-status-label" data-i18n="sync.local">Lokal</span>
+          <span id="sync-status-label">Lokal</span>
         </button>
         <button type="button" id="btn-add-media" class="btn btn-primary">
           <span aria-hidden="true">+</span> <span data-i18n="header.addMedia">Medium</span>
@@ -68,7 +68,7 @@
           <button type="button" class="chip" data-format="Sonstiges" data-i18n="format.other">Sonstiges</button>
         </div>
         <select id="genre-filter" class="select select-sm" aria-label="Nach Genre filtern" data-i18n-aria-label="filter.genreLabel">
-          <option value="all" data-i18n="filter.allGenres">Alle Genres</option>
+          <option value="all">Alle Genres</option>
         </select>
         <div class="view-toggle" role="group" aria-label="Ansicht wechseln" data-i18n-aria-label="view.label">
           <button type="button" id="btn-view-grid" class="btn btn-sm active" title="Kachelansicht" data-i18n-title="view.grid">▦</button>
@@ -85,7 +85,7 @@
   <dialog id="media-modal" class="modal modal-lg">
     <form id="media-form" method="dialog" class="modal-card">
       <div class="modal-header">
-        <h2 id="media-modal-title" data-i18n="media.titleNew">Neues Medium hinzufügen</h2>
+        <h2 id="media-modal-title">Neues Medium hinzufügen</h2>
         <button type="button" class="btn btn-icon modal-close" data-close-modal="media-modal" aria-label="Schließen" data-i18n-aria-label="common.close">✕</button>
       </div>
 
@@ -93,7 +93,7 @@
         <!-- Left column: Photo & Cover -->
         <div class="cover-column">
           <div class="cover-preview-box" id="media-cover-preview">
-            <div class="cover-placeholder" data-i18n="media.noCover">Kein Cover</div>
+            <div class="cover-placeholder">Kein Cover</div>
           </div>
 
           <div class="cover-buttons">
@@ -260,7 +260,7 @@
 
       <div class="modal-body">
         <form id="custom-sort-form" class="card-inset">
-          <h3 id="sort-form-heading" data-i18n="sortManager.newHeading">Neue Regel-Sortierung erstellen</h3>
+          <h3 id="sort-form-heading">Neue Regel-Sortierung erstellen</h3>
           <input type="hidden" id="sort-edit-id" />
 
           <div class="form-row">
@@ -410,7 +410,7 @@
           </label>
 
           <div class="form-actions-inline">
-            <button type="button" id="btn-gdrive-connect" class="btn btn-primary btn-sm" data-i18n="settings.drive.connect">Mit Google verbinden</button>
+            <button type="button" id="btn-gdrive-connect" class="btn btn-primary btn-sm">Mit Google verbinden</button>
             <button type="button" id="btn-gdrive-sync-now" class="btn btn-secondary btn-sm" hidden data-i18n="settings.drive.syncNow">Jetzt synchronisieren</button>
             <button type="button" id="btn-gdrive-disconnect" class="btn btn-ghost btn-sm" hidden data-i18n="settings.drive.disconnect">Trennen</button>
           </div>
@@ -491,7 +491,7 @@
         <h2 id="conflict-title" data-i18n="conflict.title">Synchronisations-Konflikt</h2>
       </div>
       <div class="modal-body">
-        <p id="conflict-reason" data-i18n-html="conflict.remoteChanged.html">Die Datei <code>catalog.json</code> auf Google Drive wurde seit dem letzten Abgleich auf einem anderen Gerät verändert.</p>
+        <p id="conflict-reason">Die Datei <code>catalog.json</code> auf Google Drive wurde seit dem letzten Abgleich auf einem anderen Gerät verändert.</p>
         <div id="conflict-summary" class="card-inset"></div>
         <p class="hint-text" data-i18n="conflict.question">Wie möchtest du fortfahren?</p>
       </div>

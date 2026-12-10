@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import de from '../js/i18n/de.js';
+import { t, tHtml } from '../js/i18n/i18n.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CATALOG_FILES = new Set(['js/i18n/de.js']);
@@ -34,6 +35,19 @@ const HTML_TEXT_ALLOWED = new Set([
   'Plattenregal', // brand name
   // Record grading (stored values of the condition field)
   'M (Mint)', 'NM (Near Mint)', 'VG+ (Very Good+)', 'VG (Very Good)', 'G (Good)'
+]);
+// Nodes whose content JavaScript renders before they are seen, and again after
+// applyTranslations(): they carry no data-i18n key, and their inline German content must equal
+// what the code renders first (CLAUDE.md, "UI strings").
+const JS_OWNED = new Map([
+  ['catalog-stats', () => t('count.media', { count: 0 })], // renderCatalog()
+  ['sync-status-label', () => t('sync.local')], // setSyncIndicator()
+  ['media-modal-title', () => t('media.titleNew')], // media editor open()
+  ['media-cover-preview', () => `<div class="cover-placeholder">${t('media.noCover')}</div>`], // renderPreview()
+  ['sort-form-heading', () => t('sortManager.newHeading')], // sort manager resetForm()
+  ['genre-filter', () => `<option value="all">${t('filter.allGenres')}</option>`], // renderGenreFilterOptions()
+  ['btn-gdrive-connect', () => t('settings.drive.connect')], // settings refreshView()
+  ['conflict-reason', () => tHtml('conflict.remoteChanged.html')] // renderConflictTexts()
 ]);
 const HTML_ATTR_ALLOWED = new Set([
   '123456789-xxxx.apps.googleusercontent.com', // example Client ID
@@ -333,7 +347,7 @@ function scanHtml(html) {
   while ((m = tagRe.exec(html))) {
     const text = html.slice(last, m.index);
     last = tagRe.lastIndex;
-    const translated = stack.some((e) => e.attrs.has('data-i18n') || e.attrs.has('data-i18n-html'));
+    const translated = stack.some((e) => e.attrs.has('data-i18n') || e.attrs.has('data-i18n-html') || JS_OWNED.has(e.attrs.get('id')));
     const inScript = stack.some((e) => e.tag === 'script' || e.tag === 'style');
     if (!translated && !inScript && LETTER.test(text)) looseText.push(normalize(decode(text)).trim());
     if (m[0].startsWith('<!')) continue;
@@ -380,6 +394,23 @@ test('index.html: the inline German text equals the catalog value of its key', (
     }
   }
   assert.ok(checked > 150, `checked ${checked} texts`);
+  assert.deepEqual(problems, []);
+});
+
+test('index.html: content rendered by the code carries no key and starts as the code renders it', () => {
+  const { elements } = scanHtml(read('index.html'));
+  const problems = [];
+  for (const [id, expected] of JS_OWNED) {
+    const el = elements.find((e) => e.attrs.get('id') === id);
+    if (!el) {
+      problems.push(`#${id} not found`);
+      continue;
+    }
+    const keyed = [el, ...elements.filter((e) => e.innerStart > el.innerStart && e.innerStart < el.innerStart + el.inner.length)]
+      .some((e) => e.attrs.has('data-i18n') || e.attrs.has('data-i18n-html'));
+    if (keyed) problems.push(`#${id} has its content keyed (data-i18n / data-i18n-html)`);
+    if (normalize(el.inner) !== expected()) problems.push(`#${id}: ${JSON.stringify(normalize(el.inner))} != ${JSON.stringify(expected())}`);
+  }
   assert.deepEqual(problems, []);
 });
 

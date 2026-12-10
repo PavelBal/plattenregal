@@ -8,7 +8,6 @@ export default {
   'app.description': 'Persönlicher Musik-Katalog für CDs und Schallplatten mit Foto-Erkennung, KI-Sortierung und Google-Drive-Sync.',
 
   // --- Header ---
-  'header.statsInitial': '0 Medien',
   'header.stats': '{count} Medien ({vinyl} Vinyl · {cd} CD)',
   'header.addMedia': 'Medium',
   'header.settingsTitle': 'Einstellungen & Google Drive',
