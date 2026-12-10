@@ -258,7 +258,8 @@ async function readCachedCover(itemId) {
 
 // Downloads the item's current photo (one download per photo version). It is cached and shown
 // only while the catalog still has that photo and the editor is not saving another; otherwise
-// it is dropped. Returns the object URL or null.
+// it is dropped. Without a usable Cache API it is shown from memory only. Returns the object URL
+// or null.
 function downloadCurrentCover(item) {
   const version = item.coverUpdatedAt ?? null;
   const key = `${item.coverDriveFileId}|${version}`;
@@ -274,8 +275,9 @@ function downloadCurrentCover(item) {
   entry.promise = (async () => {
     try {
       const blob = await driveAdapter.downloadCover(item.coverDriveFileId);
-      const saved = await localStore.saveCoverBlob(item.id, blob, version, { guard: stillWanted });
-      if (!saved || !stillWanted()) return null;
+      const result = await localStore.saveCoverBlob(item.id, blob, version, { guard: stillWanted });
+      // 'refused': no longer wanted. 'unavailable' (no or failing Cache API): shown from memory only.
+      if (result === 'refused' || !stillWanted()) return null;
       return setCoverUrl(item.id, blob, version);
     } catch (err) {
       if (err.message === 'AUTH_EXPIRED') {
@@ -967,8 +969,10 @@ const mediaModal = setupMediaModal({
       // Handle local photo storage. A new cover version tells other devices to drop their copy.
       if (pendingPhotoBlob) {
         item.coverUpdatedAt = new Date().toISOString();
-        await localStore.saveCoverBlob(item.id, pendingPhotoBlob, item.coverUpdatedAt);
+        const cached = await localStore.saveCoverBlob(item.id, pendingPhotoBlob, item.coverUpdatedAt);
         forgetCoverUrl(item.id);
+        // Without a usable Cache API the photo is shown from memory for this session.
+        if (cached !== 'saved') setCoverUrl(item.id, pendingPhotoBlob, item.coverUpdatedAt);
         // Drop the old Drive file ID until the new photo is actually uploaded; otherwise an
         // offline save would keep pointing at the stale Drive photo and never re-upload it.
         // uploadMissingLocalCovers() later finds the existing <id>.jpg by name and overwrites it.
