@@ -2887,6 +2887,30 @@ try:
             up = pushed_item(d, 'l0') or {}
             check((up.get('coverDriveFileId'), up.get('coverUpdatedAt')) == ('cover-file-1', mine), f'pushed with the new version ({up})')
 
+        with scenario('134. the editor keeps a Drive ID that was set while it was open (intent, not IDs)'):
+            local = cover_catalog(U0, [item(0, 'l'), item(1, 'l')])
+            d = FakeDrive(remote=local, modified=M0, hold={'cover': [2]})
+            d.cover_upload_errors.append(503)  # the editor's own upload fails: the photo is only in memory
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: local}, init=NO_CACHE_API)
+            set_photo_and_save(pg, 'l0')
+            check(wait_toast(pg, SESSION_ONLY), 'session-only photo')
+            check(wait_py(pg, lambda: len(d.held) == 1, timeout=6), "the save's automatic push uploads it (held)")
+            pg.click('.media-card[data-item-id="l0"]')
+            wait_js(pg, "document.getElementById('media-modal').open")
+            d.release()  # the Drive ID is set while the editor is open
+            check(wait_py(pg, lambda: len(d.uploaded) == 1), 'pushed with the Drive ID')
+            check((pushed_item(d, 'l0') or {}).get('coverDriveFileId') == 'cover-file-1', 'Drive ID on Drive')
+            pg.fill('#field-notes', 'edited after the upload')
+            pg.click('#btn-save-media')
+            wait_js(pg, "!document.getElementById('media-modal').open")
+            it = local_item(pg, 'l0') or {}
+            check((it.get('coverDriveFileId'), it.get('hasLocalCover'), it.get('notes')) == ('cover-file-1', True, 'edited after the upload'),
+                  f'the notes change keeps the Drive ID ({it.get("coverDriveFileId")})')
+            check(wait_py(pg, lambda: len(d.uploaded) == 2, timeout=6), 'the notes change is pushed')
+            up = pushed_item(d, 'l0') or {}
+            check((up.get('coverDriveFileId'), up.get('notes')) == ('cover-file-1', 'edited after the upload'), f'with the Drive ID ({up})')
+            check(len(d.cover_ok_bodies) == 1, 'the photo is not uploaded again')
+
         b.close()
 except Exception as exc:
     failures.append(f'exception: {exc}')

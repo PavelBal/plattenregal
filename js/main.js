@@ -1168,12 +1168,24 @@ const mediaModal = setupMediaModal({
   getState: () => ({ catalog: state.catalog, settings: state.settings }),
   resolveCoverUrl,
   notify,
-  onSaveItem: async ({ item, isNew, targetShelfSectionId, pendingPhotoBlob, previousDriveCoverId, removedCover }) => {
-    // Only a real change of the own photo gets a new version: a new photo, or an own photo
-    // removed or replaced by an official cover (removedCover is also set when an item keeps its
-    // official cover).
+  // coverIntent: 'keep' | 'photo' (pendingPhotoBlob) | 'remove' | 'official' (what the edit did to
+  // the cover). The editor sends intent, not IDs.
+  onSaveItem: async ({ item, isNew, targetShelfSectionId, pendingPhotoBlob, coverIntent = 'keep' }) => {
     const before = isNew ? null : currentItem(item.id);
-    const photoRemoved = !pendingPhotoBlob && Boolean(removedCover) && Boolean(before) && hasOwnCover(before);
+    // The cover fields the editor does not send come from the catalog item as it is now: a sync
+    // may have uploaded the photo and set its Drive ID while the editor was open.
+    if (before) {
+      item.coverUpdatedAt = before.coverUpdatedAt ?? null; // a photo change below stamps a new one
+      if (coverIntent === 'keep') {
+        item.coverUrl = before.coverUrl;
+        item.coverDriveFileId = before.coverDriveFileId;
+        item.hasLocalCover = before.hasLocalCover;
+      }
+    }
+    const previousDriveCoverId = before?.coverDriveFileId || null;
+    // Only a real change of the own photo gets a new version: a new photo, or an own photo
+    // removed or replaced by an official cover.
+    const photoRemoved = (coverIntent === 'remove' || coverIntent === 'official') && Boolean(before) && hasOwnCover(before);
     const coverChanged = Boolean(pendingPhotoBlob) || photoRemoved;
     // Downloads and the prune leave this item's cache entry alone until the catalog holds the new state.
     if (coverChanged) coverWritesInFlight.add(item.id);
