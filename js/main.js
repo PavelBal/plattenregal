@@ -121,6 +121,10 @@ const modalObserver = new MutationObserver((records) => {
 });
 modalObserver.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['open'] });
 
+// Warnings ask for an action, so they stay twice as long.
+const TOAST_MS = 4200;
+const WARNING_TOAST_MS = 8400;
+
 function notify(message, type = 'info') {
   // A dialog opened or closed in this task is not reported to the observer yet.
   trackModals(modalObserver.takeRecords());
@@ -130,7 +134,7 @@ function notify(message, type = 'info') {
   el.className = `toast toast-${type}`;
   el.textContent = message;
   container.appendChild(el);
-  setTimeout(() => el.remove(), 4200);
+  setTimeout(() => el.remove(), type === 'warning' ? WARNING_TOAST_MS : TOAST_MS);
 }
 
 // --- Sync Status Indicator ---
