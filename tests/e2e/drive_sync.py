@@ -719,6 +719,26 @@ DECODE_GATE = """
 HOLD_DECODES = "() => { window.__decodeGate = new Promise((r) => { window.__openDecodes = r; }); }"
 OPEN_DECODES = "() => { window.__openDecodes(); window.__decodeGate = null; }"
 
+# Delays the answer of Cache.match() calls made while window.__matchGate is a pending promise:
+# each reads the entry at call time (a cache read that started then) and answers when the gate
+# opens. window.__heldMatches counts them. Calls after STOP_HOLDING_MATCHES are not held.
+MATCH_GATE = """
+(() => {
+  const real = Cache.prototype.match;
+  window.__heldMatches = 0;
+  Cache.prototype.match = function (...args) {
+    const gate = window.__matchGate;
+    const result = real.apply(this, args);
+    if (!gate) return result;
+    window.__heldMatches++;
+    return gate.then(() => result);
+  };
+})();
+"""
+HOLD_MATCHES = "() => { window.__matchGate = new Promise((r) => { window.__openMatches = r; }); }"
+STOP_HOLDING_MATCHES = "() => { window.__matchGate = null; }"
+OPEN_MATCHES = "() => { window.__openMatches(); }"
+
 # Makes the next window.__failCatalogWrites writes of the stored catalog fail (storage full).
 FAIL_CATALOG_WRITES = """
 (() => {
@@ -3134,6 +3154,68 @@ try:
             check((it.get('coverDriveFileId'), it.get('hasLocalCover'), it.get('coverUpdatedAt'), it.get('notes')) ==
                   ('cov-l0', True, CV1, 'after a failed photo'), f'cover unchanged, notes saved ({it})')
             check(not d.kinds('cover') and not d.kinds('cover-delete'), f'no photo upload or delete ({d.log})')
+
+        with scenario('141. an older cached copy never replaces a newer shown one whose cache write failed (Q36)'):
+            local = cover_catalog(U0, [own_photo(0, 'l', 'cov-l0', CV1), item(1, 'l')])
+            d = FakeDrive(remote=local, modified=M0, covers={'cov-l0': photo('v1-jpeg')})
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: MANUAL, TOKEN_KEY: valid_token(), CATALOG_KEY: local},
+                                covers={'l0': ('v1-jpeg', CV1)}, init=FAILING_CACHE_PUT)
+            check(wait_shown(pg, 'l0', 'v1-jpeg'), 'V1 shown from the cache')
+            pg.evaluate("() => { window.__failCachePut = true; }")
+            d.push_from_other_device(cover_catalog(U1, [own_photo(0, 'l', 'cov-l0', CV2, notes='x'), item(1, 'l')]), M1)
+            d.covers['cov-l0'] = photo('v2-jpeg')
+            pg.click('#btn-sync-status')
+            check(wait_toast(pg, pull_toast(2)), f'V2 pulled ({toasts(pg)})')
+            check(wait_shown(pg, 'l0', 'v2-jpeg'), f'V2 downloaded and shown from memory ({shown_cover(pg, "l0")})')
+            check(cached_cover(pg, 'l0') == {'text': 'v1-jpeg', 'version': CV1}, f'the cache still holds V1 ({cached_cover(pg, "l0")})')
+            d.push_from_other_device(cover_catalog(U3, [own_photo(0, 'l', 'cov-l0', U3, notes='y'), item(1, 'l')]), M2)
+            d.covers['cov-l0'] = photo('v3-jpeg')
+            d.cover_status = 503  # V3 cannot be downloaded yet
+            pg.click('#btn-sync-status')
+            check(wait_py(pg, lambda: (local_item(pg, 'l0') or {}).get('coverUpdatedAt') == U3), 'V3 pulled')
+            check(wait_py(pg, lambda: len(d.kinds('cover-download')) >= 2), 'V3 download tried')
+            quiet(pg)
+            check(shown_cover(pg, 'l0') == 'v2-jpeg', f'V2 stays visible, not the older V1 from the cache ({shown_cover(pg, "l0")})')
+            pg.fill('#search-input', 'L')
+            pg.fill('#search-input', '')
+            quiet(pg)
+            check(shown_cover(pg, 'l0') == 'v2-jpeg', f'also after more renders ({shown_cover(pg, "l0")})')
+            d.cover_status = 200
+            pg.click('#btn-sync-status')
+            check(wait_shown(pg, 'l0', 'v3-jpeg'), f'the next sync replaces it with V3 ({shown_cover(pg, "l0")})')
+
+        with scenario('142. a cache read that started before the editor saved a photo does not replace it'):
+            new_photo = 'image without a fixture name'  # the picked PNG, compressed to a JPEG
+            # The card's first cache read starts at startup and answers only while the editor saves:
+            # V1 is current for the catalog item until the save ends.
+            local = cover_catalog(U0, [own_photo(0, 'l', 'cov-l0', CV1), item(1, 'l')])
+            d = FakeDrive(remote=local, modified=M0, covers={'cov-l0': photo('v1-jpeg')}, hold={'cover': 1})
+            held_from_start = MATCH_GATE + "window.__matchGate = new Promise((r) => { window.__openMatches = r; });"
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: MANUAL, TOKEN_KEY: valid_token(), CATALOG_KEY: local},
+                                covers={'l0': ('v1-jpeg', CV1)}, init=FAILING_CACHE_PUT + held_from_start)
+            check(wait_py(pg, lambda: pg.evaluate('window.__heldMatches') > 0), "the card's read of V1 is held")
+            pg.evaluate(STOP_HOLDING_MATCHES)
+            # The new photo is neither stored here (put fails) nor on Drive (503): it lives in memory only.
+            pg.evaluate("() => { window.__failCachePut = true; }")
+            d.cover_upload_errors.append(503)
+            set_photo_and_save(pg, 'l0')
+            check(wait_py(pg, lambda: len(d.held) == 1), "the editor's photo upload is held (save in progress)")
+            pg.evaluate(OPEN_MATCHES)  # the card's read answers with V1 while the save runs
+            check(wait_shown(pg, 'l0', new_photo), f'the late read does not bring V1 back ({shown_cover(pg, "l0")})')
+            d.release()
+            wait_js(pg, "!document.getElementById('media-modal').open")
+            check(wait_toast(pg, SESSION_ONLY), f'session-only photo ({toasts(pg)})')
+            check(wait_shown(pg, 'l0', new_photo), f'after the save the card shows the new photo ({shown_cover(pg, "l0")})')
+            pg.click('.media-card[data-item-id="l0"]')
+            wait_js(pg, "document.getElementById('media-modal').open")
+            preview = """async () => {
+              const img = document.querySelector('#media-cover-preview img');
+              if (!img) return null;
+              if (!(await img.decode().then(() => true, () => false))) return 'broken image';
+              const name = """ + FIXTURE_NAME_JS + """;
+              return name(await (await fetch(img.getAttribute('src'))).text());
+            }"""
+            check(wait_py(pg, lambda: pg.evaluate(preview) == new_photo), f'and so does the editor ({pg.evaluate(preview)})')
 
         b.close()
 except Exception as exc:

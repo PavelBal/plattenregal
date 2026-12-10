@@ -271,6 +271,7 @@ function refreshSyncBadge() {
 // X-Cover-Version) is current while its version equals the item's coverUpdatedAt, or when it is
 // this device's own pending photo (isOwnPendingCopy). An outdated copy stays visible (Q36) while
 // the current photo downloads; the download replaces the cache entry and the shown images. A
+// cache read replaces a shown copy only with a usable one, never while the editor saves a photo. A
 // failed download is retried by the next sync that reaches Drive, not by renders. Reads never
 // delete cache entries: only the prune after a pull and the editor do.
 function forgetCoverUrl(itemId) {
@@ -340,14 +341,22 @@ function needsCoverDownload(item, copy, { retryFailed = false } = {}) {
     !isCopyUsable(item, copy) && (retryFailed || !coverDownloadFailures.has(coverDownloadKey(item)));
 }
 
-// Reads the item's Cache API copy into an object URL, unless the shown one is the same version or
-// current (parallel reads of one photo then register it once).
+// Reads the item's Cache API copy into an object URL. Without a shown copy it is installed even
+// when outdated (the Q36 fallback while the current photo downloads). A shown copy is replaced
+// only by a usable cached one, and only when the shown one is not usable: an outdated disk copy
+// (e.g. after a download whose cache write failed) never replaces a shown photo, and parallel
+// reads of one photo register it once.
 async function readCachedCover(itemId) {
   const cached = await localStore.getCoverBlob(itemId);
   if (!cached) return;
+  // Checked when the read completes: a read that started before the editor saved a new photo
+  // must not replace it (the catalog still has the old version until the save ends).
+  if (coverWritesInFlight.has(itemId)) return;
   const shown = coverObjectUrls.get(itemId);
-  const item = currentItem(itemId);
-  if (shown && (shown.version === cached.version || (item && isCoverCurrent(item, shown.version)))) return;
+  if (shown) {
+    const item = currentItem(itemId);
+    if (!item || shown.version === cached.version || isCopyUsable(item, shown) || !isCopyUsable(item, cached)) return;
+  }
   setCoverUrl(itemId, cached.blob, cached.version);
 }
 
