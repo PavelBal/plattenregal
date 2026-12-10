@@ -133,8 +133,20 @@ export function renderCatalog({
     const item = catalog.items.find((i) => i.id === id);
     if (!item) return;
     const src = await resolveCoverUrl(item);
-    if (src && holder.isConnected) {
-      holder.innerHTML = `<img src="${escapeHtml(src)}" alt="${escapeHtml(item.artist)} – ${escapeHtml(item.title)}" loading="lazy" />`;
+    if (src && holder.isConnected) holder.innerHTML = coverImageHtml(item, src);
+  });
+}
+
+function coverImageHtml(item, src) {
+  return `<img src="${escapeHtml(src)}" alt="${escapeHtml(item.artist)} – ${escapeHtml(item.title)}" loading="lazy" />`;
+}
+
+// Shows an own photo that arrived after the render (a retried download) in the item's cover slots
+// that still show the fallback. Slots with an image are switched by the caller.
+export function fillEmptyCoverSlots(item, src) {
+  document.querySelectorAll('#catalog-root [data-cover-item]').forEach((holder) => {
+    if (holder.dataset.coverItem === item.id && !holder.querySelector('img')) {
+      holder.innerHTML = coverImageHtml(item, src);
     }
   });
 }
