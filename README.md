@@ -3,7 +3,7 @@
 Eine leichtgewichtige, serverlose **Progressive Web App (PWA)** zum Katalogisieren von Schallplatten, CDs und Kassetten auf Smartphone, Tablet und PC.
 
 - **Foto-Erkennung (Auto-Fill):** Cover, Label oder Barcode fotografieren → Gemini liest Interpret, Album, Format, Jahr, Genre und Label automatisch aus.
-- **Cover-Management:** Entweder eigenes komprimiertes Foto nutzen (wird privat in Google Drive unter `/Plattenregal/covers/` gespeichert) oder per Klick ein offizielles Cover (iTunes / Cover Art Archive) übernehmen. Ersetzt oder entfernt ein anderes Gerät ein eigenes Foto, übernimmt dieses Gerät das beim nächsten Abgleich; bis das neue Foto geladen ist, bleibt das alte sichtbar.
+- **Cover-Management:** Entweder eigenes komprimiertes Foto nutzen (wird privat in Google Drive unter `/Plattenregal/covers/` gespeichert) oder per Klick ein offizielles Cover (iTunes / Cover Art Archive) übernehmen. Ersetzt oder entfernt ein anderes Gerät ein eigenes Foto, übernimmt dieses Gerät das beim nächsten Abgleich; bis das neue Foto geladen ist, bleibt das alte sichtbar. „Drive-Version übernehmen“ verwirft mit den übrigen Änderungen dieses Geräts auch dessen noch nicht hochgeladene Fotos.
 - **Gespeicherte Sortierungen & „Mein Regal“:**
   - **Mein Regal:** Bildet deine exakte physische Fächer- und Reihenfolge ab (Drag & Drop am PC, Pfeil-Buttons & Fach-Dropdown mobil).
   - **Regel-Sortierungen:** Eigene Sortierkriterien (Gruppierung + bis zu 3 Sortierstufen) anlegen, speichern und umschalten.
