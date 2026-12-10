@@ -426,9 +426,14 @@ function renderAll() {
 }
 
 // --- Persistence & Google Drive Sync ---
-function persistCatalog({ triggerSync = true } = {}) {
+// A local catalog change: new updatedAt and revision (the sync then sees the catalog as edited).
+function stampCatalogEdit() {
   state.catalog.updatedAt = new Date().toISOString();
   state.catalog.revision = (state.catalog.revision || 0) + 1;
+}
+
+function persistCatalog({ triggerSync = true } = {}) {
+  stampCatalogEdit();
   localStore.saveCatalog(state.catalog);
 
   if (!driveAdapter.isConnected()) {
@@ -502,7 +507,12 @@ function handleDriveError(err, { silent = false } = {}) {
 // A missing connection or a missed deadline ends the sync pass (the remaining photos go with
 // the next sync), as does an abort; other errors skip the photo. Photos uploaded so far are kept,
 // unless the epoch changed (Rule 1: old-epoch work writes nothing).
-async function uploadMissingLocalCovers(epoch = syncEpoch) {
+// asEdit: the pass leaves the catalog unchanged otherwise (no-op, adopted baseline, pull). A Drive
+// ID set here then makes the catalog a real local edit (stampCatalogEdit(), no debounced sync),
+// so the sync decides again and pushes it the normal way, and a failed push leaves it dirty for
+// the next sync. Without asEdit the caller pushes the catalog right after this. Returns whether a
+// Drive ID was set.
+async function uploadMissingLocalCovers(epoch = syncEpoch, { asEdit = false } = {}) {
   if (!driveAdapter.isConnected()) return false;
   let changed = false;
   try {
@@ -519,14 +529,20 @@ async function uploadMissingLocalCovers(epoch = syncEpoch) {
         changed = true;
       } catch (err) {
         if (isNetworkError(err) || err?.code === 'ABORTED') throw err;
-        // A 404 may mean the cached covers folder is gone (deleted or trashed): forget it, so the
-        // next pass looks it up by name or creates it.
-        if (err?.status === 404 && state.settings.driveCoversFolderId) updateSettings({ driveCoversFolderId: null });
         console.warn('Eigenfoto konnte nicht auf Drive hochgeladen werden:', err);
+        if (err?.status === 404) {
+          // The cached covers folder may be gone (deleted or trashed): forget it and stop this
+          // pass, so the next one looks it up once (no duplicate folders from several lookups).
+          if (state.settings.driveCoversFolderId) updateSettings({ driveCoversFolderId: null });
+          break;
+        }
       }
     }
   } finally {
-    if (changed && epoch === syncEpoch) localStore.saveCatalog(state.catalog);
+    if (changed && epoch === syncEpoch) {
+      if (asEdit) stampCatalogEdit();
+      localStore.saveCatalog(state.catalog);
+    }
   }
   return changed;
 }
@@ -541,33 +557,28 @@ async function uploadableCoverBlob(item) {
   return inMemory && inMemory.version === (item.coverUpdatedAt ?? null) ? inMemory.blob : null;
 }
 
-async function hasUploadablePendingCover() {
-  for (const item of state.catalog.items) {
-    if (isCoverPending(item) && (await uploadableCoverBlob(item))) return true;
-  }
-  return false;
-}
-
-// A sync pass that leaves the catalog as it is (no-op, adopted baseline, pull) still uploads this
-// device's pending photos that an earlier pass skipped (e.g. a Drive error) and pushes their Drive
-// IDs through the normal push. Returns 'none' (nothing uploaded, nothing pushed), 'ok', 'retry'
-// or null (error or conflict, reported by pushToDrive()).
-async function pushPendingCovers({ silent, expectedRemoteModifiedTime, decisionStamp }) {
-  if (!(await hasUploadablePendingCover())) return 'none';
-  return pushToDrive({ silent, expectedRemoteModifiedTime, decisionStamp, onlyWithNewCovers: true });
-}
-
 const SESSION_ONLY_WARNING =
   'Foto ist nur für diese Sitzung gespeichert und noch nicht auf Google Drive – vor dem Neuladen online synchronisieren.';
 
-// Q38: shows the warning while a photo kept only in memory is still not on Drive. Returns true
-// when shown (it then replaces a success toast).
-function warnIfSessionOnlyCovers() {
+const SESSION_ONLY_REPEAT_MS = 3000;
+let lastSessionOnlyWarningAt = 0;
+
+function showSessionOnlyWarning() {
+  lastSessionOnlyWarningAt = Date.now();
+  notify(SESSION_ONLY_WARNING, 'warning');
+}
+
+// Q38: shows the warning while a photo kept only in memory is still not on Drive after a pass.
+// Returns true when such a photo is left (the warning then replaces a success toast). An
+// automatic pass right after the save's own warning (the debounced sync) does not repeat it.
+function warnIfSessionOnlyCovers({ automatic = false } = {}) {
   const left = [...sessionOnlyCovers].some(([itemId, entry]) => {
     const item = currentItem(itemId);
     return item && isCoverPending(item) && (item.coverUpdatedAt ?? null) === entry.version;
   });
-  if (left) notify(SESSION_ONLY_WARNING, 'warning');
+  if (left && !(automatic && Date.now() - lastSessionOnlyWarningAt < SESSION_ONLY_REPEAT_MS)) {
+    showSessionOnlyWarning();
+  }
   return left;
 }
 
@@ -599,16 +610,14 @@ function recordBaseline(remoteModifiedTime, localUpdatedAt) {
 // decisionStamp: the local updatedAt the caller decided on; a newer one returns 'retry'.
 // Returns 'ok' (uploaded), 'retry' (catalog changed since the decision, nothing uploaded) or
 // null (conflict, error, or a new epoch).
-// onlyWithNewCovers: push only if a pending photo got its Drive ID ('none' otherwise).
-async function pushToDrive({ silent = false, expectedRemoteModifiedTime, decisionStamp, onlyWithNewCovers = false } = {}) {
+async function pushToDrive({ silent = false, expectedRemoteModifiedTime, decisionStamp } = {}) {
   const epoch = syncEpoch;
   setSyncIndicator('busy', 'Synchronisiere…');
   try {
-    const coversUploaded = await uploadMissingLocalCovers(epoch);
+    await uploadMissingLocalCovers(epoch);
     // After "Trennen", an account switch or a clear the token, settings and catalog belong to
     // another epoch: this push must not write the catalog there.
     if (epoch !== syncEpoch) return null;
-    if (onlyWithNewCovers && !coversUploaded) return 'none';
     // Snapshot: an edit made during the upload keeps the catalog dirty for the next sync.
     const snapshot = JSON.parse(JSON.stringify(state.catalog));
     if (decisionStamp !== undefined && snapshot.updatedAt !== decisionStamp) return 'retry';
@@ -686,7 +695,8 @@ function reportPulled() {
 
 function reportPushed({ created = false, toast = true } = {}) {
   setSyncIndicator('ok', 'Synchronisiert');
-  if (warnIfSessionOnlyCovers()) return; // a photo is still only in memory: no plain success
+  // A photo is still only in memory: the warning instead of a plain success.
+  if (warnIfSessionOnlyCovers({ automatic: !toast })) return;
   if (created) {
     notify('Ordner /Plattenregal/catalog.json auf Google Drive angelegt.', 'success');
   } else if (toast) {
@@ -811,35 +821,21 @@ async function runSync({ interactive, pass }) {
         if (state.catalog.updatedAt !== localStamp) return 'retry';
         recordBaseline(remote.modifiedTime, localStamp);
       // falls through
-      case 'noop': {
-        const covers = await pushPendingCovers({
-          silent: automatic,
-          expectedRemoteModifiedTime: remote.modifiedTime,
-          decisionStamp: localStamp
-        });
-        if (covers === 'retry') return 'retry';
-        if (covers === 'ok') reportPushed({ toast: interactive });
-        if (covers !== 'none') return undefined; // pushed, or an error/conflict already reported
+      case 'noop':
+        // Own pending photos an earlier pass could not upload: an upload makes the catalog a local
+        // edit and the next round of the loop pushes it.
+        if (await uploadMissingLocalCovers(epoch, { asEdit: true })) return stale() ? undefined : 'retry';
+        if (stale()) return undefined;
         setSyncIndicator('ok', 'Synchronisiert');
-        if (!warnIfSessionOnlyCovers() && interactive) notify('Bereits auf dem neuesten Stand.', 'success');
+        if (!warnIfSessionOnlyCovers({ automatic }) && interactive) notify('Bereits auf dem neuesten Stand.', 'success');
         return undefined;
-      }
-      case 'pull': {
+      case 'pull':
         if (!commitPull(remotePayload, basis, { interactive })) return undefined;
         reportPulled();
-        // Pending photos the pull kept (same version) that an earlier pass could not upload.
-        const covers = await pushPendingCovers({
-          silent: automatic,
-          expectedRemoteModifiedTime: remote.modifiedTime,
-          decisionStamp: state.catalog.updatedAt
-        });
-        if (covers === 'retry') return 'retry';
-        if (covers === 'ok' || covers === 'none') {
-          setSyncIndicator('ok', 'Synchronisiert');
-          warnIfSessionOnlyCovers();
-        }
+        // The same for pending photos the pull kept (same version).
+        if (await uploadMissingLocalCovers(epoch, { asEdit: true })) return stale() ? undefined : 'retry';
+        if (!stale()) warnIfSessionOnlyCovers({ automatic });
         return undefined;
-      }
       case 'conflict':
         // The dialog shows the current catalog; its basis must be that catalog.
         if (state.catalog.updatedAt !== localStamp) return 'retry';
@@ -1135,7 +1131,7 @@ const mediaModal = setupMediaModal({
     renderAll();
     notify(isNew ? 'Medium hinzugefügt.' : 'Änderungen gespeichert.', 'success');
     // Q38: neither stored on this device nor on Drive, the photo is gone after a reload.
-    if (photoCache === 'unavailable' && !item.coverDriveFileId) notify(SESSION_ONLY_WARNING, 'warning');
+    if (photoCache === 'unavailable' && !item.coverDriveFileId) showSessionOnlyWarning();
   },
   onDeleteItem: async (id) => {
     const existing = state.catalog.items.find((i) => i.id === id);

@@ -132,6 +132,7 @@ class FakeDrive:
         self.trashed = trashed
         self.file_id = 'file-1' if remote is not None else None
         self.upload_status = upload_status
+        self.upload_errors = []       # HTTP statuses for the next catalog uploads, one per attempt
         self.meta_status = meta_status
         self.hold = {k: (set(v) if isinstance(v, (list, tuple, set)) else set(range(1, v + 1)))
                      for k, v in (hold or {}).items()}
@@ -244,6 +245,9 @@ class FakeDrive:
                 if target is not None and (self.remote is None or self.trashed or target != self.file_id):
                     # Like Drive: an update of a missing, trashed or other file is not found.
                     return reply({'error': {'code': 404, 'message': 'File not found'}}, 404)
+                if self.upload_errors:  # one failing catalog upload per listed status
+                    status = self.upload_errors.pop(0)
+                    return reply({'error': {'code': status}}, status)
                 if self.upload_status != 200:
                     return reply({'error': {'code': self.upload_status}}, self.upload_status)
                 part = next(p for p in body.split('\r\n\r\n') if '"schemaVersion"' in p)
@@ -2332,15 +2336,16 @@ try:
             check(wait_toast(pg, UP_TO_DATE), 'then nothing left to do')
             check(len(d.uploaded) == 2 and len(d.cover_ok_bodies) == 1, 'no further upload')
 
-            print('132g. a cached pending photo skipped by a 404 (covers folder gone): the next sync retries it')
-            local = cover_catalog(U0, [own_photo(0, 'l', None, CV1), item(1, 'l')])
+            print('132g. cached pending photos skipped by a 404 (covers folder gone): the next sync retries them')
+            local = cover_catalog(U0, [own_photo(0, 'l', None, CV1), item(1, 'l'), own_photo(2, 'l', None, CV1)])
             d = FakeDrive(remote=local, modified=M0)
             d.cover_upload_errors.append(404)
             ctx, pg = open_page(b, d, {SETTINGS_KEY: MANUAL, TOKEN_KEY: valid_token(), CATALOG_KEY: local},
-                                covers={'l0': ('pending-jpeg', CV1)})
+                                covers={'l0': ('pending-jpeg', CV1), 'l2': ('pending-l2', CV1)})
             pg.click('#btn-sync-status')
-            check(wait_py(pg, lambda: len(d.kinds('cover')) == 1), 'the sync tries the pending photo')
+            check(wait_py(pg, lambda: len(d.kinds('cover')) == 1), 'the sync tries the first pending photo')
             check(wait_toast(pg, UP_TO_DATE), f'nothing else to do ({toasts(pg)})')
+            check(len(d.kinds('cover')) == 1, f'the 404 stops the pass: the second photo waits ({len(d.kinds("cover"))})')
             check(not d.uploaded, 'no catalog push without a new Drive ID')
             check(setting(pg, 'driveCoversFolderId') is None, 'the cached covers folder is dropped after the 404')
             lookups = len([u for k, m, u in d.log if k == 'list' and 'google-apps.folder' in u])
@@ -2349,8 +2354,10 @@ try:
             check(wait_py(pg, lambda: len(d.uploaded) == 1), 'the next sync uploads and pushes')
             check(len([u for k, m, u in d.log if k == 'list' and 'google-apps.folder' in u]) > lookups, 'covers folder looked up again')
             check(setting(pg, 'driveCoversFolderId') == 'covers-1', f'and cached ({setting(pg, "driveCoversFolderId")})')
-            check(len(d.cover_ok_bodies) == 1 and b'pending-jpeg' in d.cover_ok_bodies[0], 'the cached photo is uploaded')
-            check((pushed_item(d, 'l0') or {}).get('coverDriveFileId') == 'cover-file-1', 'pushed with its Drive ID')
+            check(len(d.cover_ok_bodies) == 2 and b'pending-jpeg' in d.cover_ok_bodies[0] and b'pending-l2' in d.cover_ok_bodies[1],
+                  'both cached photos are uploaded')
+            check((pushed_item(d, 'l0') or {}).get('coverDriveFileId') == 'cover-file-1' and
+                  (pushed_item(d, 'l2') or {}).get('coverDriveFileId') == 'cover-file-1', 'pushed with their Drive IDs')
             check(SESSION_ONLY not in toasts(pg), 'no session-only warning for a cached photo')
 
         with scenario('132h. session-only photos follow the catalog: kept when a pull or import keeps them, dropped otherwise'):
@@ -2468,6 +2475,108 @@ try:
             check(wait_py(pg, lambda: len(d.uploaded) == 1), 'pushed')
             check(len(d.cover_ok_bodies) == 1 and b'JFIF' in d.cover_ok_bodies[0], 'one upload of the new photo')
             check((pushed_item(d, 'l0') or {}).get('coverDriveFileId') == 'cover-file-1', 'pushed with its Drive ID')
+
+        with scenario('132j. a photo uploaded by an idle sync gets a new stamp: a device reconnecting after "Trennen" asks'):
+            shared = cover_catalog(U0, [own_photo(0, 'l', None, CV1), item(1, 'l')])  # l0: A's photo, not on Drive
+            d = FakeDrive(remote=shared, modified=M0)
+            ctx_b, pg_b = open_page(b, d, {SETTINGS_KEY: MANUAL, TOKEN_KEY: valid_token(), CATALOG_KEY: shared})
+            pg_b.click('#btn-open-settings')
+            pg_b.click('#btn-gdrive-disconnect')  # device B unlinks (no baseline any more)
+            pg_b.keyboard.press('Escape')
+            ctx_a, pg_a = open_page(b, d, {SETTINGS_KEY: MANUAL, TOKEN_KEY: valid_token(), CATALOG_KEY: shared},
+                                    covers={'l0': ('a-photo', CV1)})
+            pg_a.click('#btn-sync-status')  # nothing to decide; the pending photo is uploaded
+            check(wait_py(pg_a, lambda: len(d.uploaded) == 1), 'device A pushes the Drive ID')
+            check(d.remote.get('updatedAt') not in (None, U0), f'under a new stamp ({d.remote.get("updatedAt")})')
+            check((pushed_item(d, 'l0') or {}).get('coverDriveFileId') == 'cover-file-1', 'with the Drive ID')
+            pg_b.click('#btn-open-settings')
+            pg_b.click('#btn-gdrive-connect')
+            check(wait_conflict(pg_b), 'device B asks instead of adopting its own older catalog')
+            check(UP_TO_DATE not in toasts(pg_b), 'not "Bereits auf dem neuesten Stand."')
+            pg_b.click('#btn-conflict-remote')
+            check(wait_py(pg_b, lambda: (local_item(pg_b, 'l0') or {}).get('coverDriveFileId') == 'cover-file-1'),
+                  'device B takes the Drive ID')
+
+        with scenario('132k. the catalog push after an idle-sync photo upload fails: the next sync pushes the Drive ID'):
+            local = cover_catalog(U0, [own_photo(0, 'l', None, CV1), item(1, 'l')])
+            d = FakeDrive(remote=local, modified=M0)
+            d.upload_errors.append(503)
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: MANUAL, TOKEN_KEY: valid_token(), CATALOG_KEY: local},
+                                covers={'l0': ('pending-jpeg', CV1)})
+            pg.click('#btn-sync-status')
+            check(wait_label(pg, 'Sync-Fehler'), f'catalog push failed ({label(pg)})')
+            check(len(d.cover_ok_bodies) == 1 and not d.uploaded, 'photo on Drive, catalog not')
+            stamp = local_stamp(pg)
+            check((local_item(pg, 'l0') or {}).get('coverDriveFileId') == 'cover-file-1' and stamp != U0,
+                  f'the Drive ID is a local edit ({stamp})')
+            pg.click('#btn-sync-status')  # no edit
+            check(wait_py(pg, lambda: len(d.uploaded) == 1), 'the next sync pushes')
+            check((pushed_item(d, 'l0') or {}).get('coverDriveFileId') == 'cover-file-1' and d.remote.get('updatedAt') == stamp,
+                  f'the Drive ID under the new stamp ({d.remote.get("updatedAt")})')
+            check(len(d.cover_ok_bodies) == 1, 'the photo is not uploaded again')
+            check(baseline(pg) == (d.modified, stamp), f'baseline ({baseline(pg)})')
+
+            print('132k-2. an adopted baseline (first sync, equal catalogs) also uploads the pending photo and pushes')
+            d = FakeDrive(remote=local, modified=M0)
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: {**BASE_SETTINGS, 'autoSync': False}, TOKEN_KEY: valid_token(),
+                                       CATALOG_KEY: local}, covers={'l0': ('pending-jpeg', CV1)})
+            pg.click('#btn-sync-status')
+            check(wait_py(pg, lambda: len(d.uploaded) == 1), 'pushed after the adopt')
+            check(not conflict_open(pg), 'no conflict dialog')
+            check((pushed_item(d, 'l0') or {}).get('coverDriveFileId') == 'cover-file-1' and d.remote.get('updatedAt') != U0,
+                  'the Drive ID under a new stamp')
+            check(baseline(pg) == (d.modified, local_stamp(pg)), f'baseline ({baseline(pg)})')
+
+        with scenario('132l. automatic passes: no second warning right after the save, a later failed pass warns again'):
+            local = cover_catalog(U0, [item(0, 'l'), item(1, 'l')])
+            d = FakeDrive(remote=local, modified=M0)
+            d.cover_upload_errors.extend([503, 503, 503])  # the editor, the debounced push, the resume pass
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: local}, init=NO_CACHE_API)
+            mark_toasts(pg)
+            set_photo_and_save(pg, 'l0')
+            check(wait_py(pg, lambda: len(d.uploaded) == 1, timeout=6), 'the debounced automatic push ran')
+            wait_idle(pg)
+            quiet(pg)
+            check(new_toasts(pg).count(SESSION_ONLY) == 1, f'one warning for the save and its push ({new_toasts(pg)})')
+            mark_toasts(pg)
+            pg.evaluate('window.__nowOffset += 61000')
+            resume(pg)
+            check(wait_py(pg, lambda: len(d.kinds('cover')) == 3), 'the resume pass retries the photo')
+            check(wait_py(pg, lambda: SESSION_ONLY in new_toasts(pg)), f'and warns again ({new_toasts(pg)})')
+            wait_idle(pg)
+            mark_toasts(pg)
+            pg.evaluate('window.__nowOffset += 61000')
+            resume(pg)
+            check(wait_py(pg, lambda: len(d.uploaded) == 2), 'the next resume uploads the photo and pushes it')
+            check(len(d.cover_ok_bodies) == 1 and (pushed_item(d, 'l0') or {}).get('coverDriveFileId') == 'cover-file-1',
+                  'with its Drive ID')
+            wait_idle(pg)
+            quiet(pg)
+            check(SESSION_ONLY not in new_toasts(pg), f'no warning once it is on Drive ({new_toasts(pg)})')
+
+        with scenario('132m. "Trennen" or "Leeren" while an idle sync uploads a pending photo: the old pass writes nothing'):
+            local = cover_catalog(U0, [own_photo(0, 'l', None, CV1), item(1, 'l')])
+            for action in ('Trennen', 'Leeren'):
+                d = FakeDrive(remote=local, modified=M0, hold={'cover': 1})
+                ctx, pg = open_page(b, d, {SETTINGS_KEY: MANUAL, TOKEN_KEY: valid_token(), CATALOG_KEY: local},
+                                    covers={'l0': ('pending-jpeg', CV1)})
+                pg.click('#btn-sync-status')
+                check(wait_py(pg, lambda: len(d.held) == 1), f'{action}: photo upload held')
+                pg.click('#btn-open-settings')
+                pg.click('#btn-gdrive-disconnect' if action == 'Trennen' else '#btn-clear-local')
+                expected = 'Drive getrennt' if action == 'Trennen' else 'Drive aktiv'
+                check(wait_label(pg, expected), f'{action}: badge ({label(pg)})')
+                mark_toasts(pg)
+                d.release()  # aborted ("Trennen") or answered late ("Leeren")
+                quiet(pg)
+                check(label(pg) == expected, f'{action}: no success badge from the old pass ({label(pg)})')
+                check(not d.uploaded, f'{action}: no catalog push')
+                check(not new_toasts(pg), f'{action}: no toast from the old pass ({new_toasts(pg)})')
+                if action == 'Trennen':
+                    check(local_stamp(pg) == U0 and (local_item(pg, 'l0') or {}).get('coverDriveFileId') is None,
+                          'no stamp, no Drive ID')
+                else:
+                    check(cards(pg) == 0, 'the cleared catalog stays empty')
 
         b.close()
 except Exception as exc:
