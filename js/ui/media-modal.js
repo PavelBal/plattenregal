@@ -23,12 +23,13 @@ export function setupMediaModal({
   const coverResults = document.getElementById('cover-search-results');
   const shelfSelect = document.getElementById('field-shelf-section');
 
+  // What this edit does to the cover. The item's cover fields are not part of the draft: a sync
+  // may upload the photo and set its Drive ID while the editor is open.
   let draftCoverState = {
-    coverUrl: '',
-    coverDriveFileId: null,
-    hasLocalCover: false,
+    coverUrl: '', // the official cover chosen in this edit (or the existing one)
     pendingPhoto: null, // { blob, dataUrl, base64, mimeType }
-    removedCover: false
+    removedCover: false,
+    officialChosen: false
   };
 
   function renderPreview(src) {
@@ -70,10 +71,9 @@ export function setupMediaModal({
 
     draftCoverState = {
       coverUrl: existing?.coverUrl || '',
-      coverDriveFileId: existing?.coverDriveFileId || null,
-      hasLocalCover: Boolean(existing?.hasLocalCover),
       pendingPhoto: null,
-      removedCover: false
+      removedCover: false,
+      officialChosen: false
     };
     btnAiAnalyze.disabled = true;
 
@@ -115,9 +115,14 @@ export function setupMediaModal({
     try {
       aiStatus.textContent = 'Bild wird komprimiert…';
       const compressed = await compressImageFile(file, 640, 0.8);
+      // Without a usable photo nothing changes: the previous cover and intent stay.
+      if (!(compressed?.blob instanceof Blob) || compressed.blob.size === 0) {
+        throw new Error('Foto konnte nicht verarbeitet werden. Bitte ein anderes Bild wählen.');
+      }
       draftCoverState.pendingPhoto = compressed;
       draftCoverState.coverUrl = '';
       draftCoverState.removedCover = false;
+      draftCoverState.officialChosen = false;
       renderPreview(compressed.dataUrl);
       btnAiAnalyze.disabled = false;
       aiStatus.textContent = `Foto bereit (${Math.round(compressed.blob.size / 1024)} KB). Jetzt KI-Erkennung starten oder manuell ausfüllen.`;
@@ -202,8 +207,8 @@ export function setupMediaModal({
             const hit = hits[Number(btn.dataset.hitIdx)];
             draftCoverState.coverUrl = hit.coverUrl;
             draftCoverState.pendingPhoto = null;
-            draftCoverState.hasLocalCover = false;
             draftCoverState.removedCover = false;
+            draftCoverState.officialChosen = true;
             renderPreview(hit.coverUrl);
             if (!document.getElementById('field-year').value && hit.year) {
               document.getElementById('field-year').value = hit.year;
@@ -224,8 +229,8 @@ export function setupMediaModal({
   btnRemoveCover.addEventListener('click', () => {
     draftCoverState.coverUrl = '';
     draftCoverState.pendingPhoto = null;
-    draftCoverState.hasLocalCover = false;
     draftCoverState.removedCover = true;
+    draftCoverState.officialChosen = false;
     renderPreview(null);
     btnAiAnalyze.disabled = true;
   });
@@ -244,9 +249,16 @@ export function setupMediaModal({
     const existingId = document.getElementById('field-id').value;
     const existing = existingId ? catalog.items.find((i) => i.id === existingId) : null;
     const id = existingId || generateId('med');
+    // The editor sends its intent, not the cover fields: main.js fills those from the catalog item
+    // as it is at save time (a sync may have set a Drive ID while the editor was open).
+    const coverIntent = draftCoverState.pendingPhoto?.blob ? 'photo'
+      : draftCoverState.officialChosen ? 'official'
+        : draftCoverState.removedCover ? 'remove'
+          : 'keep';
+    const { coverUrl: _u, coverDriveFileId: _d, hasLocalCover: _h, coverUpdatedAt: _v, ...existingRest } = existing || {};
 
     const item = normalizeItem({
-      ...(existing || {}),
+      ...existingRest,
       id,
       artist: document.getElementById('field-artist').value,
       title: document.getElementById('field-title').value,
@@ -260,9 +272,9 @@ export function setupMediaModal({
       condition: document.getElementById('field-condition').value,
       tags: document.getElementById('field-tags').value,
       notes: document.getElementById('field-notes').value,
-      coverUrl: draftCoverState.coverUrl,
-      coverDriveFileId: draftCoverState.coverUrl || draftCoverState.removedCover ? null : draftCoverState.coverDriveFileId,
-      hasLocalCover: Boolean(draftCoverState.pendingPhoto) || (!draftCoverState.coverUrl && !draftCoverState.removedCover && draftCoverState.hasLocalCover),
+      coverUrl: coverIntent === 'official' ? draftCoverState.coverUrl : '',
+      coverDriveFileId: null,
+      hasLocalCover: coverIntent === 'photo',
       updatedAt: new Date().toISOString()
     });
 
@@ -271,12 +283,19 @@ export function setupMediaModal({
       isNew: !existing,
       targetShelfSectionId: shelfSelect.value,
       pendingPhotoBlob: draftCoverState.pendingPhoto?.blob || null,
-      previousDriveCoverId: existing?.coverDriveFileId || null,
-      removedCover: draftCoverState.removedCover || Boolean(draftCoverState.coverUrl)
+      coverIntent
     });
 
     dialog.close();
   });
 
-  return { open };
+  // A photo that arrived after the editor opened (a retried download): shown when the editor still
+  // shows that item and this edit has not changed its cover.
+  function showArrivedCover(itemId, src) {
+    if (!dialog.open || document.getElementById('field-id').value !== itemId) return;
+    if (draftCoverState.pendingPhoto || draftCoverState.removedCover || draftCoverState.officialChosen) return;
+    renderPreview(src);
+  }
+
+  return { open, showArrivedCover };
 }

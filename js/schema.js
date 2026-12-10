@@ -1,5 +1,6 @@
 // v3: the active sorting is a per-device setting (settings.activeSortingId), not catalog data.
-export const SCHEMA_VERSION = 3;
+// v4: items carry coverUpdatedAt, the version of their own cover photo (issue #9).
+export const SCHEMA_VERSION = 4;
 
 export const FORMAT_OPTIONS = ['Vinyl', 'CD', 'Kassette', 'Sonstiges'];
 export const CONDITION_OPTIONS = ['', 'M (Mint)', 'NM (Near Mint)', 'VG+ (Very Good+)', 'VG (Very Good)', 'G (Good)'];
@@ -129,9 +130,35 @@ export function normalizeItem(raw = {}) {
     coverUrl: String(raw.coverUrl || '').trim(),
     coverDriveFileId: raw.coverDriveFileId ? String(raw.coverDriveFileId) : null,
     hasLocalCover: Boolean(raw.hasLocalCover),
+    // Set when an own photo is added, replaced or removed. null: unknown (v3 and older, or
+    // dropped by a client before v4).
+    coverUpdatedAt: typeof raw.coverUpdatedAt === 'string' && raw.coverUpdatedAt.trim() ? raw.coverUpdatedAt.trim() : null,
     addedAt: raw.addedAt || now,
     updatedAt: raw.updatedAt || now
   };
+}
+
+// The item shows an own photo (cached locally and/or on Drive), not an official cover URL.
+export function hasOwnCover(item) {
+  return !item.coverUrl && Boolean(item.hasLocalCover || item.coverDriveFileId);
+}
+
+// An own photo that is not on Drive yet: its only copy is in some device's cover cache.
+export function isCoverPending(item) {
+  return hasOwnCover(item) && !item.coverDriveFileId;
+}
+
+// A cached copy is this device's own pending photo (to show and to upload) only when its version
+// is the item's, or the item's version is unknown (v3 and older, or dropped by an old client).
+// A pending item with another version is another device's newer photo.
+export function isOwnPendingCopy(item, cachedVersion) {
+  return isCoverPending(item) && (item.coverUpdatedAt == null || isCoverCurrent(item, cachedVersion));
+}
+
+// A cached own photo is current while its version equals the item's coverUpdatedAt. Missing
+// values count as null on both sides: legacy cache entries match legacy items.
+export function isCoverCurrent(item, cachedVersion) {
+  return (item.coverUpdatedAt ?? null) === (cachedVersion ?? null);
 }
 
 export function migrateCatalog(raw) {
@@ -216,7 +243,8 @@ export function migrateCatalog(raw) {
   const sortings = [...defaults, ...customSortings];
 
   // v2 → v3: activeSortingId is dropped (main.js takes this device's value over into the
-  // settings first). updatedAt stays: the migration is not a catalog change.
+  // settings first). v3 → v4: normalizeItem() adds coverUpdatedAt (null). updatedAt and revision
+  // stay: a migration is not a catalog change and uploads nothing.
   return {
     schemaVersion: SCHEMA_VERSION,
     updatedAt: source.updatedAt || new Date().toISOString(),

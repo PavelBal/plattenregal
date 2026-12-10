@@ -17,6 +17,8 @@
   --ai-soft: rgba(168, 85, 247, 0.16);
   --danger: #ef4444;
   --success: #22c55e;
+  --warning: #fb923c;
+  --warning-soft: rgba(251, 146, 60, 0.14);
   --vinyl-bg: rgba(245, 158, 11, 0.16);
   --vinyl-fg: #fbbf24;
   --cd-bg: rgba(56, 189, 248, 0.16);
@@ -39,6 +41,8 @@ html[data-theme="light"] {
   --accent: #d97706;
   --accent-hover: #b45309;
   --accent-text: #ffffff;
+  --warning: #c2410c;
+  --warning-soft: rgba(194, 65, 12, 0.1);
   --ai: #7e22ce;
   --ai-soft: rgba(126, 34, 206, 0.12);
   --vinyl-bg: rgba(217, 119, 6, 0.14);
@@ -954,6 +958,17 @@ dialog.modal-sm { max-width: 460px; }
 }
 .toast.toast-error { border-left-color: var(--danger); }
 .toast.toast-success { border-left-color: var(--success); }
+/* Orange, not the amber accent; with an icon and a tinted background so it reads as a warning. */
+.toast.toast-warning {
+  border-color: var(--warning);
+  border-left-color: var(--warning);
+  background: linear-gradient(var(--warning-soft), var(--warning-soft)), var(--surface);
+}
+.toast.toast-warning::before {
+  content: '⚠ ';
+  color: var(--warning);
+  font-weight: 700;
+}
 
 @media (max-width: 720px) {
   .media-modal-grid { grid-template-columns: 1fr; }

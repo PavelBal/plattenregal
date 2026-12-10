@@ -40,6 +40,10 @@ export function renderGenreFilterOptions(items, currentGenre) {
   select.value = genres.includes(currentGenre) ? currentGenre : 'all';
 }
 
+// The cover slots of the last render by item ID (an item can appear more than once), for photos
+// that arrive after the render.
+let coverSlotsByItem = new Map();
+
 export function renderCatalog({
   catalog,
   groups,
@@ -55,6 +59,7 @@ export function renderCatalog({
 }) {
   const root = document.getElementById('catalog-root');
   const stats = document.getElementById('catalog-stats');
+  coverSlotsByItem = new Map();
 
   const vinylCount = catalog.items.filter((i) => i.format === 'Vinyl').length;
   const cdCount = catalog.items.filter((i) => i.format === 'CD').length;
@@ -138,15 +143,31 @@ export function renderCatalog({
   });
 
   // Lazily resolve covers (official URL, local cache, or Google Drive private file)
-  root.querySelectorAll('[data-cover-item]').forEach(async (holder) => {
+  const slots = root.querySelectorAll('[data-cover-item]');
+  slots.forEach((holder) => {
+    const id = holder.dataset.coverItem;
+    if (!coverSlotsByItem.has(id)) coverSlotsByItem.set(id, []);
+    coverSlotsByItem.get(id).push(holder);
+  });
+  slots.forEach(async (holder) => {
     const id = holder.dataset.coverItem;
     const item = catalog.items.find((i) => i.id === id);
     if (!item) return;
     const src = await resolveCoverUrl(item);
-    if (src && holder.isConnected) {
-      holder.innerHTML = `<img src="${escapeHtml(src)}" alt="${escapeHtml(item.artist)} – ${escapeHtml(item.title)}" loading="lazy" />`;
-    }
+    if (src && holder.isConnected) holder.innerHTML = coverImageHtml(item, src);
   });
+}
+
+function coverImageHtml(item, src) {
+  return `<img src="${escapeHtml(src)}" alt="${escapeHtml(item.artist)} – ${escapeHtml(item.title)}" loading="lazy" />`;
+}
+
+// Shows an own photo that arrived after the render (a retried download) in the item's cover slots
+// that still show the fallback. Slots with an image are switched by the caller.
+export function fillEmptyCoverSlots(item, src) {
+  for (const holder of coverSlotsByItem.get(item.id) || []) {
+    if (holder.isConnected && !holder.querySelector('img')) holder.innerHTML = coverImageHtml(item, src);
+  }
 }
 
 function renderGridCard(item, idx, showShelfIndex) {

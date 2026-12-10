@@ -4,6 +4,7 @@ import { DEFAULT_GEMINI_MODEL, migrateGeminiModel } from '../services/gemini-ser
 const CATALOG_KEY = 'plattenregal_catalog_v2';
 const SETTINGS_KEY = 'plattenregal_settings_v1';
 const COVER_CACHE_NAME = 'plattenregal-covers-v1';
+const COVER_VERSION_HEADER = 'X-Cover-Version';
 
 // Optional preset: a public OAuth Web Client ID (…apps.googleusercontent.com) that lets Drive
 // sign-in work without entering one. Only a Client ID, never an API key, client secret or token.
@@ -104,32 +105,119 @@ export class LocalStorageAdapter {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
   }
 
-  // Local binary cover storage using Browser Cache API (avoids 5MB localStorage limit)
+  // Local binary cover storage using Browser Cache API (avoids 5MB localStorage limit).
+  // Each entry carries the item's coverUpdatedAt in the X-Cover-Version header (URI-encoded);
+  // entries from before schema v4 have none and read as version null.
   _coverCacheUrl(itemId) {
     return new URL(`./_local_covers/${encodeURIComponent(itemId)}.jpg`, window.location.href).href;
   }
 
-  async saveCoverBlob(itemId, blob) {
-    if (!('caches' in window)) return false;
-    const cache = await caches.open(COVER_CACHE_NAME);
-    const resp = new Response(blob, {
-      headers: { 'Content-Type': blob.type || 'image/jpeg' }
-    });
-    await cache.put(this._coverCacheUrl(itemId), resp);
-    return true;
-  }
-
-  async getCoverBlob(itemId) {
+  // The cover cache, or null where the Cache API is missing or refuses (e.g. private browsing).
+  async _openCoverCache() {
     if (!('caches' in window)) return null;
-    const cache = await caches.open(COVER_CACHE_NAME);
-    const resp = await cache.match(this._coverCacheUrl(itemId));
-    if (!resp) return null;
-    return await resp.blob();
+    try {
+      return await caches.open(COVER_CACHE_NAME);
+    } catch (err) {
+      if (!this._coverCacheWarned) console.warn('Cover-Cache nicht verfügbar:', err);
+      this._coverCacheWarned = true; // once: every render reads the cache
+      return null;
+    }
   }
 
-  async deleteCoverBlob(itemId) {
-    if (!('caches' in window)) return;
-    const cache = await caches.open(COVER_CACHE_NAME);
-    await cache.delete(this._coverCacheUrl(itemId));
+  // Writes and deletes of one item's entry run one after another: the Cache API does not order
+  // overlapping put() calls, so an older write could otherwise land after a newer one. A failed
+  // write does not stop the next.
+  _queueCoverWrite(itemId, task) {
+    if (!this._coverWrites) this._coverWrites = new Map();
+    const previous = this._coverWrites.get(itemId) || Promise.resolve();
+    const run = previous.then(task, task);
+    const tail = run.catch(() => {});
+    this._coverWrites.set(itemId, tail);
+    tail.then(() => {
+      if (this._coverWrites.get(itemId) === tail) this._coverWrites.delete(itemId);
+    });
+    return run;
+  }
+
+  // guard: optional check, run when the queued write starts, right before the put with no await
+  // in between. Returns 'saved', 'refused' (the guard said no: nothing written) or 'unavailable'
+  // (no Cache API, or it failed, also for a version that cannot be encoded: the caller may still
+  // use the blob in memory).
+  saveCoverBlob(itemId, blob, version = null, { guard } = {}) {
+    return this._queueCoverWrite(itemId, async () => {
+      const cache = await this._openCoverCache();
+      if (!cache) return 'unavailable';
+      if (guard && !guard()) return 'refused';
+      try {
+        const headers = { 'Content-Type': blob.type || 'image/jpeg' };
+        if (version) headers[COVER_VERSION_HEADER] = encodeURIComponent(version);
+        await cache.put(this._coverCacheUrl(itemId), new Response(blob, { headers }));
+        return 'saved';
+      } catch (err) {
+        console.warn('Cover konnte nicht im Cache gespeichert werden:', err);
+        return 'unavailable';
+      }
+    });
+  }
+
+  // Returns { blob, version }, or null (no entry, or the cache is unavailable).
+  async getCoverBlob(itemId) {
+    const cache = await this._openCoverCache();
+    if (!cache) return null;
+    try {
+      const resp = await cache.match(this._coverCacheUrl(itemId));
+      if (!resp) return null;
+      const header = resp.headers.get(COVER_VERSION_HEADER);
+      let version = null;
+      try {
+        version = header ? decodeURIComponent(header) : null;
+      } catch {
+        version = null; // malformed header: treated like a legacy entry
+      }
+      return { blob: await resp.blob(), version };
+    } catch (err) {
+      console.warn('Cover konnte nicht aus dem Cache gelesen werden:', err);
+      return null;
+    }
+  }
+
+  // guard: as in saveCoverBlob(); queued with the item's writes. Returns true when the delete ran.
+  deleteCoverBlob(itemId, { guard } = {}) {
+    return this._queueCoverWrite(itemId, async () => {
+      const cache = await this._openCoverCache();
+      if (!cache) return false;
+      if (guard && !guard()) return false;
+      try {
+        await cache.delete(this._coverCacheUrl(itemId));
+        return true;
+      } catch (err) {
+        console.warn('Cover konnte nicht aus dem Cache gelöscht werden:', err);
+        return false;
+      }
+    });
+  }
+
+  // Item IDs of all cached own photos (for the prune after a pull).
+  async listCoverIds() {
+    const cache = await this._openCoverCache();
+    if (!cache) return [];
+    const prefix = new URL('./_local_covers/', window.location.href).href;
+    const ids = [];
+    let requests = [];
+    try {
+      requests = await cache.keys();
+    } catch (err) {
+      console.warn('Cover-Cache konnte nicht gelesen werden:', err);
+      return [];
+    }
+    for (const req of requests) {
+      if (!req.url.startsWith(prefix) || !req.url.endsWith('.jpg')) continue;
+      try {
+        ids.push(decodeURIComponent(req.url.slice(prefix.length, -'.jpg'.length)));
+      } catch {
+        // not one of ours
+      }
+    }
+    return ids;
   }
 }
