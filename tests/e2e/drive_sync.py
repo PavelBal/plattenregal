@@ -3113,6 +3113,28 @@ try:
                     check(wait_py(pg, lambda: pg.evaluate(preview) == 'drive-v1'), f'the preview gets it too ({pg.evaluate(preview)})')
                     check(pg.evaluate("!document.getElementById('btn-remove-cover').hidden"), 'and the photo can be removed')
 
+        with scenario('140. a photo that cannot be processed changes nothing: the Drive photo stays'):
+            no_blob = "HTMLCanvasElement.prototype.toBlob = function (callback) { callback(null); };"
+            local = cover_catalog(U0, [own_photo(0, 'l', 'cov-l0', CV1), item(1, 'l')])
+            d = FakeDrive(remote=local, modified=M0, covers={'cov-l0': photo('drive-v1')})
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: MANUAL, TOKEN_KEY: valid_token(), CATALOG_KEY: local}, init=no_blob)
+            check(wait_shown(pg, 'l0', 'drive-v1'), 'the Drive photo is shown')
+            pg.click('.media-card[data-item-id="l0"]')
+            wait_js(pg, "document.getElementById('media-modal').open")
+            pg.set_input_files('#media-photo-input', files=[{'name': 'cover.png', 'mimeType': 'image/png', 'buffer': tiny_png()}])
+            check(wait_js(pg, "document.getElementById('media-ai-status').textContent === "
+                              "'Foto konnte nicht verarbeitet werden. Bitte ein anderes Bild wählen.'"),
+                  'German error in the editor')
+            check(pg.evaluate("!document.querySelector('#media-cover-preview img')?.getAttribute('src').startsWith('data:')"),
+                  'the preview keeps the Drive photo')
+            pg.fill('#field-notes', 'after a failed photo')
+            pg.click('#btn-save-media')
+            wait_js(pg, "!document.getElementById('media-modal').open")
+            it = local_item(pg, 'l0') or {}
+            check((it.get('coverDriveFileId'), it.get('hasLocalCover'), it.get('coverUpdatedAt'), it.get('notes')) ==
+                  ('cov-l0', True, CV1, 'after a failed photo'), f'cover unchanged, notes saved ({it})')
+            check(not d.kinds('cover') and not d.kinds('cover-delete'), f'no photo upload or delete ({d.log})')
+
         b.close()
 except Exception as exc:
     failures.append(f'exception: {exc}')

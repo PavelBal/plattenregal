@@ -115,6 +115,10 @@ export function setupMediaModal({
     try {
       aiStatus.textContent = 'Bild wird komprimiert…';
       const compressed = await compressImageFile(file, 640, 0.8);
+      // Without a usable photo nothing changes: the previous cover and intent stay.
+      if (!(compressed?.blob instanceof Blob) || compressed.blob.size === 0) {
+        throw new Error('Foto konnte nicht verarbeitet werden. Bitte ein anderes Bild wählen.');
+      }
       draftCoverState.pendingPhoto = compressed;
       draftCoverState.coverUrl = '';
       draftCoverState.removedCover = false;
@@ -247,7 +251,7 @@ export function setupMediaModal({
     const id = existingId || generateId('med');
     // The editor sends its intent, not the cover fields: main.js fills those from the catalog item
     // as it is at save time (a sync may have set a Drive ID while the editor was open).
-    const coverIntent = draftCoverState.pendingPhoto ? 'photo'
+    const coverIntent = draftCoverState.pendingPhoto?.blob ? 'photo'
       : draftCoverState.officialChosen ? 'official'
         : draftCoverState.removedCover ? 'remove'
           : 'keep';
