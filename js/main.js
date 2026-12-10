@@ -119,6 +119,10 @@ function notify(message, type = 'info') {
 
 // --- Sync Status Indicator ---
 function setSyncIndicator(status, label) {
+  // A success state ("Synchronisiert", "Drive aktiv") needs a valid token: a request that started
+  // before the token expired can still succeed afterwards. The sync's toast stays; the badge shows
+  // the token state ("Neu verbinden") instead.
+  if (status === 'ok' && !driveAdapter.isConnected()) [status, label] = idleSyncState();
   state.syncStatus = status;
   state.syncLabel = label;
   const pill = document.getElementById('btn-sync-status');
@@ -140,7 +144,8 @@ function setSyncIndicator(status, label) {
 // One timer for the current token's expiry, re-armed on every badge change (so on every new
 // token) and cleared without a token. When it fires, the badge shows "Neu verbinden" and the
 // empty state its Drive button again, without a sign-in (that needs a tap). A running sync is
-// left to report its own end state; the check repeats until it is done.
+// left to report its own end state (a success state then shows the token state, see
+// setSyncIndicator()); the check repeats until it is done.
 let tokenExpiryTimer = null;
 const TOKEN_EXPIRY_RECHECK_MS = 1000;
 
@@ -227,18 +232,18 @@ function needsDriveReconnect() {
   );
 }
 
-// The only writer of the idle badge state (connected / reconnect / disconnected / local).
-// Busy, conflict and error states are set by the sync code itself.
+// The idle badge state (connected / reconnect / disconnected / local) as [status, label].
+function idleSyncState() {
+  if (driveAdapter.isConnected()) return ['ok', 'Drive aktiv'];
+  if (needsDriveReconnect()) return ['warn', 'Neu verbinden'];
+  if (effectiveGoogleClientId(state.settings)) return ['local', 'Drive getrennt'];
+  return ['local', 'Lokal'];
+}
+
+// The only writer of the idle badge state. Busy, conflict and error states are set by the sync
+// code itself.
 function refreshSyncBadge() {
-  if (driveAdapter.isConnected()) {
-    setSyncIndicator('ok', 'Drive aktiv');
-  } else if (needsDriveReconnect()) {
-    setSyncIndicator('warn', 'Neu verbinden');
-  } else if (effectiveGoogleClientId(state.settings)) {
-    setSyncIndicator('local', 'Drive getrennt');
-  } else {
-    setSyncIndicator('local', 'Lokal');
-  }
+  setSyncIndicator(...idleSyncState());
 }
 
 // --- Cover Resolver (Official URL -> Local Cache -> Google Drive Private Cover) ---

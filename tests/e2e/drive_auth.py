@@ -1123,6 +1123,31 @@ try:
         check(pg.locator('.media-card').count() == 2, 'connected again, Drive catalog pulled')
         ctx.close()
 
+        print('34. the token expires while a sync request is held; the request then succeeds: "Neu verbinden"')
+        # Synced baseline and an empty local catalog: a manual sync is one metadata request and a no-op.
+        synced_empty_34 = {'schemaVersion': 2, 'updatedAt': '2026-12-01T09:00:00.000Z', 'revision': 1, 'items': []}
+        held = []
+        ctx, pg, log = open_page(b, clock=True, held=held,
+                                 hold_if=lambda m, u, body: urlparse(u).path == '/drive/v3/files/file-1' and not held,
+                                 local={SETTINGS_KEY: {**CONNECTED_SETTINGS, 'lastSyncedLocalUpdatedAt': synced_empty_34['updatedAt']},
+                                        TOKEN_KEY: valid_token(seconds=45), CATALOG_KEY: synced_empty_34})
+        check(badge(pg)['label'] == 'Drive aktiv' and drive_controls(pg) == 0, f'connected ({badge(pg)})')
+        pg.clock.run_for(30000)  # 15 s left: the request's 20 s deadline outlasts the token
+        pg.click('#btn-sync-status')
+        check(poll(pg, lambda: len(held) == 1), 'metadata request held')
+        pg.clock.run_for(17000)  # past the token's expiresAt, before the request's deadline
+        pg.wait_for_timeout(100)
+        check(badge(pg)['label'] in ('Prüfe Drive…', 'Synchronisiere…'), f'the running sync keeps its badge ({badge(pg)})')
+        for answer in held:
+            answer()
+        check(poll(pg, lambda: len(log) == 1), 'held request answered with success')
+        check(wait_toast(pg, 'Bereits auf dem neuesten Stand.', timeout=3000), f'the sync result is still reported ({toast_texts(pg)})')
+        poll_label(pg, 'Neu verbinden')
+        check(is_reconnect(badge(pg)), f'final badge from the token state ({badge(pg)})')
+        check(drive_controls(pg) == 2, f'Drive button and hint visible ({drive_controls(pg)})')
+        check(not gis(pg)['requests'], f'no requestAccessToken without a tap ({gis(pg)["requests"]})')
+        ctx.close()
+
         b.close()
 except Exception as exc:
     failures.append(f'exception: {exc}')
