@@ -1,4 +1,4 @@
-import { t, tHtml, formatLabel, sortingName, sortingDescription } from '../i18n/i18n.js';
+import { t, formatLabel, sortingName, sortingDescription } from '../i18n/i18n.js';
 
 export function escapeHtml(str) {
   return String(str ?? '')
@@ -68,6 +68,8 @@ export function renderCatalog({
   stats.textContent = t('header.stats', { count: catalog.items.length, vinyl: vinylCount, cd: cdCount });
 
   if (catalog.items.length === 0) {
+    // The sentence with the Settings button at {link}; the catalog holds text only.
+    const [beforeLink, afterLink = ''] = t('empty.settingsLine').split('{link}');
     // Onboarding for a new user or a new device. The Drive button and its hint (.js-empty-drive)
     // show only while Drive is not connected: main.js sets html.drive-connected, CSS hides them.
     root.innerHTML = `
@@ -80,7 +82,7 @@ export function renderCatalog({
           <button type="button" class="btn btn-ghost" id="empty-demo-btn">${escapeHtml(t('common.loadDemo'))}</button>
         </div>
         <p class="empty-hint js-empty-drive">${escapeHtml(t('empty.driveHint'))}</p>
-        <p class="empty-settings-line">${tHtml('empty.settingsLine.html')}</p>
+        <p class="empty-settings-line">${escapeHtml(beforeLink)}<button type="button" class="btn-link" id="empty-settings-btn">${escapeHtml(t('header.settings'))}</button>${escapeHtml(afterLink)}</p>
       </div>
     `;
     root.querySelector('#empty-add-btn')?.addEventListener('click', onOpenAdd);

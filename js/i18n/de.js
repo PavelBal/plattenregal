@@ -130,7 +130,8 @@ export default {
   'empty.startLocal': 'Lokal starten (+ Medium)',
   'empty.connectDrive': 'Mit Google Drive verbinden',
   'empty.driveHint': 'Schon eine Sammlung auf Google Drive? Dann zuerst verbinden, nicht die Demo laden.',
-  'empty.settingsLine.html': 'Gemini-API-Key oder Konfig-Code: in den <button type="button" class="btn-link" id="empty-settings-btn">Einstellungen</button>.',
+  // {link}: the button to the settings (label 'header.settings')
+  'empty.settingsLine': 'Gemini-API-Key oder Konfig-Code: in den {link}.',
   'empty.noHits': 'Keine Treffer für deine Filter',
   'empty.noHitsHint': 'Passe Suchbegriff, Format oder Genre an.',
   'catalog.sectionEmpty': 'Dieses Fach ist aktuell leer.',
