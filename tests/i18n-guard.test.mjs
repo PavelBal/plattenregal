@@ -1,6 +1,10 @@
 // Guards the string catalog (issue #24): no visible German text outside js/i18n/de.js, every key
 // used exists and every key exists for a use, markup only through .html keys, and the German
 // text inline in index.html equals its catalog value.
+// The code checks are heuristic: they flag the usual ways text reaches the screen (toasts,
+// dialogs, thrown errors, text properties, attributes, markup in literals) and German letters
+// anywhere, but cannot see every path. The backstop is the E2E baseline of every visible text
+// (tests/e2e/i18n.py) and, with English, its "no German left" walk.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -226,26 +230,41 @@ test('no German text in the code outside the string catalog', () => {
   assert.deepEqual(found, []);
 });
 
-test('no literal text in toasts, dialogs, thrown errors, text properties or markup', () => {
+// The statement before a literal, back to the last ; { or }.
+function statementBefore(src, start) {
+  let j = start - 1;
+  while (j >= 0 && !';{}'.includes(src[j])) j--;
+  return src.slice(j + 1, start);
+}
+
+test('no literal text in toasts, dialogs, thrown errors, text properties, attributes or markup', () => {
   const found = [];
   for (const lit of allJsLiterals()) {
     const text = literalText(lit);
-    const before = lit.src.slice(Math.max(0, lit.start - 40), lit.start);
+    const before = lit.src.slice(Math.max(0, lit.start - 60), lit.start);
     const letters = LETTER.test(text.replace(/\u0000/g, ''));
     const call = enclosingCall(lit.src, lit.start);
     if (letters && ['notify', 'confirm', 'prompt'].includes(call)) found.push(`${where(lit)} ${call}(): ${text}`);
     if (letters && /\.(textContent|placeholder|title)\s*=\s*$/.test(before)) found.push(`${where(lit)} text property: ${text}`);
+    if (letters && !text.includes('<') && /\.innerHTML\s*\+?=\s*$/.test(before)) found.push(`${where(lit)} innerHTML text: ${text}`);
+    // A branch of a condition assigned to a text property: el.textContent = c ? 'A' : 'B'.
+    if (letters && call !== 't' && call !== 'tHtml' &&
+        /\.(textContent|placeholder|title|innerHTML)\s*\+?=[^=][^;]*[?:]\s*$/.test(statementBefore(lit.src, lit.start))) {
+      found.push(`${where(lit)} text property (condition): ${text}`);
+    }
+    if (letters && /setAttribute\(\s*['"](title|aria-label|placeholder|alt)['"]\s*,\s*$/.test(before)) {
+      found.push(`${where(lit)} setAttribute(): ${text}`);
+    }
     if (letters && /new Error\(\s*$/.test(before) && !/^[A-Z_]+$/.test(text) &&
         !(lit.parts || []).some((p) => JS_ALLOWED.has(p))) {
       found.push(`${where(lit)} new Error(): ${text}`);
     }
-    if (lit.kind === 'template') {
-      for (const m of text.matchAll(/>([^<]*)</g)) {
-        if (LETTER.test(m[1].replace(/\u0000/g, ''))) found.push(`${where(lit)} markup text: ${m[1]}`);
-      }
-      for (const m of text.matchAll(/\s(title|alt|placeholder|aria-label)="([^"]*)"/g)) {
-        if (LETTER.test(m[2].replace(/\u0000/g, ''))) found.push(`${where(lit)} ${m[1]}: ${m[2]}`);
-      }
+    // Markup in any literal, template or plain string.
+    for (const m of text.matchAll(/>([^<]*)</g)) {
+      if (LETTER.test(m[1].replace(/\u0000/g, ''))) found.push(`${where(lit)} markup text: ${m[1]}`);
+    }
+    for (const m of text.matchAll(/\s(title|alt|placeholder|aria-label)="([^"]*)"/g)) {
+      if (LETTER.test(m[2].replace(/\u0000/g, ''))) found.push(`${where(lit)} ${m[1]}: ${m[2]}`);
     }
   }
   assert.deepEqual(found, []);
@@ -326,9 +345,9 @@ function decode(s) {
 }
 
 // Formatting whitespace (a run with a line break) at the start or end is dropped; other runs of
-// whitespace become one space.
+// HTML whitespace become one space. A no-break space is text, not whitespace.
 function normalize(s) {
-  return s.replace(/^\s*\n\s*/, '').replace(/\s*\n\s*$/, '').replace(/\s+/g, ' ');
+  return s.replace(/^[ \t\r\n]*\n[ \t\r\n]*/, '').replace(/[ \t\r\n]*\n[ \t\r\n]*$/, '').replace(/[ \t\r\n]+/g, ' ');
 }
 
 function attrsOf(raw) {
