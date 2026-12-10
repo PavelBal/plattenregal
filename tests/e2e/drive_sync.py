@@ -146,6 +146,7 @@ class FakeDrive:
         self.failed = []              # (method, url) of Drive requests the page aborted
         self.covers = dict(covers or {})
         self.cover_status = 200
+        self.cover_bodies = []        # request bodies of own photo uploads
 
     def push_from_other_device(self, cat, modified):
         self.remote, self.modified, self.trashed = cat, modified, False
@@ -224,6 +225,7 @@ class FakeDrive:
                 return logged('meta', lambda: reply({'error': {'code': 404}}, 404))
             return logged('meta', lambda: reply({'id': fid, 'name': 'catalog.json', 'modifiedTime': self.modified, 'trashed': self.trashed}))
         if u.path.startswith('/upload/drive/v3/files') and 'modifiedTime' not in qs.get('fields', [''])[0]:
+            self.cover_bodies.append(req.post_data_buffer or b'')
             return logged('cover', lambda: reply({'id': 'cover-file-1'}))  # own cover photo upload
         if u.path.startswith('/upload/drive/v3/files'):
             target = u.path.rsplit('/', 1)[1] if req.method == 'PATCH' else None
@@ -654,6 +656,18 @@ OPEN_CACHE_DELETES = "() => { window.__openCacheDeletes(); window.__cacheDeleteG
 
 SESSION_ONLY = ('Foto ist nur für diese Sitzung gespeichert und noch nicht auf Google Drive – '
                 'vor dem Neuladen online synchronisieren.')
+
+# A Cache API that opens but cannot store (e.g. quota): put() rejects while __failCachePut is set.
+FAILING_CACHE_PUT = """
+(() => {
+  const realPut = Cache.prototype.put;
+  Cache.prototype.put = function (...args) {
+    return window.__failCachePut
+      ? Promise.reject(new DOMException('Quota exceeded', 'QuotaExceededError'))
+      : realPut.apply(this, args);
+  };
+})();
+"""
 
 # A browser whose Cache API refuses (e.g. private browsing): caches.open() rejects.
 NO_CACHE_API = """
@@ -2614,6 +2628,46 @@ try:
             quiet(pg)
             check(SESSION_ONLY not in toasts(pg), f'no warning ({toasts(pg)})')
             check((cached_cover(pg, 'l0') or {}).get('version') is not None, 'stored in the cache')
+
+            print('132d. the session-only photo is uploaded by the next sync, from memory')
+            d = FakeDrive(remote=local, modified=M0)
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: MANUAL, TOKEN_KEY: valid_token(), CATALOG_KEY: local}, init=NO_CACHE_API)
+            d.offline = True
+            set_photo_and_save(pg, 'l0')
+            check(wait_toast(pg, SESSION_ONLY), f'warning toast ({toasts(pg)})')
+            mine = (local_item(pg, 'l0') or {}).get('coverUpdatedAt')
+            warnings_before = toasts(pg).count(SESSION_ONLY)
+            d.offline = False
+            pg.click('#btn-sync-status')
+            check(wait_toast(pg, 'Katalog auf Google Drive gespeichert.'), f'pushed ({toasts(pg)})')
+            check(len(d.kinds('cover')) == 1, f'exactly one photo upload ({d.kinds("cover")})')
+            check(b'JFIF' in d.cover_bodies[-1], 'the new photo was uploaded')
+            up = next(i for i in d.uploaded[-1]['items'] if i['id'] == 'l0')
+            check((up.get('coverDriveFileId'), up.get('coverUpdatedAt')) == ('cover-file-1', mine), f'pushed item is on Drive ({up})')
+            check(toasts(pg).count(SESSION_ONLY) <= warnings_before, f'no new warning ({toasts(pg)})')
+            check(shown_cover(pg, 'l0') not in (None, 'revoked blob URL'), 'photo still shown')
+            pg.click('#btn-sync-status')
+            check(wait_toast(pg, UP_TO_DATE), 'next sync: nothing left to do')
+            check(len(d.kinds('cover')) == 1, f'no second photo upload ({d.kinds("cover")})')
+
+            print('132e. the Cache API cannot store the new photo (old entry stays): uploaded from memory')
+            local = cover_catalog(U0, [own_photo(0, 'l', 'cov-l0', CV1), item(1, 'l')])
+            d = FakeDrive(remote=local, modified=M0, covers={'cov-l0': b'old-drive'})
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: MANUAL, TOKEN_KEY: valid_token(), CATALOG_KEY: local},
+                                covers={'l0': ('old-jpeg', CV1)}, init=FAILING_CACHE_PUT)
+            pg.evaluate("() => { window.__failCachePut = true; }")
+            d.offline = True
+            set_photo_and_save(pg, 'l0')
+            check(wait_toast(pg, SESSION_ONLY), f'warning toast ({toasts(pg)})')
+            check(cached_cover(pg, 'l0') == {'text': 'old-jpeg', 'version': CV1}, 'the cache still holds the old photo')
+            mine = (local_item(pg, 'l0') or {}).get('coverUpdatedAt')
+            d.offline = False
+            pg.click('#btn-sync-status')
+            check(wait_toast(pg, 'Katalog auf Google Drive gespeichert.'), f'pushed ({toasts(pg)})')
+            check(len(d.kinds('cover')) == 1 and b'old-jpeg' not in d.cover_bodies[-1] and b'JFIF' in d.cover_bodies[-1],
+                  f'the new photo was uploaded, not the old cached one ({d.kinds("cover")})')
+            up = next(i for i in d.uploaded[-1]['items'] if i['id'] == 'l0')
+            check((up.get('coverDriveFileId'), up.get('coverUpdatedAt')) == ('cover-file-1', mine), f'pushed item is on Drive ({up})')
 
         b.close()
 except Exception as exc:

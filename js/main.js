@@ -46,6 +46,9 @@ const coverDownloads = new Map();
 // Downloads that failed in this session (keys from coverDownloadKey()): renders do not retry them,
 // the next sync that reaches Drive does (refreshOutdatedCovers()).
 const coverDownloadFailures = new Set();
+// New photos the Cache API could not store (Q38): itemId → { blob, version }. While the session
+// lasts, a sync uploads them from here; cleared once uploaded, replaced, removed or dropped.
+const sessionOnlyCovers = new Map();
 // Items whose own photo the editor is saving or removing right now: a download or the prune
 // neither overwrites nor deletes their cache entry.
 const coverWritesInFlight = new Set();
@@ -576,12 +579,16 @@ async function uploadMissingLocalCovers(epoch = syncEpoch) {
       if (isCoverPending(item)) {
         const cached = await localStore.getCoverBlob(item.id);
         // Only this device's own photo: an older copy of another device's pending photo would
-        // overwrite its newer one on Drive.
-        if (cached && isOwnPendingCopy(item, cached.version) && epoch === syncEpoch) {
+        // overwrite its newer one on Drive. A photo the cache could not store comes from memory.
+        let blob = cached && isOwnPendingCopy(item, cached.version) ? cached.blob : null;
+        const inMemory = sessionOnlyCovers.get(item.id);
+        if (!blob && inMemory && inMemory.version === (item.coverUpdatedAt ?? null)) blob = inMemory.blob;
+        if (blob && epoch === syncEpoch) {
           try {
-            const driveId = await driveAdapter.uploadCover(item.id, cached.blob, { cached: state.settings });
+            const driveId = await driveAdapter.uploadCover(item.id, blob, { cached: state.settings });
             if (epoch !== syncEpoch) return;
             item.coverDriveFileId = driveId;
+            if (sessionOnlyCovers.get(item.id) === inMemory) sessionOnlyCovers.delete(item.id);
             changed = true;
           } catch (err) {
             if (isNetworkError(err) || err?.code === 'ABORTED') throw err;
@@ -592,6 +599,16 @@ async function uploadMissingLocalCovers(epoch = syncEpoch) {
     }
   } finally {
     if (changed && epoch === syncEpoch) localStore.saveCatalog(state.catalog);
+  }
+}
+
+// Keeps only session-only photos whose item is still pending with that very version.
+function dropStaleSessionOnlyCovers() {
+  for (const [itemId, entry] of sessionOnlyCovers) {
+    const item = currentItem(itemId);
+    if (!item || !isCoverPending(item) || (item.coverUpdatedAt ?? null) !== entry.version) {
+      sessionOnlyCovers.delete(itemId);
+    }
   }
 }
 
@@ -677,6 +694,7 @@ function commitPull(remote, basis, { interactive, conflict = false }) {
   }
   clearTimeout(syncDebounceTimer);
   state.catalog = remote.catalog;
+  dropStaleSessionOnlyCovers();
   localStore.saveCatalog(state.catalog);
   recordBaseline(remote.modifiedTime, remote.catalog.updatedAt, {
     driveFileId: remote.fileId,
@@ -1121,6 +1139,7 @@ function loadDemoData() {
     return;
   }
   state.catalog = createDemoCatalog();
+  dropStaleSessionOnlyCovers();
   setActiveView(null); // like "Lokalen Katalog leeren": start with "Mein Regal"
   persistCatalog({ triggerSync: true });
   renderAll();
@@ -1163,8 +1182,15 @@ const mediaModal = setupMediaModal({
             console.warn('Cover-Upload auf Drive verzögert:', err);
           }
         }
+        // Neither cached nor on Drive: the next sync of this session uploads it from memory.
+        if (photoCache !== 'saved' && !item.coverDriveFileId) {
+          sessionOnlyCovers.set(item.id, { blob: pendingPhotoBlob, version: item.coverUpdatedAt });
+        } else {
+          sessionOnlyCovers.delete(item.id);
+        }
       } else if (photoRemoved) {
         // Also when an official cover replaces the own photo.
+        sessionOnlyCovers.delete(item.id);
         item.coverUpdatedAt = new Date().toISOString();
         await localStore.deleteCoverBlob(item.id);
         forgetCoverUrl(item.id);
@@ -1202,6 +1228,7 @@ const mediaModal = setupMediaModal({
   },
   onDeleteItem: async (id) => {
     const existing = state.catalog.items.find((i) => i.id === id);
+    sessionOnlyCovers.delete(id);
     state.catalog.items = state.catalog.items.filter((i) => i.id !== id);
     state.catalog.shelf.sections.forEach((sec) => {
       sec.itemIds = sec.itemIds.filter((x) => x !== id);
@@ -1306,6 +1333,7 @@ const settingsModal = setupSettingsModal({
       const imported = await readImportedJsonFile(file);
       if (!confirm(`${imported.items.length} Medien importieren und den lokalen Katalog ersetzen?`)) return;
       state.catalog = imported;
+      dropStaleSessionOnlyCovers(); // kept only for an item still pending with that photo
       persistCatalog({ triggerSync: true });
       renderAll();
       notify(`${imported.items.length} Medien importiert.`, 'success');
@@ -1329,6 +1357,7 @@ const settingsModal = setupSettingsModal({
     clearTimeout(syncDebounceTimer);
     pendingSync = null;
     state.catalog = createEmptyCatalog();
+    sessionOnlyCovers.clear();
     localStore.saveCatalog(state.catalog);
     setActiveView(null); // an emptied device starts with "Mein Regal"
     recordBaseline(null, null); // also closes a shown conflict
