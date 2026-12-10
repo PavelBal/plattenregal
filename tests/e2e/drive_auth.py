@@ -4,7 +4,7 @@
 # blocked. Google Identity Services is replaced by a recording mock (add_init_script) and the
 # Drive REST endpoints by fakes (page.route). All tokens, IDs and emails are fake values.
 # Prints "E2E PASS" and exits 0 on success.
-import sys, os, json, base64, threading, http.server, functools, socketserver, time
+import sys, os, re, json, base64, threading, http.server, functools, socketserver, time
 from urllib.parse import urlparse, parse_qs
 from playwright.sync_api import sync_playwright
 
@@ -53,13 +53,15 @@ AUTO_SYNC = {**CONNECTED_SETTINGS, 'autoSync': True}
 # window.__gisMode: 'ok' (grant a token), 'cancel' (user closes the popup), 'pending' (popup open).
 GIS_MOCK = """
 (() => {
-  window.__gis = { init: [], requests: [], revoked: [], stacks: [] };
+  window.__gis = { init: [], requests: [], revoked: [], events: [], stacks: [] };
   window.google = { accounts: { oauth2: {
     initTokenClient(config) {
       window.__gis.init.push({ client_id: config.client_id, scope: config.scope });
       return { requestAccessToken(overrides) {
         window.__gis.requests.push(overrides || {});
-        // The caller's stack: a tap handler's frame shows the call ran synchronously from the tap.
+        // Called synchronously from a tap: the click is still the current event (null after a
+        // timer or other task), and no await ran in between (the stack starts at the listener).
+        window.__gis.events.push(window.event ? window.event.type : null);
         window.__gis.stacks.push(new Error().stack || '');
         const mode = window.__gisMode || 'ok';
         if (mode === 'ok') setTimeout(() => config.callback({ access_token: 'tok-new', expires_in: '3599' }), 0);
@@ -178,22 +180,25 @@ def make_drive(status_override=None, email=HINT, fresh=False, missing_ids=(), ab
     return log, handler
 
 
+# The served storage-interface.js always gets a known DEFAULT_GOOGLE_CLIENT_ID ('' unless a scenario
+# passes a fake preset), so the suite does not depend on the value the repository ships. No test
+# hook in the app code: the served file is rewritten.
 STORAGE_MODULE = 'js/storage/storage-interface.js'
-PRESET_LINE = "export const DEFAULT_GOOGLE_CLIENT_ID = '';"
+PRESET_LINE = re.compile(r"^export const DEFAULT_GOOGLE_CLIENT_ID = '[^']*';$", re.M)
 
 
 def preset_module(preset):
-    """storage-interface.js as served with DEFAULT_GOOGLE_CLIENT_ID set to `preset` (no test hook
-    in the app code: the served file is rewritten)."""
     with open(os.path.join(root, STORAGE_MODULE), encoding='utf-8', newline='') as fh:
         src = fh.read()
-    if PRESET_LINE not in src:
-        failures.append(f'preset line not found in {STORAGE_MODULE}')
-    return src.replace(PRESET_LINE, f'export const DEFAULT_GOOGLE_CLIENT_ID = {json.dumps(preset)};')
+    line = f'export const DEFAULT_GOOGLE_CLIENT_ID = {json.dumps(preset)};'
+    out, n = PRESET_LINE.subn(lambda _m: line, src)
+    if n != 1:
+        failures.append(f'DEFAULT_GOOGLE_CLIENT_ID line not found once in {STORAGE_MODULE} ({n})')
+    return out
 
 
-def open_page(browser, local=None, session=None, clock=False, gis_mode='ok', preset=None, **drive_opts):
-    """preset: serve the app with this DEFAULT_GOOGLE_CLIENT_ID (a fake value)."""
+def open_page(browser, local=None, session=None, clock=False, gis_mode='ok', preset='', **drive_opts):
+    """preset: the DEFAULT_GOOGLE_CLIENT_ID the app is served with ('' or a fake value)."""
     ctx = browser.new_context(service_workers='block')
     ctx.set_default_timeout(5000)
     pg = ctx.new_page()
@@ -202,7 +207,7 @@ def open_page(browser, local=None, session=None, clock=False, gis_mode='ok', pre
 
     def router(route):
         url = route.request.url
-        if preset is not None and urlparse(url).path == f'/{STORAGE_MODULE}':
+        if url.startswith(base) and urlparse(url).path == f'/{STORAGE_MODULE}':
             return route.fulfill(status=200, content_type='text/javascript; charset=utf-8', body=preset_module(preset))
         if url.startswith(base):
             return route.continue_()
@@ -859,10 +864,12 @@ try:
                 return False
 
         def tapped_synchronously(pg):
-            # Called from the tap: the click listener's frame is on the stack. After an await the
-            # call runs in a later microtask, without it, and popup blockers may stop the popup.
-            stacks = gis(pg)['stacks']
-            return bool(stacks) and all('at HTMLButtonElement.' in st for st in stacks)
+            # requestAccessToken ran synchronously in the tap's click listener: the click is the
+            # current event (catches an await on a timer or another task) and the stack has the
+            # listener's frame without any resumed async frame (catches an await on a promise).
+            g = gis(pg)
+            return (bool(g['events']) and all(e == 'click' for e in g['events'])
+                    and all('at HTMLButtonElement.' in st and 'at async' not in st for st in g['stacks']))
 
         def all_local_storage(pg):
             return pg.evaluate("Object.keys(localStorage).map((k) => k + '=' + localStorage.getItem(k)).join('\\n')")
@@ -932,7 +939,7 @@ try:
         wait_label(pg, 'Synchronisiert')
         g = gis(pg)
         check(g['requests'] == [{'prompt': ''}], f'one requestAccessToken with prompt "" ({g["requests"]})')
-        check(tapped_synchronously(pg), f'requestAccessToken ran inside the tap ({g["stacks"]})')
+        check(tapped_synchronously(pg), f'requestAccessToken ran inside the tap ({g["events"]}, {g["stacks"]})')
         check([i['client_id'] for i in g['init']] == ['test-client.example'], f'entered Client ID used ({g["init"]})')
         check(pg.locator('.media-card').count() == 2, 'Drive catalog shown')
         check(not conflict_open(pg), 'no conflict dialog')

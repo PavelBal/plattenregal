@@ -5,7 +5,7 @@
 # in-memory fake (page.route) that stores catalog.json and its modifiedTime, so "another
 # device" is simulated by changing the fake between page loads or while a request is held.
 # All tokens and IDs are fake. Prints "E2E PASS" and exits 0 on success.
-import sys, os, json, base64, threading, http.server, functools, socketserver, time
+import sys, os, re, json, base64, threading, http.server, functools, socketserver, time
 from contextlib import contextmanager
 from urllib.parse import urlparse, parse_qs
 from playwright.sync_api import sync_playwright, Error as PlaywrightError
@@ -273,9 +273,26 @@ def scenario(title):
                 pass
 
 
-def open_page(browser, drive, local, settle=True, init=None, clock=False):
+# The served storage-interface.js always gets DEFAULT_GOOGLE_CLIENT_ID '' (or a scenario's fake
+# preset), so the suite does not depend on the value the repository ships (same as drive_auth.py).
+STORAGE_MODULE = 'js/storage/storage-interface.js'
+PRESET_LINE = re.compile(r"^export const DEFAULT_GOOGLE_CLIENT_ID = '[^']*';$", re.M)
+
+
+def preset_module(preset):
+    with open(os.path.join(root, STORAGE_MODULE), encoding='utf-8', newline='') as fh:
+        src = fh.read()
+    line = f'export const DEFAULT_GOOGLE_CLIENT_ID = {json.dumps(preset)};'
+    out, n = PRESET_LINE.subn(lambda _m: line, src)
+    if n != 1:
+        failures.append(f'DEFAULT_GOOGLE_CLIENT_ID line not found once in {STORAGE_MODULE} ({n})')
+    return out
+
+
+def open_page(browser, drive, local, settle=True, init=None, clock=False, preset=''):
     """clock=True installs Playwright's fake clock, which replaces the window.__nowOffset shim;
-    such scenarios move time with pg.clock.run_for() instead."""
+    such scenarios move time with pg.clock.run_for() instead. preset: the DEFAULT_GOOGLE_CLIENT_ID
+    the app is served with."""
     ctx = browser.new_context(service_workers='block')
     contexts.append(ctx)
     ctx.set_default_timeout(5000)
@@ -285,6 +302,8 @@ def open_page(browser, drive, local, settle=True, init=None, clock=False):
 
     def router(route):
         url = route.request.url
+        if url.startswith(base) and urlparse(url).path == f'/{STORAGE_MODULE}':
+            return route.fulfill(status=200, content_type='text/javascript; charset=utf-8', body=preset_module(preset))
         if url.startswith(base):
             return route.continue_()
         if url.startswith('https://www.googleapis.com/'):
