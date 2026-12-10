@@ -1,8 +1,11 @@
-// Unit tests for the catalog schema in js/schema.js (issue #10: active sorting per device).
+// Unit tests for the catalog schema in js/schema.js (issue #10: active sorting per device;
+// issue #9: cover version coverUpdatedAt, schema v4).
 // Run from the repo root: node --test tests/*.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SCHEMA_VERSION, migrateCatalog, createEmptyCatalog, createDemoCatalog } from '../js/schema.js';
+import {
+  SCHEMA_VERSION, migrateCatalog, normalizeItem, createEmptyCatalog, createDemoCatalog, isCoverCurrent, hasOwnCover
+} from '../js/schema.js';
 
 const V2_CATALOG = {
   schemaVersion: 2,
@@ -24,20 +27,20 @@ const V2_CATALOG = {
   activeSortingId: 'sort-custom'
 };
 
-test('the schema version is 3', () => {
-  assert.equal(SCHEMA_VERSION, 3);
+test('the schema version is 4', () => {
+  assert.equal(SCHEMA_VERSION, 4);
 });
 
-test('v2 → v3 drops activeSortingId and keeps updatedAt and revision', () => {
+test('v2 → v4 drops activeSortingId and keeps updatedAt and revision', () => {
   const migrated = migrateCatalog(structuredClone(V2_CATALOG));
   assert.equal('activeSortingId' in migrated, false);
-  assert.equal(migrated.schemaVersion, 3);
+  assert.equal(migrated.schemaVersion, 4);
   assert.equal(migrated.updatedAt, V2_CATALOG.updatedAt);
   assert.equal(migrated.revision, V2_CATALOG.revision);
   assert.ok(migrated.sortings.some((s) => s.id === 'sort-custom'), 'custom sorting kept');
 });
 
-test('a v3 catalog round-trips unchanged', () => {
+test('a migrated catalog round-trips unchanged', () => {
   const v3 = migrateCatalog(structuredClone(V2_CATALOG));
   const again = migrateCatalog(JSON.parse(JSON.stringify(v3)));
   assert.deepEqual(again, v3);
@@ -52,6 +55,84 @@ test('a v3 catalog that still carries activeSortingId (old client, import) loses
 test('new, demo and fallback catalogs carry no activeSortingId', () => {
   for (const catalog of [createEmptyCatalog(), createDemoCatalog(), migrateCatalog(null), migrateCatalog([])]) {
     assert.equal('activeSortingId' in catalog, false);
-    assert.equal(catalog.schemaVersion, 3);
+    assert.equal(catalog.schemaVersion, 4);
   }
+});
+
+// --- Schema v4: cover version (issue #9) ---
+
+const V3_CATALOG = {
+  schemaVersion: 3,
+  updatedAt: '2026-12-02T08:00:00.000Z',
+  revision: 12,
+  items: [
+    { id: 'p0', artist: 'A', title: 'Own Photo', format: 'Vinyl', hasLocalCover: true, coverDriveFileId: 'cov-p0' },
+    { id: 'p1', artist: 'B', title: 'Official', format: 'CD', coverUrl: 'https://example.com/c.jpg' },
+    { id: 'p2', artist: 'C', title: 'None', format: 'Vinyl' }
+  ],
+  shelf: { sections: [{ id: 'sec-1', name: 'Fach 1', itemIds: ['p0', 'p1', 'p2'] }] },
+  sortings: []
+};
+
+test('v3 → v4 adds coverUpdatedAt null and keeps updatedAt, revision and cover fields', () => {
+  const migrated = migrateCatalog(structuredClone(V3_CATALOG));
+  assert.equal(migrated.schemaVersion, 4);
+  assert.equal(migrated.updatedAt, V3_CATALOG.updatedAt);
+  assert.equal(migrated.revision, V3_CATALOG.revision);
+  assert.deepEqual(migrated.items.map((i) => i.coverUpdatedAt), [null, null, null]);
+  assert.equal(migrated.items[0].hasLocalCover, true);
+  assert.equal(migrated.items[0].coverDriveFileId, 'cov-p0');
+  assert.equal(migrated.items[1].coverUrl, 'https://example.com/c.jpg');
+  assert.deepEqual(migrated.shelf.sections[0].itemIds, ['p0', 'p1', 'p2']);
+});
+
+test('a v4 catalog with cover versions round-trips unchanged', () => {
+  const v4 = migrateCatalog(structuredClone(V3_CATALOG));
+  v4.items[0].coverUpdatedAt = '2026-12-03T10:00:00.000Z';
+  const again = migrateCatalog(JSON.parse(JSON.stringify(v4)));
+  assert.deepEqual(again, v4);
+  assert.equal(again.items[0].coverUpdatedAt, '2026-12-03T10:00:00.000Z');
+});
+
+test('normalizeItem: a missing, empty or non-string coverUpdatedAt becomes null', () => {
+  assert.equal(normalizeItem({}).coverUpdatedAt, null);
+  assert.equal(normalizeItem({ coverUpdatedAt: '' }).coverUpdatedAt, null);
+  assert.equal(normalizeItem({ coverUpdatedAt: 42 }).coverUpdatedAt, null);
+  assert.equal(normalizeItem({ coverUpdatedAt: null }).coverUpdatedAt, null);
+  assert.equal(normalizeItem({ coverUpdatedAt: '2026-12-03T10:00:00.000Z' }).coverUpdatedAt, '2026-12-03T10:00:00.000Z');
+});
+
+test('new and demo catalogs carry coverUpdatedAt null on every item', () => {
+  for (const item of createDemoCatalog().items) assert.equal(item.coverUpdatedAt, null);
+});
+
+test('isCoverCurrent: truth table of item version against cached version', () => {
+  const V1 = '2026-12-03T10:00:00.000Z';
+  const V2 = '2026-12-05T10:00:00.000Z';
+  const rows = [
+    // [item.coverUpdatedAt, cached version, current?]
+    [undefined, null, true],   // legacy item (field missing) and legacy cache entry (no header)
+    [undefined, undefined, true],
+    [null, null, true],        // migrated v3 item, legacy cache entry
+    [null, undefined, true],
+    [null, V1, false],         // field dropped by an old client: one re-download
+    [V1, null, false],         // legacy cache entry, photo changed since: download
+    [V1, undefined, false],
+    [V1, V1, true],            // unchanged photo: no download
+    [V2, V1, false],           // replaced on another device: download
+    [V1, V2, false]
+  ];
+  for (const [itemVersion, cachedVersion, expected] of rows) {
+    const item = itemVersion === undefined ? {} : { coverUpdatedAt: itemVersion };
+    assert.equal(isCoverCurrent(item, cachedVersion), expected, `${itemVersion} vs ${cachedVersion}`);
+  }
+});
+
+test('hasOwnCover: own photo only without an official cover URL', () => {
+  assert.equal(hasOwnCover({ hasLocalCover: true }), true);
+  assert.equal(hasOwnCover({ coverDriveFileId: 'cov-1' }), true);
+  assert.equal(hasOwnCover({ hasLocalCover: true, coverDriveFileId: 'cov-1' }), true);
+  assert.equal(hasOwnCover({}), false);
+  assert.equal(hasOwnCover({ hasLocalCover: false, coverDriveFileId: null }), false);
+  assert.equal(hasOwnCover({ coverUrl: 'https://example.com/c.jpg', hasLocalCover: true }), false);
 });
