@@ -47,6 +47,8 @@ export function setupSortManager({
     heading.textContent = editing ? t('sortManager.editHeading', { name: editing.name }) : t('sortManager.newHeading');
   }
 
+  renderHeading();
+
   function resetForm() {
     form.reset();
     editIdInput.value = '';

@@ -43,6 +43,14 @@ export function setupMediaModal({
     }
   }
 
+  // The nodes this editor renders, before it is first opened and after a language switch.
+  function retranslate() {
+    if (dialog.open) return; // cannot happen: Settings, where the language is chosen, is closed meanwhile
+    titleEl.textContent = t('media.titleNew');
+    renderPreview(null);
+  }
+  retranslate();
+
   function populateShelfSelect(catalog, itemId) {
     let currentSecId = '';
     if (itemId) {
@@ -301,5 +309,5 @@ export function setupMediaModal({
     renderPreview(src);
   }
 
-  return { open, showArrivedCover };
+  return { open, showArrivedCover, retranslate };
 }

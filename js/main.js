@@ -95,8 +95,10 @@ function newEmptyCatalog() {
 
 // Apply initial theme & view mode
 document.documentElement.dataset.theme = state.settings.theme || 'dark';
-// The static texts of index.html from the string catalog, before any module reads or wires them.
+// The static texts of index.html from the string catalog, before any module reads or wires them,
+// and the conflict dialog's default reason (the other nodes the code renders follow below).
 applyTranslations(document);
+renderConflictTexts();
 // The entered Client ID, else the optional preset (DEFAULT_GOOGLE_CLIENT_ID). The preset is used
 // here only and never copied into the settings.
 driveAdapter.init(effectiveGoogleClientId(state.settings));
@@ -1136,10 +1138,14 @@ function openConflictModal(remotePayload, reason, basis) {
 }
 
 // The texts of the shown conflict: why it was decided, and both catalogs' counts and dates.
+// Without one, the dialog's default reason (startup, language switch).
 function renderConflictTexts() {
-  if (!pendingConflict) return;
-  const { remote, reason } = pendingConflict;
   const reasonEl = document.getElementById('conflict-reason');
+  if (!pendingConflict) {
+    reasonEl.innerHTML = tHtml('conflict.remoteChanged.html');
+    return;
+  }
+  const { remote, reason } = pendingConflict;
   const remoteCount = remote.catalog.items.length;
   if (reason === 'local-emptied') {
     reasonEl.textContent = t('conflict.localEmptied', { count: remoteCount });
@@ -1497,6 +1503,7 @@ function switchLanguage(lang) {
   document.getElementById('sync-status-label').textContent = t(state.syncLabelKey);
   renderAll();
   renderConflictTexts();
+  mediaModal.retranslate();
   settingsModal.retranslate();
   sortManager.retranslate();
 }
