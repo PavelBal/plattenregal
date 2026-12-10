@@ -2,7 +2,14 @@ import { createEmptyCatalog, createDemoCatalog } from './schema.js';
 import { LocalStorageAdapter } from './storage/storage-interface.js';
 import { GoogleDriveAdapter, SyncConflictError } from './storage/google-drive-adapter.js';
 import { applySorting } from './core/sorting-engine.js';
-import { decideSyncAction, needsRemoteCatalog, conflictReason } from './core/sync-decision.js';
+import {
+  decideSyncAction,
+  needsRemoteCatalog,
+  conflictReason,
+  addPendingStamp,
+  dropPendingStamp,
+  settlePendingStamps
+} from './core/sync-decision.js';
 import { exportCatalogJson, exportActiveViewMarkdown, readImportedJsonFile } from './services/export-service.js';
 import { renderSortingsBar, renderGenreFilterOptions, renderCatalog, escapeHtml } from './ui/catalog-view.js';
 import { setupMediaModal } from './ui/media-modal.js';
@@ -135,9 +142,26 @@ let syncEpoch = 0;
 
 // The only way to change the epoch. Running Drive requests of the old epoch are aborted so the
 // sync lock frees at once; abortWrites: false (the clear) lets an upload already in flight finish.
+// Pending upload stamps belong to the old link and baseline, so they are forgotten.
 function bumpSyncEpoch({ abortWrites }) {
   syncEpoch++;
   driveAdapter.abortInFlight({ includeWrites: abortWrites });
+  setPendingPushStamps([]);
+}
+
+// Pending upload stamps (settings.pendingPushStamps): the updatedAt of each snapshot sent to
+// Drive whose upload is not confirmed. A sync that finds one of them on Drive adopts it as the
+// baseline instead of asking or pulling (see decideSyncAction()). A failed write (storage full
+// or blocked) keeps the list in memory and is only logged: it never stops an upload.
+function setPendingPushStamps(list) {
+  const current = state.settings.pendingPushStamps;
+  if (Array.isArray(current) && current.length === list.length && current.every((s, i) => s === list[i])) return;
+  state.settings = { ...state.settings, pendingPushStamps: list };
+  try {
+    localStore.saveSettings(state.settings);
+  } catch (err) {
+    console.warn('Ausstehende Uploads konnten nicht gespeichert werden:', err);
+  }
 }
 
 // Dialogs that hold catalog drafts. Settings and the conflict dialog hold none.
@@ -417,9 +441,15 @@ async function pushToDrive({ silent = false, expectedRemoteModifiedTime, decisio
     // Snapshot: an edit made during the upload keeps the catalog dirty for the next sync.
     const snapshot = JSON.parse(JSON.stringify(state.catalog));
     if (decisionStamp !== undefined && snapshot.updatedAt !== decisionStamp) return 'retry';
+    // Remembered before the upload starts: if its answer is lost (deadline), a later sync that
+    // finds this snapshot on Drive knows it is this device's own. Kept on failure; a stamp of an
+    // upload that never left is harmless.
+    setPendingPushStamps(addPendingStamp(state.settings.pendingPushStamps, snapshot.updatedAt));
     const cached = { ...state.settings, lastRemoteModifiedTime: expectedRemoteModifiedTime };
     const res = await driveAdapter.pushCatalog(snapshot, { cached });
     if (epoch !== syncEpoch) return null;
+    // Only this snapshot is confirmed; an older timed-out upload may still land later.
+    setPendingPushStamps(dropPendingStamp(state.settings.pendingPushStamps, snapshot.updatedAt));
     updateSettings({ driveFileId: res.fileId, driveFolderId: res.folderId, driveCoversFolderId: res.coversFolderId });
     recordBaseline(res.modifiedTime, snapshot.updatedAt);
     return 'ok';
@@ -594,17 +624,29 @@ async function runSync({ interactive }) {
     }
     const remotePayload = { ...remote, catalog: remoteCatalog };
     const remoteHasItems = remoteCatalog ? remoteCatalog.items.length > 0 : null;
+    const pendingStamps = state.settings.pendingPushStamps;
     const action = decideSyncAction({
       ...input,
       remoteHasItems,
-      sameUpdatedAt: remoteCatalog ? remoteCatalog.updatedAt === localStamp : null
+      sameUpdatedAt: remoteCatalog ? remoteCatalog.updatedAt === localStamp : null,
+      remoteIsOwnUpload: remoteCatalog
+        ? Array.isArray(pendingStamps) && pendingStamps.includes(remoteCatalog.updatedAt)
+        : null
     });
 
     switch (action) {
+      case 'adopt-own-upload':
+        // Drive holds a snapshot this device uploaded without getting the answer. Record it as
+        // the baseline and decide again: newer local work is then pushed without a dialog, and
+        // the older snapshot is never pulled over it.
+        recordBaseline(remote.modifiedTime, remoteCatalog.updatedAt);
+        setPendingPushStamps(settlePendingStamps(pendingStamps, remoteCatalog.updatedAt));
+        return 'retry';
       case 'adopt-baseline':
         // A local edit made during the download: decide again (no false "Synchronisiert").
         if (state.catalog.updatedAt !== localStamp) return 'retry';
         recordBaseline(remote.modifiedTime, localStamp);
+        setPendingPushStamps(settlePendingStamps(state.settings.pendingPushStamps, localStamp));
       // falls through
       case 'noop':
         setSyncIndicator('ok', 'Synchronisiert');

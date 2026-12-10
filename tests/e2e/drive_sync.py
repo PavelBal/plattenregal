@@ -1588,6 +1588,7 @@ try:
             check(not conflict_open(pg), 'no conflict dialog')
             check(len(d.uploaded) == 1, f'no second upload ({len(d.uploaded)})')
             check(baseline(pg) == (d.modified, U2), f'baseline adopted ({baseline(pg)})')
+            check(setting(pg, 'pendingPushStamps') == [], f'the stamp seen on Drive is settled ({setting(pg, "pendingPushStamps")})')
 
         with scenario('110. "Lokale Version hochladen" times out: "Offline" and a toast, no baseline, asked again'):
             d = FakeDrive(remote=REMOTE_OTHER, modified=M1, hold={'upload': [1]})
@@ -1617,6 +1618,98 @@ try:
             check(cards(pg) == 2 and baseline(pg) == (M0, U0), f'nothing applied ({cards(pg)} cards, {baseline(pg)})')
             pg.click('#btn-sync-status')
             check(wait_conflict(pg), 'the next sync finds the conflict again')
+
+        # --- issue #15: pending upload stamps. Drive holding one of this device's own unconfirmed
+        # uploads is adopted as the baseline, never shown as a conflict or pulled over newer work. ---
+        def lost_upload_answer():
+            """Startup push of LOCAL_EDITED (U2) reaches Drive, its answer is lost: "Offline" after
+            30 s, no baseline, U2 remembered as a pending upload."""
+            d = FakeDrive(remote=catalog(U0, 1, 'l'), modified=M0, lose_upload_reply=1)
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: LOCAL_EDITED},
+                                settle=False, clock=True)
+            check(wait_py(pg, lambda: len(d.uploaded) == 1), 'upload written on Drive')
+            pg.clock.run_for(30100)
+            check(wait_label(pg, 'Offline'), f'badge after the lost answer ({label(pg)})')
+            check(baseline(pg) == (M0, U0), 'no baseline without an answer')
+            check(setting(pg, 'pendingPushStamps') == [U2], f'U2 pending ({setting(pg, "pendingPushStamps")})')
+            return d, pg
+
+        with scenario('112. lost upload answer, then a local edit: the next sync uploads the edit, no conflict'):
+            d, pg = lost_upload_answer()
+            stamp = edit_locally(pg)  # its automatic sync finds Drive holding this device's U2
+            check(wait_py(pg, lambda: len(d.uploaded) == 2), f'the edit is uploaded ({len(d.uploaded)})')
+            wait_idle(pg)
+            check(not conflict_open(pg), 'no conflict dialog')
+            check(d.remote.get('updatedAt') == stamp, f'Drive holds the newer catalog ({d.remote.get("updatedAt")})')
+            check(baseline(pg) == (d.modified, stamp), f'baseline recorded ({baseline(pg)})')
+            check(setting(pg, 'pendingPushStamps') == [], f'no pending stamps ({setting(pg, "pendingPushStamps")})')
+            check(label(pg) == 'Synchronisiert', f'badge ({label(pg)})')
+            check(not success_toasts(pg), f'automatic sync is silent ({toasts(pg)})')
+
+        with scenario('113. a timed-out upload lands on Drive after a newer push: no pull, the newer catalog again'):
+            d = FakeDrive(remote=catalog(U0, 1, 'l'), modified=M0, hold={'upload': [1]})
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: LOCAL_EDITED},
+                                settle=False, clock=True)
+            check(wait_py(pg, lambda: len(d.held) == 1), 'upload of U2 held')
+            pg.clock.run_for(30100)
+            check(wait_label(pg, 'Offline'), f'badge after the deadline ({label(pg)})')
+            stamp = edit_locally(pg)
+            check(wait_py(pg, lambda: len(d.uploaded) == 1), f'the edit is uploaded ({len(d.uploaded)})')
+            wait_idle(pg)
+            check(baseline(pg) == (d.modified, stamp), f'baseline after the second push ({baseline(pg)})')
+            d.release()  # Drive commits the timed-out upload of U2 late, over the newer catalog
+            check(d.remote.get('updatedAt') == U2 and len(d.uploaded) == 2, 'Drive now holds the older U2')
+            pg.click('#btn-sync-status')
+            check(wait_toast(pg, 'Katalog auf Google Drive gespeichert.'), f'the newer catalog uploaded again ({toasts(pg)})')
+            check(not conflict_open(pg), 'no conflict dialog')
+            check(local_stamp(pg) == stamp and cards(pg) == 2, f'no pull of the older catalog ({local_stamp(pg)})')
+            check(not any(t.startswith('Katalog von Google Drive aktualisiert') for t in toasts(pg)), f'no pull toast ({toasts(pg)})')
+            check(len(d.uploaded) == 3 and d.remote.get('updatedAt') == stamp, f'Drive holds the newer catalog ({d.remote.get("updatedAt")})')
+            check(baseline(pg) == (d.modified, stamp), f'baseline recorded ({baseline(pg)})')
+            check(setting(pg, 'pendingPushStamps') == [], f'no pending stamps ({setting(pg, "pendingPushStamps")})')
+
+        with scenario('114. pending stamps stay in the settings and are cleared by "Trennen" and "Leeren"'):
+            d, pg = lost_upload_answer()
+            check('pendingPushStamps' not in json.dumps(d.remote), 'not in catalog.json')
+            check('pendingPushStamps' not in json.dumps(ls(pg, CATALOG_KEY)), 'not in the stored catalog')
+            pg.click('#btn-open-settings')
+            exported = download_text(pg, '#btn-export-json')
+            check('pendingPushStamps' not in exported, 'not in the JSON export')
+            pg.evaluate("""() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+              writeText(text) { window.__clip = text; return Promise.resolve(); } } })""")
+            pg.click('#btn-copy-config-code')
+            wait_js(pg, "typeof window.__clip === 'string'")
+            cfg = base64.b64decode(pg.evaluate('window.__clip').split(':', 1)[1]).decode('utf-8')
+            check('pendingPushStamps' not in cfg and U2 not in cfg, 'not in the Konfig-Code')
+            pg.click('#btn-gdrive-disconnect')
+            check(setting(pg, 'pendingPushStamps') == [], f'cleared by "Trennen" ({setting(pg, "pendingPushStamps")})')
+            print('114b. "Lokalen Katalog leeren" clears them too')
+            d, pg = lost_upload_answer()
+            pg.click('#btn-open-settings')
+            pg.click('#btn-clear-local')  # confirm() is accepted
+            check(setting(pg, 'pendingPushStamps') == [], f'cleared by "Leeren" ({setting(pg, "pendingPushStamps")})')
+
+        with scenario('115. the stamp cannot be stored: the upload still happens'):
+            # The first settings write that records a pending stamp fails (storage full).
+            fail_stamp_write = f"""(() => {{
+              const realSet = Storage.prototype.setItem;
+              window.__stampWriteFailed = false;
+              Storage.prototype.setItem = function (key, value) {{
+                if (key === {json.dumps(SETTINGS_KEY)} && !window.__stampWriteFailed && /"pendingPushStamps":\\["/.test(value)) {{
+                  window.__stampWriteFailed = true;
+                  throw new Error('QuotaExceededError');
+                }}
+                return realSet.call(this, key, value);
+              }};
+            }})();"""
+            d = FakeDrive(remote=catalog(U0, 1, 'l'), modified=M0)
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: LOCAL_EDITED},
+                                init=fail_stamp_write)
+            check(pg.evaluate('window.__stampWriteFailed') is True, 'the stamp write failed')
+            check(len(d.uploaded) == 1 and d.remote.get('updatedAt') == U2, f'uploaded anyway ({len(d.uploaded)})')
+            check(baseline(pg) == (d.modified, U2), f'baseline recorded ({baseline(pg)})')
+            check(label(pg) == 'Synchronisiert', f'badge ({label(pg)})')
+            check(setting(pg, 'pendingPushStamps') == [], f'no pending stamps stored ({setting(pg, "pendingPushStamps")})')
 
         b.close()
 except Exception as exc:
