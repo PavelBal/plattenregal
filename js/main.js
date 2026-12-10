@@ -636,18 +636,33 @@ async function uploadMissingLocalCovers(epoch = syncEpoch) {
 // The single place where Drive IDs of uploaded photos reach the catalog: at the end of an upload
 // pass, synchronously, only in its epoch (after "Trennen", an account switch or "Leeren" nothing
 // is applied; the file is found by name later), and only to the current item with that ID that is
-// still pending with the uploaded photo's version.
+// still pending with the uploaded photo's version. The IDs are stored on this device first and
+// published (and the session-only copies dropped) only after that save worked; if it fails,
+// everything stays pending, the push fails and the next push uploads the photos again.
 function applyUploadedCovers(uploaded, epoch) {
-  if (epoch !== syncEpoch || uploaded.length === 0) return;
-  let changed = false;
+  if (epoch !== syncEpoch) return;
+  const ids = new Map();
   for (const { itemId, version, driveId } of uploaded) {
     const item = currentItem(itemId);
-    if (!item || !isCoverPending(item) || (item.coverUpdatedAt ?? null) !== version) continue;
-    item.coverDriveFileId = driveId;
-    sessionOnlyCovers.delete(itemId);
-    changed = true;
+    if (item && isCoverPending(item) && (item.coverUpdatedAt ?? null) === version) ids.set(itemId, driveId);
   }
-  if (changed) localStore.saveCatalog(state.catalog);
+  if (ids.size === 0) return;
+  const staged = {
+    ...state.catalog,
+    items: state.catalog.items.map((i) => (ids.has(i.id) ? { ...i, coverDriveFileId: ids.get(i.id) } : i))
+  };
+  try {
+    localStore.saveCatalog(staged);
+  } catch (err) {
+    const failure = new Error('Katalog konnte auf diesem Gerät nicht gespeichert werden.');
+    failure.cause = err;
+    throw failure;
+  }
+  for (const item of state.catalog.items) {
+    if (!ids.has(item.id)) continue;
+    item.coverDriveFileId = ids.get(item.id);
+    sessionOnlyCovers.delete(item.id);
+  }
 }
 
 // Keeps only session-only photos whose item is still pending with that very version.

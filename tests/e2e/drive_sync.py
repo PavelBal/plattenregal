@@ -717,6 +717,21 @@ DECODE_GATE = """
 HOLD_DECODES = "() => { window.__decodeGate = new Promise((r) => { window.__openDecodes = r; }); }"
 OPEN_DECODES = "() => { window.__openDecodes(); window.__decodeGate = null; }"
 
+# Makes the next window.__failCatalogWrites writes of the stored catalog fail (storage full).
+FAIL_CATALOG_WRITES = """
+(() => {
+  const realSet = Storage.prototype.setItem;
+  window.__failCatalogWrites = 0;
+  Storage.prototype.setItem = function (key, value) {
+    if (key === 'plattenregal_catalog_v2' && window.__failCatalogWrites > 0) {
+      window.__failCatalogWrites--;
+      throw new DOMException('Quota exceeded', 'QuotaExceededError');
+    }
+    return realSet.call(this, key, value);
+  };
+})();
+"""
+
 # A browser whose Cache API refuses (e.g. private browsing): caches.open() rejects.
 NO_CACHE_API = """
 (() => {
@@ -3017,6 +3032,30 @@ try:
             quiet(pg)
             check(shown_cover(pg, 'l0') == 'old-jpeg', f'nothing shown from the old epoch ({shown_cover(pg, "l0")})')
             check(cached_cover(pg, 'l0') == {'text': 'old-jpeg', 'version': CV1}, f'nothing cached ({cached_cover(pg, "l0")})')
+
+        with scenario('137. the catalog cannot be stored after a photo upload: the photo stays pending, the next push finishes'):
+            local = cover_catalog(U0, [item(0, 'l'), item(1, 'l')])
+            d = FakeDrive(remote=local, modified=M0)
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: MANUAL, TOKEN_KEY: valid_token(), CATALOG_KEY: local},
+                                init=NO_CACHE_API + FAIL_CATALOG_WRITES)
+            d.cover_upload_errors.append(503)  # the editor's own upload fails: the photo is only in memory
+            set_photo_and_save(pg, 'l0')
+            check(wait_toast(pg, SESSION_ONLY), 'session-only photo')
+            pg.evaluate('window.__failCatalogWrites = 1')
+            pg.click('#btn-sync-status')
+            check(wait_label(pg, 'Sync-Fehler'), f'the push fails ({label(pg)})')
+            check(wait_toast(pg, 'Katalog konnte auf diesem Gerät nicht gespeichert werden.'), f'German error ({toasts(pg)})')
+            check(len(d.cover_ok_bodies) == 1 and not d.uploaded, 'photo on Drive, catalog not pushed')
+            check((local_item(pg, 'l0') or {}).get('coverDriveFileId') is None, 'stored catalog unchanged')
+            pg.click('#btn-sync-status')
+            check(wait_py(pg, lambda: len(d.uploaded) == 1), 'the next push goes through')
+            check(len(d.cover_ok_bodies) == 2 and b'JFIF' in d.cover_ok_bodies[1], 'the photo is uploaded again from memory')
+            drive_id = d.cover_ids.get('l0', 'no upload')
+            check((pushed_item(d, 'l0') or {}).get('coverDriveFileId') == drive_id, f'pushed with its Drive ID ({drive_id})')
+            check((local_item(pg, 'l0') or {}).get('coverDriveFileId') == drive_id, 'and stored on this device')
+            reload(pg)
+            check(wait_py(pg, lambda: shown_cover(pg, 'l0') not in (None, 'broken image', 'revoked blob URL')),
+                  'after a reload the photo comes from Drive')
 
         b.close()
 except Exception as exc:
