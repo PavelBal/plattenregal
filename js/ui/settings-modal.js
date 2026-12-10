@@ -13,6 +13,27 @@ export const CONFIG_CODE_ERRORS = {
 };
 const CONFIG_SAVE_ERROR = 'Die Einstellungen ließen sich auf diesem Gerät nicht speichern (Browser-Speicher voll oder gesperrt).';
 
+const PRESET_CLIENT_ID_PLACEHOLDER = 'Voreingestellt – eigene Client-ID optional';
+const PRESET_CLIENT_ID_STATUS = 'Voreingestellte Client-ID aktiv, aktuell nicht verbunden.';
+
+// What the Konfig-Code carries: only the Client ID entered on this device (never the preset),
+// the Gemini API key and model. No token, account email, Drive IDs or sync baseline.
+export function configCodePayload(settings) {
+  return {
+    googleClientId: settings.googleClientId || '',
+    geminiApiKey: settings.geminiApiKey || '',
+    geminiModel: settings.geminiModel || DEFAULT_GEMINI_MODEL
+  };
+}
+
+// The settings an imported Konfig-Code changes. A code without a Client ID (copied on a device that
+// uses the preset or has none) keeps the Client ID entered here instead of clearing it.
+export function configImportPatch(config) {
+  const patch = { ...config };
+  if (!patch.googleClientId) delete patch.googleClientId;
+  return patch;
+}
+
 export function encodeConfigCode(payload) {
   let binary = '';
   for (const byte of new TextEncoder().encode(JSON.stringify(payload))) binary += String.fromCharCode(byte);
@@ -95,10 +116,15 @@ export function setupSettingsModal({
   const btnConnect = document.getElementById('btn-gdrive-connect');
   const btnSyncNow = document.getElementById('btn-gdrive-sync-now');
   const btnDisconnect = document.getElementById('btn-gdrive-disconnect');
+  const clientIdPlaceholder = clientIdInput.placeholder;
 
   function refreshView() {
-    const { settings, driveConnected, driveNeedsReconnect } = getState();
+    // clientIdSource: 'entered' | 'preset' | null (googleClientIdSource()).
+    const { settings, driveConnected, driveNeedsReconnect, clientIdSource } = getState();
+    // The field shows only the Client ID entered here; a preset shows as placeholder.
     clientIdInput.value = settings.googleClientId || '';
+    const presetActive = clientIdSource === 'preset';
+    clientIdInput.placeholder = presetActive ? PRESET_CLIENT_ID_PLACEHOLDER : clientIdPlaceholder;
     autoSyncCheck.checked = Boolean(settings.autoSync);
     geminiKeyInput.value = settings.geminiApiKey || '';
     geminiModelInput.value = settings.geminiModel || DEFAULT_GEMINI_MODEL;
@@ -113,8 +139,10 @@ export function setupSettingsModal({
         ? new Date(settings.lastRemoteModifiedTime).toLocaleString('de-DE')
         : 'noch nicht synchronisiert';
       gdriveDetail.textContent = `Verbunden mit Google Drive. Letzter Stand: ${last}`;
-    } else if (settings.googleClientId) {
+    } else if (clientIdSource === 'entered') {
       gdriveDetail.textContent = 'Client-ID gespeichert, aktuell nicht verbunden.';
+    } else if (presetActive) {
+      gdriveDetail.textContent = PRESET_CLIENT_ID_STATUS;
     } else {
       gdriveDetail.textContent = 'Noch nicht eingerichtet (Anleitung in README.md).';
     }
@@ -173,11 +201,7 @@ export function setupSettingsModal({
   document.getElementById('btn-copy-config-code').addEventListener('click', async () => {
     saveFormSettings();
     const { settings } = getState();
-    const code = encodeConfigCode({
-      googleClientId: settings.googleClientId,
-      geminiApiKey: settings.geminiApiKey,
-      geminiModel: settings.geminiModel
-    });
+    const code = encodeConfigCode(configCodePayload(settings));
     configCodeRes.textContent = '';
     try {
       await navigator.clipboard.writeText(code);
@@ -200,15 +224,16 @@ export function setupSettingsModal({
       return;
     }
     try {
-      onUpdateSettings(result.config);
+      onUpdateSettings(configImportPatch(result.config));
     } catch {
       configCodeRes.textContent = `✕ ${CONFIG_SAVE_ERROR}`;
       notify(CONFIG_SAVE_ERROR, 'error');
       return;
     }
     refreshView();
-    const { driveConnected } = getState();
-    const message = result.config.googleClientId && !driveConnected
+    // The next step is the sign-in when a Client ID (entered, imported or preset) is available.
+    const { driveConnected, clientIdSource } = getState();
+    const message = clientIdSource && !driveConnected
       ? 'Konfig-Code übernommen. Als Nächstes „Mit Google verbinden“, um deine Sammlung zu laden.'
       : 'Konfig-Code übernommen.';
     configCodeRes.textContent = `✓ ${message}`;
@@ -237,11 +262,16 @@ export function setupSettingsModal({
     dialog.close();
   });
 
-  function open() {
+  // focusClientId: opened to enter a Client ID (Drive connect without one).
+  function open({ focusClientId = false } = {}) {
     geminiTestRes.textContent = '';
     configCodeRes.textContent = '';
     refreshView();
-    dialog.showModal();
+    if (!dialog.open) dialog.showModal();
+    if (focusClientId) {
+      clientIdInput.focus();
+      clientIdInput.scrollIntoView({ block: 'center' });
+    }
   }
 
   return { open, refreshView };

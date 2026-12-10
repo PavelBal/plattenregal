@@ -5,6 +5,29 @@ const CATALOG_KEY = 'plattenregal_catalog_v2';
 const SETTINGS_KEY = 'plattenregal_settings_v1';
 const COVER_CACHE_NAME = 'plattenregal-covers-v1';
 
+// Optional preset: a public OAuth Web Client ID (…apps.googleusercontent.com) that lets Drive
+// sign-in work without entering one. Only a Client ID, never an API key, client secret or token.
+// It must belong to the same Google Cloud project as the Client ID the existing devices use
+// (drive.file access is per project), and it works only on the OAuth client's authorized
+// JavaScript origins. A fallback at sign-in only: never copied into the settings, the catalog,
+// exports or the Konfig-Code.
+export const DEFAULT_GOOGLE_CLIENT_ID = '';
+
+const trimmed = (value) => (typeof value === 'string' ? value.trim() : '');
+
+// Where the sign-in Client ID comes from: 'entered' (settings), 'preset' or null (none).
+export function googleClientIdSource(settings, preset = DEFAULT_GOOGLE_CLIENT_ID) {
+  if (trimmed(settings?.googleClientId)) return 'entered';
+  return trimmed(preset) ? 'preset' : null;
+}
+
+// The Client ID used for sign-in: the one entered in the settings, otherwise the preset.
+export function effectiveGoogleClientId(settings, preset = DEFAULT_GOOGLE_CLIENT_ID) {
+  const source = googleClientIdSource(settings, preset);
+  if (source === 'entered') return trimmed(settings.googleClientId);
+  return source === 'preset' ? trimmed(preset) : '';
+}
+
 export const DEFAULT_SETTINGS = {
   googleClientId: '',
   geminiApiKey: '',

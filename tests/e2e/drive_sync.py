@@ -5,7 +5,7 @@
 # in-memory fake (page.route) that stores catalog.json and its modifiedTime, so "another
 # device" is simulated by changing the fake between page loads or while a request is held.
 # All tokens and IDs are fake. Prints "E2E PASS" and exits 0 on success.
-import sys, os, json, base64, threading, http.server, functools, socketserver, time
+import sys, os, re, json, base64, threading, http.server, functools, socketserver, time
 from contextlib import contextmanager
 from urllib.parse import urlparse, parse_qs
 from playwright.sync_api import sync_playwright, Error as PlaywrightError
@@ -273,9 +273,26 @@ def scenario(title):
                 pass
 
 
-def open_page(browser, drive, local, settle=True, init=None, clock=False):
+# The served storage-interface.js always gets DEFAULT_GOOGLE_CLIENT_ID '' (or a scenario's fake
+# preset), so the suite does not depend on the value the repository ships (same as drive_auth.py).
+STORAGE_MODULE = 'js/storage/storage-interface.js'
+PRESET_LINE = re.compile(r"^export const DEFAULT_GOOGLE_CLIENT_ID = '[^']*';$", re.M)
+
+
+def preset_module(preset):
+    with open(os.path.join(root, STORAGE_MODULE), encoding='utf-8', newline='') as fh:
+        src = fh.read()
+    line = f'export const DEFAULT_GOOGLE_CLIENT_ID = {json.dumps(preset)};'
+    out, n = PRESET_LINE.subn(lambda _m: line, src)
+    if n != 1:
+        failures.append(f'DEFAULT_GOOGLE_CLIENT_ID line not found once in {STORAGE_MODULE} ({n})')
+    return out
+
+
+def open_page(browser, drive, local, settle=True, init=None, clock=False, preset=''):
     """clock=True installs Playwright's fake clock, which replaces the window.__nowOffset shim;
-    such scenarios move time with pg.clock.run_for() instead."""
+    such scenarios move time with pg.clock.run_for() instead. preset: the DEFAULT_GOOGLE_CLIENT_ID
+    the app is served with."""
     ctx = browser.new_context(service_workers='block')
     contexts.append(ctx)
     ctx.set_default_timeout(5000)
@@ -285,6 +302,8 @@ def open_page(browser, drive, local, settle=True, init=None, clock=False):
 
     def router(route):
         url = route.request.url
+        if url.startswith(base) and urlparse(url).path == f'/{STORAGE_MODULE}':
+            return route.fulfill(status=200, content_type='text/javascript; charset=utf-8', body=preset_module(preset))
         if url.startswith(base):
             return route.continue_()
         if url.startswith('https://www.googleapis.com/'):
@@ -380,6 +399,11 @@ def conflict_summary(pg):
 
 def primary_conflict_button(pg):
     return pg.evaluate("document.querySelector('#conflict-modal .modal-footer .btn-primary').id")
+
+
+def conflict_button_classes(pg):
+    return pg.evaluate("""() => Object.fromEntries(['btn-conflict-remote', 'btn-conflict-local']
+      .map((id) => [id, document.getElementById(id).className]))""")
 
 
 def toasts(pg):
@@ -1990,6 +2014,37 @@ try:
             check(len(d.uploaded) == 1 and len(d.remote.get('items', [])) == 1, 'no upload of the empty catalog')
             check(baseline(pg) == (d.modified, U2), f'the own upload was adopted ({baseline(pg)})')
             check(setting(pg, 'pendingPushStamps') == [], f'no pending stamps ({setting(pg, "pendingPushStamps")})')
+
+        with scenario('130. demo loaded, then the first connect finds another catalog: neither choice highlighted'):
+            d = FakeDrive(remote=REMOTE_OTHER, modified=M1)
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: {'googleClientId': 'test-client.example', 'autoSync': False}})
+            pg.click('#empty-demo-btn')
+            check(wait_cards(pg, 6), f'demo loaded ({cards(pg)} cards)')
+            check(not d.log, 'nothing sent before the connect')
+            pg.click('#btn-open-settings')
+            pg.click('#btn-gdrive-connect')
+            check(wait_conflict(pg), 'conflict dialog')
+            check(conflict_text(pg) == REASON_NO_BASELINE, f'reason: first connect ({conflict_text(pg)})')
+            cls = conflict_button_classes(pg)
+            check(all('btn-primary' not in c and 'btn-secondary' in c for c in cls.values()),
+                  f'neither button highlighted ({cls})')
+            focused = pg.evaluate('document.activeElement && document.activeElement.id')
+            check(focused == 'conflict-title', f'focus on the heading, not on a choice ({focused})')
+            check(not d.uploaded, 'nothing uploaded before a choice')
+            pg.click('#btn-conflict-remote')
+            check(wait_cards(pg, 3), f'Drive version applied ({cards(pg)} cards)')
+            pg.keyboard.press('Escape')  # close Settings
+            wait_js(pg, "!document.querySelector('dialog[open]')")
+            print('130b. a later conflict of another reason highlights as before')
+            edit_locally(pg)
+            d.push_from_other_device(catalog(U3, 4, 'r'), M2)
+            pg.click('#btn-sync-status')
+            check(wait_conflict(pg), 'conflict dialog')
+            check(REASON_REMOTE in conflict_text(pg), f'reason: remote changed ({conflict_text(pg)})')
+            check(primary_conflict_button(pg) == 'btn-conflict-local', 'upload is the primary button again')
+            check('btn-secondary' in conflict_button_classes(pg)['btn-conflict-remote'], 'Drive version secondary')
+            focused = pg.evaluate('document.activeElement && document.activeElement.id')
+            check(focused != 'conflict-title', f'default focus for other reasons ({focused})')
 
         b.close()
 except Exception as exc:

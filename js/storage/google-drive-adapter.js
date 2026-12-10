@@ -113,6 +113,11 @@ export class GoogleDriveAdapter {
     return Boolean(this.accessToken && Date.now() < this.tokenExpiresAt);
   }
 
+  // When the current token stops counting as valid (ms since the epoch), or 0 without one.
+  tokenExpiresAtMs() {
+    return this.isConnected() ? this.tokenExpiresAt : 0;
+  }
+
   init(clientId) {
     this.clientId = (clientId || '').trim();
     this.tokenClient = null;

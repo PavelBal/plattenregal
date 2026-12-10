@@ -1,5 +1,5 @@
 import { createEmptyCatalog, createDemoCatalog } from './schema.js';
-import { LocalStorageAdapter } from './storage/storage-interface.js';
+import { LocalStorageAdapter, effectiveGoogleClientId, googleClientIdSource } from './storage/storage-interface.js';
 import { GoogleDriveAdapter, SyncConflictError } from './storage/google-drive-adapter.js';
 import { applySorting } from './core/sorting-engine.js';
 import {
@@ -66,7 +66,9 @@ if (legacyActiveSortingId !== null && storedCatalog) {
 
 // Apply initial theme & view mode
 document.documentElement.dataset.theme = state.settings.theme || 'dark';
-driveAdapter.init(state.settings.googleClientId);
+// The entered Client ID, else the optional preset (DEFAULT_GOOGLE_CLIENT_ID). The preset is used
+// here only and never copied into the settings.
+driveAdapter.init(effectiveGoogleClientId(state.settings));
 
 // --- Toast Notifications ---
 // Modal dialogs sit in the browser's top layer, above every z-index, so toasts in <body> would be
@@ -117,12 +119,55 @@ function notify(message, type = 'info') {
 
 // --- Sync Status Indicator ---
 function setSyncIndicator(status, label) {
+  // A success state ("Synchronisiert", "Drive aktiv") needs a valid token: a request that started
+  // before the token expired can still succeed afterwards. The sync's toast stays; the badge shows
+  // the token state ("Neu verbinden") instead.
+  if (status === 'ok' && !driveAdapter.isConnected()) [status, label] = idleSyncState();
   state.syncStatus = status;
   state.syncLabel = label;
   const pill = document.getElementById('btn-sync-status');
   const lbl = document.getElementById('sync-status-label');
   pill.className = `sync-pill sync-${status}`;
   lbl.textContent = label;
+  // The empty state's Drive button and hint show only while Drive is not connected (CSS on
+  // html.drive-connected). Every token change made by the app (restored at startup, sign-in,
+  // "Trennen", account switch, 401) passes through here; armTokenExpiryTimer() covers a token
+  // that simply runs out.
+  const connected = driveAdapter.isConnected();
+  document.documentElement.classList.toggle('drive-connected', connected);
+  if (connected && document.activeElement?.classList.contains('js-empty-drive')) {
+    document.querySelector('#empty-add-btn')?.focus(); // the focused Drive button was hidden
+  }
+  armTokenExpiryTimer();
+}
+
+// One timer for the current token's expiry, re-armed on every badge change (so on every new
+// token) and cleared without a token. When it fires, the badge shows "Neu verbinden" and the
+// empty state its Drive button again, without a sign-in (that needs a tap). A running sync is
+// left to report its own end state (a success state then shows the token state, see
+// setSyncIndicator()); the check repeats until it is done.
+let tokenExpiryTimer = null;
+const TOKEN_EXPIRY_RECHECK_MS = 1000;
+
+function armTokenExpiryTimer() {
+  clearTimeout(tokenExpiryTimer);
+  tokenExpiryTimer = null;
+  const expiresAt = driveAdapter.tokenExpiresAtMs();
+  if (!expiresAt) return;
+  // + 50 ms: fire after isConnected() turned false; capped below the setTimeout maximum.
+  const delay = Math.min(Math.max(0, expiresAt - Date.now()) + 50, 2 ** 31 - 1);
+  tokenExpiryTimer = setTimeout(onTokenExpiryTimer, delay);
+}
+
+function onTokenExpiryTimer() {
+  tokenExpiryTimer = null;
+  if (driveAdapter.isConnected()) {
+    armTokenExpiryTimer(); // fired early (clock change)
+  } else if (state.syncStatus === 'busy') {
+    tokenExpiryTimer = setTimeout(onTokenExpiryTimer, TOKEN_EXPIRY_RECHECK_MS);
+  } else {
+    refreshSyncBadge();
+  }
 }
 
 // Settings that link this device to one Drive account's files. Reset when the account changes.
@@ -181,24 +226,24 @@ function isAnyDialogOpen() {
 // saved right after sign-in, even when the first sync then fails. "Trennen" clears both.
 function needsDriveReconnect() {
   return Boolean(
-    state.settings.googleClientId &&
+    effectiveGoogleClientId(state.settings) &&
     (state.settings.driveFileId || state.settings.driveAccountHint) &&
     !driveAdapter.isConnected()
   );
 }
 
-// The only writer of the idle badge state (connected / reconnect / disconnected / local).
-// Busy, conflict and error states are set by the sync code itself.
+// The idle badge state (connected / reconnect / disconnected / local) as [status, label].
+function idleSyncState() {
+  if (driveAdapter.isConnected()) return ['ok', 'Drive aktiv'];
+  if (needsDriveReconnect()) return ['warn', 'Neu verbinden'];
+  if (effectiveGoogleClientId(state.settings)) return ['local', 'Drive getrennt'];
+  return ['local', 'Lokal'];
+}
+
+// The only writer of the idle badge state. Busy, conflict and error states are set by the sync
+// code itself.
 function refreshSyncBadge() {
-  if (driveAdapter.isConnected()) {
-    setSyncIndicator('ok', 'Drive aktiv');
-  } else if (needsDriveReconnect()) {
-    setSyncIndicator('warn', 'Neu verbinden');
-  } else if (state.settings.googleClientId) {
-    setSyncIndicator('local', 'Drive getrennt');
-  } else {
-    setSyncIndicator('local', 'Lokal');
-  }
+  setSyncIndicator(...idleSyncState());
 }
 
 // --- Cover Resolver (Official URL -> Local Cache -> Google Drive Private Cover) ---
@@ -302,6 +347,8 @@ function renderAll() {
     onOpenItem: (id) => mediaModal.open(id),
     onOpenAdd: () => mediaModal.open(null),
     onLoadDemo: loadDemoData,
+    onConnectDrive: connectDriveFromEmptyState,
+    onOpenSettings: () => settingsModal.open(),
     onOpenShelfEditor: () => shelfEditor.open()
   });
 
@@ -346,7 +393,7 @@ function setActiveView(id) {
 function updateSettings(patch) {
   state.settings = { ...state.settings, ...patch };
   localStore.saveSettings(state.settings);
-  driveAdapter.init(state.settings.googleClientId);
+  driveAdapter.init(effectiveGoogleClientId(state.settings));
 }
 
 function formatMediaCount(n) {
@@ -769,6 +816,23 @@ async function connectDrive({ prompt = '' } = {}) {
   }
 }
 
+// "Mit Google Drive verbinden" in the empty state, decided at tap time. With a Client ID (entered
+// or preset) connectDrive() runs synchronously from the tap, so the GIS popup opens before the
+// first await; a known account (expired token) is passed as login_hint, as from the badge.
+function connectDriveFromEmptyState() {
+  // A sign-in is running: its own sync follows once the account hint and Drive IDs are settled.
+  if (connecting) return;
+  if (driveAdapter.isConnected()) {
+    // The button is hidden while connected; this covers a stale one (token restored meanwhile).
+    syncWithDrive({ interactive: true });
+  } else if (effectiveGoogleClientId(state.settings)) {
+    connectDrive({ prompt: '' });
+  } else {
+    settingsModal.open({ focusClientId: true });
+    notify('Für Google Drive zuerst eine OAuth Client-ID eintragen oder einen Konfig-Code einfügen.', 'info');
+  }
+}
+
 // Startup, resume and a deferred automatic sync: only with a valid token and auto-sync on.
 function maybeAutoSync() {
   if (!state.settings.autoSync || !driveAdapter.isConnected()) return false;
@@ -819,20 +883,29 @@ function openConflictModal(remotePayload, reason, basis) {
   } else {
     conflictReasonEl.innerHTML = CONFLICT_REMOTE_CHANGED_HTML;
   }
-  // For an emptied local catalog, taking the Drive version is the expected choice.
-  const preferRemote = reason === 'local-emptied';
+  // The highlighted choice: the Drive version for an emptied local catalog, the upload after a
+  // change on another device, none at the first connect (no-baseline: e.g. the demo collection
+  // against an existing Drive catalog, where neither side is the expected one).
+  const preferred = reason === 'local-emptied' ? 'remote' : reason === 'no-baseline' ? null : 'local';
   const btnRemote = document.getElementById('btn-conflict-remote');
   const btnLocal = document.getElementById('btn-conflict-local');
-  btnRemote.classList.toggle('btn-primary', preferRemote);
-  btnRemote.classList.toggle('btn-secondary', !preferRemote);
-  btnLocal.classList.toggle('btn-primary', !preferRemote);
-  btnLocal.classList.toggle('btn-secondary', preferRemote);
+  btnRemote.classList.toggle('btn-primary', preferred === 'remote');
+  btnRemote.classList.toggle('btn-secondary', preferred !== 'remote');
+  btnLocal.classList.toggle('btn-primary', preferred === 'local');
+  btnLocal.classList.toggle('btn-secondary', preferred !== 'local');
 
   summary.innerHTML = `
     <div><strong>Lokal:</strong> ${formatMediaCount(state.catalog.items.length)} (Stand: ${escapeHtml(localDate)})</div>
     <div><strong>Google Drive:</strong> ${formatMediaCount(remoteCount)} (Stand: ${escapeHtml(remoteDate)})</div>
   `;
-  if (!dialog.open) dialog.showModal();
+  if (dialog.open) return;
+  // Without a highlighted choice, keyboard focus does not pick a side either: the heading takes it.
+  // Otherwise the heading is not focusable, and the dialog focuses its first button as before.
+  const title = document.getElementById('conflict-title');
+  if (preferred === null) title.setAttribute('tabindex', '-1');
+  else title.removeAttribute('tabindex');
+  dialog.showModal();
+  if (preferred === null) title.focus();
 }
 
 // Rule 3: a choice runs under the sync lock, after any running sync, and only on the basis the
@@ -1039,13 +1112,14 @@ const settingsModal = setupSettingsModal({
   getState: () => ({
     settings: state.settings,
     driveConnected: driveAdapter.isConnected(),
-    driveNeedsReconnect: needsDriveReconnect()
+    driveNeedsReconnect: needsDriveReconnect(),
+    clientIdSource: googleClientIdSource(state.settings)
   }),
   notify,
   onUpdateSettings: (patch) => {
-    const previousClientId = state.settings.googleClientId;
+    const previousClientId = effectiveGoogleClientId(state.settings);
     updateSettings(patch);
-    if (state.settings.googleClientId !== previousClientId) refreshSyncBadge();
+    if (effectiveGoogleClientId(state.settings) !== previousClientId) refreshSyncBadge();
   },
   onConnectDrive: ({ connected = false } = {}) => connectDrive({ prompt: connected ? 'select_account' : '' }),
   onSyncNow: async () => {
