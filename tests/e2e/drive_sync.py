@@ -1340,7 +1340,7 @@ try:
             check(active_pill(pg) == 'sort-x', f'same sorting active after the update ({active_pill(pg)})')
             check(setting(pg, 'activeSortingId') == 'sort-x', f'setting holds it ({setting(pg, "activeSortingId")})')
             stored = ls(pg, CATALOG_KEY)
-            check('activeSortingId' not in stored and stored.get('schemaVersion') == 3,
+            check('activeSortingId' not in stored and stored.get('schemaVersion') == 4,
                   f'stored catalog migrated ({sorted(stored)})')
             check((stored.get('updatedAt'), stored.get('revision')) == (U0, 5), 'updatedAt and revision unchanged')
             check(not d.uploaded and not d.kinds('download'), f'no upload, no download ({d.log})')
@@ -1377,7 +1377,7 @@ try:
             check(active_pill(pg) == 'builtin-artist', f'view from the settings ({active_pill(pg)})')
             pg.click('#btn-open-settings')
             exported = json.loads(download_text(pg, '#btn-export-json'))
-            check('activeSortingId' not in exported and exported.get('schemaVersion') == 3,
+            check('activeSortingId' not in exported and exported.get('schemaVersion') == 4,
                   f'JSON export without activeSortingId ({sorted(exported)})')
             md = download_text(pg, '#btn-export-md')
             check('**Aktive Sortierung:** Interpret A–Z' in md, 'Markdown export names this device\'s view')
@@ -1424,7 +1424,7 @@ try:
             check(active_pill(pg) == 'sort-x' and setting(pg, 'activeSortingId') == 'sort-x',
                   f'view unchanged by the import ({active_pill(pg)})')
             stored = ls(pg, CATALOG_KEY)
-            check('activeSortingId' not in stored and stored.get('schemaVersion') == 3, f'stored catalog v3 ({sorted(stored)})')
+            check('activeSortingId' not in stored and stored.get('schemaVersion') == 4, f'stored catalog v4 ({sorted(stored)})')
             check(stored.get('updatedAt') not in (U0, v2_export['updatedAt']), 'import got a new stamp')
             check(wait_py(pg, lambda: len(d.uploaded) == 1), f'import uploaded ({d.kinds("upload")})')
             check(len(d.remote.get('items', [])) == 2 and 'activeSortingId' not in d.remote, 'Drive holds the import without a view')
