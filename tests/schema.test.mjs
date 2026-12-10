@@ -4,7 +4,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  SCHEMA_VERSION, migrateCatalog, normalizeItem, createEmptyCatalog, createDemoCatalog, isCoverCurrent, hasOwnCover
+  SCHEMA_VERSION, migrateCatalog, normalizeItem, createEmptyCatalog, createDemoCatalog, isCoverCurrent, hasOwnCover,
+  isCoverPending, isOwnPendingCopy
 } from '../js/schema.js';
 
 const V2_CATALOG = {
@@ -100,6 +101,8 @@ test('normalizeItem: a missing, empty or non-string coverUpdatedAt becomes null'
   assert.equal(normalizeItem({ coverUpdatedAt: 42 }).coverUpdatedAt, null);
   assert.equal(normalizeItem({ coverUpdatedAt: null }).coverUpdatedAt, null);
   assert.equal(normalizeItem({ coverUpdatedAt: '2026-12-03T10:00:00.000Z' }).coverUpdatedAt, '2026-12-03T10:00:00.000Z');
+  assert.equal(normalizeItem({ coverUpdatedAt: ' 2026-12-03T10:00:00.000Z\n' }).coverUpdatedAt, '2026-12-03T10:00:00.000Z');
+  assert.equal(normalizeItem({ coverUpdatedAt: '   ' }).coverUpdatedAt, null);
 });
 
 test('new and demo catalogs carry coverUpdatedAt null on every item', () => {
@@ -135,4 +138,27 @@ test('hasOwnCover: own photo only without an official cover URL', () => {
   assert.equal(hasOwnCover({}), false);
   assert.equal(hasOwnCover({ hasLocalCover: false, coverDriveFileId: null }), false);
   assert.equal(hasOwnCover({ coverUrl: 'https://example.com/c.jpg', hasLocalCover: true }), false);
+});
+
+test('isCoverPending: an own photo that is not on Drive yet', () => {
+  assert.equal(isCoverPending({ hasLocalCover: true }), true);
+  assert.equal(isCoverPending({ hasLocalCover: true, coverDriveFileId: null }), true);
+  assert.equal(isCoverPending({ hasLocalCover: true, coverDriveFileId: 'cov-1' }), false);
+  assert.equal(isCoverPending({ coverDriveFileId: 'cov-1' }), false);
+  assert.equal(isCoverPending({}), false);
+  assert.equal(isCoverPending({ hasLocalCover: true, coverUrl: 'https://example.com/c.jpg' }), false);
+});
+
+test('isOwnPendingCopy: a cached copy is this device\'s pending photo only with a matching or unknown version', () => {
+  const V1 = '2026-12-03T10:00:00.000Z';
+  const V2 = '2026-12-05T10:00:00.000Z';
+  const pending = (version) => ({ hasLocalCover: true, coverDriveFileId: null, coverUpdatedAt: version });
+  assert.equal(isOwnPendingCopy(pending(V1), V1), true);    // saved here, not uploaded yet
+  assert.equal(isOwnPendingCopy(pending(null), V1), true);  // version dropped by an old client
+  assert.equal(isOwnPendingCopy(pending(null), null), true);
+  assert.equal(isOwnPendingCopy({ hasLocalCover: true }, null), true); // legacy item
+  assert.equal(isOwnPendingCopy(pending(V2), V1), false);   // another device's newer pending photo
+  assert.equal(isOwnPendingCopy(pending(V1), null), false); // legacy copy, item has a version
+  assert.equal(isOwnPendingCopy({ hasLocalCover: true, coverDriveFileId: 'cov-1', coverUpdatedAt: V1 }, V1), false);
+  assert.equal(isOwnPendingCopy({ coverUpdatedAt: null }, null), false);
 });
