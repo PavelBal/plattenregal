@@ -14,7 +14,9 @@ import {
   isUnaccountedRemote
 } from './core/sync-decision.js';
 import { exportCatalogJson, exportActiveViewMarkdown, readImportedJsonFile } from './services/export-service.js';
-import { renderSortingsBar, renderGenreFilterOptions, renderCatalog, escapeHtml } from './ui/catalog-view.js';
+import {
+  renderSortingsBar, renderGenreFilterOptions, renderCatalog, escapeHtml, fillEmptyCoverSlots
+} from './ui/catalog-view.js';
 import { setupMediaModal } from './ui/media-modal.js';
 import { setupShelfEditor } from './ui/shelf-editor.js';
 import { setupSortManager } from './ui/sort-manager.js';
@@ -41,6 +43,9 @@ const coverObjectUrls = new Map();
 // Running Drive downloads of own photos: itemId → { key, promise }. Renders and the editor asking
 // for the same photo version share one download.
 const coverDownloads = new Map();
+// Downloads that failed in this session (keys from coverDownloadKey()): renders do not retry them,
+// the next sync that reaches Drive does (refreshOutdatedCovers()).
+const coverDownloadFailures = new Set();
 // Items whose own photo the editor is saving or removing right now: a download or the prune
 // neither overwrites nor deletes their cache entry.
 const coverWritesInFlight = new Set();
@@ -258,8 +263,9 @@ function refreshSyncBadge() {
 // Own photos are validated on read (issue #9): a cached copy (object URL, Cache API entry with
 // X-Cover-Version) is current while its version equals the item's coverUpdatedAt, or when it is
 // this device's own pending photo (isOwnPendingCopy). An outdated copy stays visible (Q36) while
-// the current photo downloads; the download replaces the cache entry and the shown images. Reads
-// never delete cache entries: only the prune after a pull and the editor do.
+// the current photo downloads; the download replaces the cache entry and the shown images. A
+// failed download is retried by the next sync that reaches Drive, not by renders. Reads never
+// delete cache entries: only the prune after a pull and the editor do.
 function forgetCoverUrl(itemId) {
   const shown = coverObjectUrls.get(itemId);
   if (!shown) return;
@@ -310,9 +316,21 @@ async function resolveCoverUrl(item) {
   const copy = coverObjectUrls.get(item.id);
   if (isCopyUsable(item, copy)) return copy.url;
   // Outdated copy or none: fetch the current photo; an old copy stays visible meanwhile (Q36).
-  const download = item.coverDriveFileId && driveAdapter.isConnected() ? downloadCurrentCover(item) : null;
+  const download = needsCoverDownload(item, copy) ? downloadCurrentCover(item) : null;
   if (copy) return copy.url;
   return download ? await download : null;
+}
+
+function coverDownloadKey(item) {
+  return `${item.id}|${item.coverDriveFileId}|${item.coverUpdatedAt ?? null}`;
+}
+
+// The item's current own photo is on Drive and can be fetched now, and the copy shown here (if
+// any) is not usable. A version whose download failed in this session counts only with
+// retryFailed (the sync's retry).
+function needsCoverDownload(item, copy, { retryFailed = false } = {}) {
+  return hasOwnCover(item) && Boolean(item.coverDriveFileId) && driveAdapter.isConnected() &&
+    !isCopyUsable(item, copy) && (retryFailed || !coverDownloadFailures.has(coverDownloadKey(item)));
 }
 
 // Reads the item's Cache API copy into an object URL, unless the shown one is the same version or
@@ -332,7 +350,7 @@ async function readCachedCover(itemId) {
 // or null.
 function downloadCurrentCover(item) {
   const version = item.coverUpdatedAt ?? null;
-  const key = `${item.coverDriveFileId}|${version}`;
+  const key = coverDownloadKey(item);
   const running = coverDownloads.get(item.id);
   if (running && running.key === key) return running.promise;
   const stillWanted = () => {
@@ -345,11 +363,16 @@ function downloadCurrentCover(item) {
   entry.promise = (async () => {
     try {
       const blob = await driveAdapter.downloadCover(item.coverDriveFileId);
+      coverDownloadFailures.delete(key);
       const result = await localStore.saveCoverBlob(item.id, blob, version, { guard: stillWanted });
       // 'refused': no longer wanted. 'unavailable' (no or failing Cache API): shown from memory only.
       if (result === 'refused' || !stillWanted()) return null;
-      return setCoverUrl(item.id, blob, version);
+      const hadCopy = coverObjectUrls.has(item.id);
+      const url = setCoverUrl(item.id, blob, version);
+      if (!hadCopy) fillEmptyCoverSlots(item, url); // a retry for a card that shows no photo yet
+      return url;
     } catch (err) {
+      coverDownloadFailures.add(key);
       if (err.message === 'AUTH_EXPIRED') {
         refreshSyncBadge();
       } else if (err?.code !== 'ABORTED') {
@@ -364,27 +387,24 @@ function downloadCurrentCover(item) {
   return entry.promise;
 }
 
-// Retries the photos shown in an outdated version, e.g. after reconnecting or coming back online.
-// Called by every sync that reached Drive.
+// Once per sync that reached Drive, after its decision and apply: fetches the current photo of
+// items shown in an outdated version and retries this session's failed downloads (e.g. after
+// reconnecting or coming back online).
 function refreshOutdatedCovers() {
-  if (!driveAdapter.isConnected()) return;
-  for (const [itemId, shown] of coverObjectUrls) {
-    const item = currentItem(itemId);
-    if (item && hasOwnCover(item) && item.coverDriveFileId && !isCopyUsable(item, shown)) {
-      downloadCurrentCover(item);
-    }
+  for (const item of state.catalog.items) {
+    const copy = coverObjectUrls.get(item.id);
+    const tried = copy || coverDownloadFailures.has(coverDownloadKey(item));
+    if (tried && needsCoverDownload(item, copy, { retryFailed: true })) downloadCurrentCover(item);
   }
 }
 
 // After an applied pull: deletes the cached photos of items that are gone or have no own photo
 // any more (removed or replaced by an official cover, by any client). Each delete checks the
-// current catalog right before it runs. keepIds: this device's pending photos from before the
-// pull; they stay even when the pulled catalog dropped their item. Best effort.
-async function pruneCoverCache(epoch, keepIds) {
+// current catalog right before it runs; photos still pending in it stay. Best effort.
+async function pruneCoverCache(epoch) {
   const ids = await localStore.listCoverIds();
   for (const id of ids) {
     if (epoch !== syncEpoch) return;
-    if (keepIds.has(id)) continue;
     const deleted = await localStore.deleteCoverBlob(id, {
       guard: () => epoch === syncEpoch && isCoverCopyUnused(id)
     });
@@ -656,8 +676,6 @@ function commitPull(remote, basis, { interactive, conflict = false }) {
     return false;
   }
   clearTimeout(syncDebounceTimer);
-  // This device's photos not on Drive yet survive the prune, even if the pulled catalog drops them.
-  const pendingCoverIds = new Set(state.catalog.items.filter(isCoverPending).map((i) => i.id));
   state.catalog = remote.catalog;
   localStore.saveCatalog(state.catalog);
   recordBaseline(remote.modifiedTime, remote.catalog.updatedAt, {
@@ -667,7 +685,7 @@ function commitPull(remote, basis, { interactive, conflict = false }) {
   });
   renderAll();
   // Fire-and-forget: changed photos are found on read (resolveCoverUrl), removed ones here.
-  pruneCoverCache(syncEpoch, pendingCoverIds).catch((err) => console.warn('Cover-Cache konnte nicht bereinigt werden:', err));
+  pruneCoverCache(syncEpoch).catch((err) => console.warn('Cover-Cache konnte nicht bereinigt werden:', err));
   return true;
 }
 
@@ -758,21 +776,26 @@ function syncWithDrive({ interactive = false } = {}) {
     // removes one entry and records the Drive version as the baseline (so the same version never
     // counts again), and entries are only added by the push that ends the loop, so there are at
     // most MAX_PENDING_PUSH_STAMPS adopt passes.
-    for (let attempt = 0; attempt < MAX_SYNC_ATTEMPTS; ) {
-      const outcome = await runSync({ interactive: entry.interactive });
+    const pass = { epoch: syncEpoch, reachedDrive: false };
+    let settled = false;
+    for (let attempt = 0; attempt < MAX_SYNC_ATTEMPTS && !settled; ) {
+      const outcome = await runSync({ interactive: entry.interactive, pass });
       if (outcome === 'adopted') continue;
-      if (outcome !== 'retry') return;
-      attempt++;
+      if (outcome === 'retry') attempt++;
+      else settled = true;
     }
     // Edits keep arriving during the sync; the debounced sync of the latest one follows.
-    refreshSyncBadge();
+    if (!settled) refreshSyncBadge();
+    // After the decision and apply, so a pulled version change is not fetched twice.
+    if (pass.reachedDrive && pass.epoch === syncEpoch) refreshOutdatedCovers();
   });
   return entry.promise;
 }
 
 // One sync pass. Returns 'retry' when the decision no longer matches the state it was made on,
 // 'adopted' when Drive held one of this device's own unconfirmed uploads (decide again).
-async function runSync({ interactive }) {
+// pass.reachedDrive: set once Drive answered (the sync then retries outdated photos).
+async function runSync({ interactive, pass }) {
   if (!driveAdapter.isConnected()) {
     refreshSyncBadge();
     if (interactive) notify('Bitte zuerst mit Google Drive verbinden.', 'error');
@@ -785,7 +808,7 @@ async function runSync({ interactive }) {
   try {
     const remote = await driveAdapter.getRemoteState(state.settings);
     if (stale()) return undefined;
-    refreshOutdatedCovers(); // Drive is reachable: photos left outdated by a failed download
+    pass.reachedDrive = true;
     // IDs may be cached right away; the baseline only after a successful pull or push.
     updateSettings({
       driveFolderId: remote.folderId,
@@ -1118,14 +1141,14 @@ const mediaModal = setupMediaModal({
     const coverChanged = Boolean(pendingPhotoBlob) || photoRemoved;
     // Downloads and the prune leave this item's cache entry alone until the catalog holds the new state.
     if (coverChanged) coverWritesInFlight.add(item.id);
+    let photoCache = null; // saveCoverBlob() result for a new photo
     try {
       // Handle local photo storage. A new cover version tells other devices to drop their copy.
       if (pendingPhotoBlob) {
         item.coverUpdatedAt = new Date().toISOString();
-        const cached = await localStore.saveCoverBlob(item.id, pendingPhotoBlob, item.coverUpdatedAt);
-        forgetCoverUrl(item.id);
-        // Without a usable Cache API the photo is shown from memory for this session.
-        if (cached !== 'saved') setCoverUrl(item.id, pendingPhotoBlob, item.coverUpdatedAt);
+        photoCache = await localStore.saveCoverBlob(item.id, pendingPhotoBlob, item.coverUpdatedAt);
+        // Shown at once; without a usable Cache API this in-memory copy is the only one here.
+        setCoverUrl(item.id, pendingPhotoBlob, item.coverUpdatedAt);
         // Drop the old Drive file ID until the new photo is actually uploaded; otherwise an
         // offline save would keep pointing at the stale Drive photo and never re-upload it.
         // uploadMissingLocalCovers() later finds the existing <id>.jpg by name and overwrites it.
@@ -1172,6 +1195,10 @@ const mediaModal = setupMediaModal({
     }
     renderAll();
     notify(isNew ? 'Medium hinzugefügt.' : 'Änderungen gespeichert.', 'success');
+    // Q38: neither stored on this device nor on Drive, the photo is gone after a reload.
+    if (photoCache === 'unavailable' && !item.coverDriveFileId) {
+      notify('Foto ist nur für diese Sitzung gespeichert und noch nicht auf Google Drive – vor dem Neuladen online synchronisieren.', 'warning');
+    }
   },
   onDeleteItem: async (id) => {
     const existing = state.catalog.items.find((i) => i.id === id);

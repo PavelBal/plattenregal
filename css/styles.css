@@ -17,6 +17,7 @@
   --ai-soft: rgba(168, 85, 247, 0.16);
   --danger: #ef4444;
   --success: #22c55e;
+  --warning: #f59e0b;
   --vinyl-bg: rgba(245, 158, 11, 0.16);
   --vinyl-fg: #fbbf24;
   --cd-bg: rgba(56, 189, 248, 0.16);
@@ -954,6 +955,7 @@ dialog.modal-sm { max-width: 460px; }
 }
 .toast.toast-error { border-left-color: var(--danger); }
 .toast.toast-success { border-left-color: var(--success); }
+.toast.toast-warning { border-left-color: var(--warning); }
 
 @media (max-width: 720px) {
   .media-modal-grid { grid-template-columns: 1fr; }
