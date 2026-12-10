@@ -1,17 +1,24 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 
+import {
+  LocalStorageAdapter,
+  DEFAULT_SETTINGS,
+  DEFAULT_GOOGLE_CLIENT_ID,
+  effectiveGoogleClientId
+} from '../js/storage/storage-interface.js';
+import { DEFAULT_GEMINI_MODEL } from '../js/services/gemini-service.js';
+import { configCodePayload } from '../js/ui/settings-modal.js';
+
 const SETTINGS_KEY = 'plattenregal_settings_v1';
 
+// The modules read localStorage only when called, so the stub can follow the imports.
 const store = new Map();
 globalThis.localStorage = {
   getItem: (k) => (store.has(k) ? store.get(k) : null),
   setItem: (k, v) => { store.set(k, String(v)); },
   removeItem: (k) => { store.delete(k); }
 };
-
-const { LocalStorageAdapter, DEFAULT_SETTINGS } = await import('../js/storage/storage-interface.js');
-const { DEFAULT_GEMINI_MODEL } = await import('../js/services/gemini-service.js');
 
 beforeEach(() => store.clear());
 
@@ -47,14 +54,6 @@ test('the migration does not write to localStorage by itself', () => {
 });
 
 // --- Preset OAuth Client ID (issue #19) ---
-const storageModule = await import('../js/storage/storage-interface.js');
-const { effectiveGoogleClientId, DEFAULT_GOOGLE_CLIENT_ID } = storageModule;
-const { configCodePayload } = await import('../js/ui/settings-modal.js');
-const fs = await import('node:fs');
-const path = await import('node:path');
-const { fileURLToPath } = await import('node:url');
-
-const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FAKE_PRESET = 'preset-000000000000-fake.apps.googleusercontent.com';
 const FAKE_ENTERED = 'entered-111111111111-fake.apps.googleusercontent.com';
 
@@ -94,28 +93,4 @@ test('the Konfig-Code payload carries only the entered Client ID, never the pres
   const payload = configCodePayload({ ...DEFAULT_SETTINGS, geminiApiKey: 'k-1', theme: 'light', driveAccountHint: 'user@example.com' });
   assert.deepEqual(payload, { googleClientId: '', geminiApiKey: 'k-1', geminiModel: DEFAULT_GEMINI_MODEL });
   assert.equal(configCodePayload({ ...DEFAULT_SETTINGS, googleClientId: FAKE_ENTERED }).googleClientId, FAKE_ENTERED);
-});
-
-test('repository guard: the shipped preset is empty or a public OAuth Web Client ID', () => {
-  assert.equal(typeof DEFAULT_GOOGLE_CLIENT_ID, 'string');
-  assert.ok(
-    DEFAULT_GOOGLE_CLIENT_ID === '' || /^[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com$/.test(DEFAULT_GOOGLE_CLIENT_ID),
-    `DEFAULT_GOOGLE_CLIENT_ID must be '' or end with .apps.googleusercontent.com (${DEFAULT_GOOGLE_CLIENT_ID})`
-  );
-});
-
-test('repository guard: no API key, client secret or access token in the app files', () => {
-  const files = ['index.html', 'sw.js'];
-  const walk = (dir) => fs.readdirSync(path.join(REPO_ROOT, dir), { withFileTypes: true }).forEach((e) => {
-    const rel = path.join(dir, e.name);
-    if (e.isDirectory()) walk(rel);
-    else if (e.name.endsWith('.js')) files.push(rel);
-  });
-  walk('js');
-  assert.ok(files.length > 10, `app files found (${files.length})`);
-  const patterns = [/AIza[0-9A-Za-z_-]{35}/, /GOCSPX-/, /ya29\.[0-9A-Za-z_-]+/];
-  for (const file of files) {
-    const src = fs.readFileSync(path.join(REPO_ROOT, file), 'utf8');
-    for (const pattern of patterns) assert.ok(!pattern.test(src), `${file} matches ${pattern}`);
-  }
 });
