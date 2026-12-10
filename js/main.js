@@ -1,5 +1,5 @@
 import { createEmptyCatalog, createDemoCatalog } from './schema.js';
-import { LocalStorageAdapter } from './storage/storage-interface.js';
+import { LocalStorageAdapter, effectiveGoogleClientId } from './storage/storage-interface.js';
 import { GoogleDriveAdapter, SyncConflictError } from './storage/google-drive-adapter.js';
 import { applySorting } from './core/sorting-engine.js';
 import {
@@ -66,7 +66,9 @@ if (legacyActiveSortingId !== null && storedCatalog) {
 
 // Apply initial theme & view mode
 document.documentElement.dataset.theme = state.settings.theme || 'dark';
-driveAdapter.init(state.settings.googleClientId);
+// The entered Client ID, else the optional preset (DEFAULT_GOOGLE_CLIENT_ID). The preset is used
+// here only and never copied into the settings.
+driveAdapter.init(effectiveGoogleClientId(state.settings));
 
 // --- Toast Notifications ---
 // Modal dialogs sit in the browser's top layer, above every z-index, so toasts in <body> would be
@@ -181,7 +183,7 @@ function isAnyDialogOpen() {
 // saved right after sign-in, even when the first sync then fails. "Trennen" clears both.
 function needsDriveReconnect() {
   return Boolean(
-    state.settings.googleClientId &&
+    effectiveGoogleClientId(state.settings) &&
     (state.settings.driveFileId || state.settings.driveAccountHint) &&
     !driveAdapter.isConnected()
   );
@@ -194,7 +196,7 @@ function refreshSyncBadge() {
     setSyncIndicator('ok', 'Drive aktiv');
   } else if (needsDriveReconnect()) {
     setSyncIndicator('warn', 'Neu verbinden');
-  } else if (state.settings.googleClientId) {
+  } else if (effectiveGoogleClientId(state.settings)) {
     setSyncIndicator('local', 'Drive getrennt');
   } else {
     setSyncIndicator('local', 'Lokal');
@@ -346,7 +348,7 @@ function setActiveView(id) {
 function updateSettings(patch) {
   state.settings = { ...state.settings, ...patch };
   localStore.saveSettings(state.settings);
-  driveAdapter.init(state.settings.googleClientId);
+  driveAdapter.init(effectiveGoogleClientId(state.settings));
 }
 
 function formatMediaCount(n) {
@@ -1039,13 +1041,14 @@ const settingsModal = setupSettingsModal({
   getState: () => ({
     settings: state.settings,
     driveConnected: driveAdapter.isConnected(),
-    driveNeedsReconnect: needsDriveReconnect()
+    driveNeedsReconnect: needsDriveReconnect(),
+    effectiveClientId: effectiveGoogleClientId(state.settings)
   }),
   notify,
   onUpdateSettings: (patch) => {
-    const previousClientId = state.settings.googleClientId;
+    const previousClientId = effectiveGoogleClientId(state.settings);
     updateSettings(patch);
-    if (state.settings.googleClientId !== previousClientId) refreshSyncBadge();
+    if (effectiveGoogleClientId(state.settings) !== previousClientId) refreshSyncBadge();
   },
   onConnectDrive: ({ connected = false } = {}) => connectDrive({ prompt: connected ? 'select_account' : '' }),
   onSyncNow: async () => {

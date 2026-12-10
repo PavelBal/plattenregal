@@ -45,6 +45,11 @@ Die App nutzt ausschließlich den minimalen Scope `https://www.googleapis.com/au
      *(Für lokales Testen optional zusätzlich `http://localhost:8000`)*
 5. Kopiere die generierte **Client-ID** (`...apps.googleusercontent.com`) und trage sie in der App unter **⚙ Einstellungen → Google OAuth Client-ID** ein.
 
+> **Für Maintainer: voreingestellte Client-ID.** In `js/storage/storage-interface.js` kann `DEFAULT_GOOGLE_CLIENT_ID` eine öffentliche OAuth-Web-Client-ID enthalten (ausgeliefert leer: `''`). Dann klappt die Anmeldung ohne eigene Eingabe; eine in den Einstellungen eingetragene Client-ID hat Vorrang. Die Voreinstellung wird nie in den Einstellungen gespeichert, exportiert oder in den Konfig-Code übernommen. Ins Repository gehört nur die Client-ID, niemals ein API-Key, ein Client-Secret oder ein Token.
+> - **Dasselbe Cloud-Projekt** wie die Client-ID, die deine bestehenden Geräte nutzen: `drive.file` gibt nur Zugriff auf Dateien, die über dieses Projekt angelegt wurden. Eine Client-ID aus einem anderen Projekt findet die vorhandene `catalog.json` nicht.
+> - **Autorisierte JavaScript-Ursprünge** des OAuth-Clients: die GitHub-Pages-Domain (z. B. `https://<dein-github-name>.github.io`). Auf anderen Domains (Forks, lokales Testen ohne Eintrag) lehnt Google die Anmeldung ab; dort trägt man eine eigene Client-ID ein.
+> - **Wer sich anmelden darf:** Im Status **Test** nur die eingetragenen **Testnutzer**. Sollen andere Google-Konten die App nutzen, trage sie als Testnutzer ein oder stelle den OAuth-Zustimmungsbildschirm auf **In Produktion**; da `drive.file` ein nicht sensibler Scope ist, verlangt Google dafür keine Prüfung des Scopes.
+
 ---
 
 ### 3. Gemini API-Key hinterlegen (für Foto-Erkennung & KI-Sortierung)

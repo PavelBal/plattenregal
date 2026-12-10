@@ -13,6 +13,19 @@ export const CONFIG_CODE_ERRORS = {
 };
 const CONFIG_SAVE_ERROR = 'Die Einstellungen ließen sich auf diesem Gerät nicht speichern (Browser-Speicher voll oder gesperrt).';
 
+const PRESET_CLIENT_ID_PLACEHOLDER = 'Voreingestellt – eigene Client-ID optional';
+const PRESET_CLIENT_ID_STATUS = 'Voreingestellte Client-ID aktiv, aktuell nicht verbunden.';
+
+// What the Konfig-Code carries: only the Client ID entered on this device (never the preset),
+// the Gemini API key and model. No token, account email, Drive IDs or sync baseline.
+export function configCodePayload(settings) {
+  return {
+    googleClientId: settings.googleClientId || '',
+    geminiApiKey: settings.geminiApiKey || '',
+    geminiModel: settings.geminiModel || DEFAULT_GEMINI_MODEL
+  };
+}
+
 export function encodeConfigCode(payload) {
   let binary = '';
   for (const byte of new TextEncoder().encode(JSON.stringify(payload))) binary += String.fromCharCode(byte);
@@ -95,10 +108,14 @@ export function setupSettingsModal({
   const btnConnect = document.getElementById('btn-gdrive-connect');
   const btnSyncNow = document.getElementById('btn-gdrive-sync-now');
   const btnDisconnect = document.getElementById('btn-gdrive-disconnect');
+  const clientIdPlaceholder = clientIdInput.placeholder;
 
   function refreshView() {
-    const { settings, driveConnected, driveNeedsReconnect } = getState();
+    const { settings, driveConnected, driveNeedsReconnect, effectiveClientId } = getState();
+    // The field shows only the Client ID entered here; a preset shows as placeholder.
     clientIdInput.value = settings.googleClientId || '';
+    const presetActive = !settings.googleClientId && Boolean(effectiveClientId);
+    clientIdInput.placeholder = presetActive ? PRESET_CLIENT_ID_PLACEHOLDER : clientIdPlaceholder;
     autoSyncCheck.checked = Boolean(settings.autoSync);
     geminiKeyInput.value = settings.geminiApiKey || '';
     geminiModelInput.value = settings.geminiModel || DEFAULT_GEMINI_MODEL;
@@ -115,6 +132,8 @@ export function setupSettingsModal({
       gdriveDetail.textContent = `Verbunden mit Google Drive. Letzter Stand: ${last}`;
     } else if (settings.googleClientId) {
       gdriveDetail.textContent = 'Client-ID gespeichert, aktuell nicht verbunden.';
+    } else if (presetActive) {
+      gdriveDetail.textContent = PRESET_CLIENT_ID_STATUS;
     } else {
       gdriveDetail.textContent = 'Noch nicht eingerichtet (Anleitung in README.md).';
     }
@@ -173,11 +192,7 @@ export function setupSettingsModal({
   document.getElementById('btn-copy-config-code').addEventListener('click', async () => {
     saveFormSettings();
     const { settings } = getState();
-    const code = encodeConfigCode({
-      googleClientId: settings.googleClientId,
-      geminiApiKey: settings.geminiApiKey,
-      geminiModel: settings.geminiModel
-    });
+    const code = encodeConfigCode(configCodePayload(settings));
     configCodeRes.textContent = '';
     try {
       await navigator.clipboard.writeText(code);
@@ -237,11 +252,16 @@ export function setupSettingsModal({
     dialog.close();
   });
 
-  function open() {
+  // focusClientId: opened to enter a Client ID (Drive connect without one).
+  function open({ focusClientId = false } = {}) {
     geminiTestRes.textContent = '';
     configCodeRes.textContent = '';
     refreshView();
-    dialog.showModal();
+    if (!dialog.open) dialog.showModal();
+    if (focusClientId) {
+      clientIdInput.focus();
+      clientIdInput.scrollIntoView({ block: 'center' });
+    }
   }
 
   return { open, refreshView };
