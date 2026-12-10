@@ -2188,6 +2188,24 @@ try:
             check(wait_js(pg, f"[...document.querySelectorAll('.toast.toast-warning')].some((t) => t.textContent === {json.dumps(SESSION_ONLY)})"),
                   f'not connected: warning toast ({toasts(pg)})')
             check(wait_py(pg, lambda: shown_cover(pg, 'l0') not in (None, 'revoked blob URL')), 'photo shown for the session')
+            look = """() => {
+              const t = document.querySelector('.toast.toast-warning');
+              const probe = document.createElement('div');
+              probe.style.color = 'var(--accent)';
+              document.body.appendChild(probe);
+              const accent = getComputedStyle(probe).color;
+              probe.remove();
+              return { border: getComputedStyle(t).borderLeftColor, accent, icon: getComputedStyle(t, '::before').content };
+            }"""
+            dark = pg.evaluate(look)
+            pg.evaluate("document.documentElement.dataset.theme = 'light'")
+            light = pg.evaluate(look)
+            check(dark['border'] != dark['accent'] and light['border'] != light['accent'] and dark['border'] != light['border'],
+                  f'warning color differs from the accent in both themes ({dark}, {light})')
+            check(dark['icon'] not in ('none', 'normal', ''), f'warning icon ({dark["icon"]})')
+            pg.wait_for_timeout(5000)
+            check(SESSION_ONLY in toasts(pg) and 'Änderungen gespeichert.' not in toasts(pg),
+                  f'the warning stays longer than other toasts ({toasts(pg)})')
             d = FakeDrive(remote=local, modified=M0)
             ctx, pg = open_page(b, d, {SETTINGS_KEY: MANUAL, TOKEN_KEY: valid_token(), CATALOG_KEY: local}, init=NO_CACHE_API)
             d.offline = True  # the photo upload fails
