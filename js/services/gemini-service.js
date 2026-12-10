@@ -78,6 +78,10 @@ async function callGemini({ apiKey, model, parts }) {
 // At most this many of the collection's genres go into the photo prompt.
 export const MAX_PROMPT_GENRES = 60;
 
+// The genres an item saved without one gets ("Sonstiges" / "Other", also normalizeItem()'s German
+// fallback): not suggested to the model, but their spelling is still taken.
+const EMPTY_GENRE_FILLS = new Set(['sonstiges', 'other']);
+
 // The collection's genres, most frequent first (ties in German collation, like the genre filter),
 // each once.
 export function collectionGenres(items = []) {
@@ -90,13 +94,13 @@ export function collectionGenres(items = []) {
 }
 
 // Photo → metadata in the app language. existingGenres (collectionGenres()): the model is asked to
-// prefer one of them (Q57), and a returned genre that equals one apart from case takes its
-// spelling, so the genre filter does not split.
+// prefer one of them (Q57; the empty-genre fills are left out), and a returned genre that equals
+// any of them apart from case takes its spelling, so the genre filter does not split.
 export async function analyzeCoverImage({ apiKey, model, base64, mimeType = 'image/jpeg', existingGenres = [] }) {
-  const genres = existingGenres.filter((g) => typeof g === 'string' && g.trim());
+  const suggested = existingGenres.filter((g) => !EMPTY_GENRE_FILLS.has(g.trim().toLowerCase()));
   let prompt = t('gemini.prompt.cover');
-  if (genres.length) {
-    prompt = `${prompt}\n${t('gemini.prompt.coverGenres', { genres: JSON.stringify(genres.slice(0, MAX_PROMPT_GENRES)) })}`;
+  if (suggested.length) {
+    prompt = `${prompt}\n${t('gemini.prompt.coverGenres', { genres: JSON.stringify(suggested.slice(0, MAX_PROMPT_GENRES)) })}`;
   }
 
   const info = await callGemini({
@@ -109,7 +113,7 @@ export async function analyzeCoverImage({ apiKey, model, base64, mimeType = 'ima
   });
   if (info && typeof info.genre === 'string') {
     const wanted = info.genre.trim().toLowerCase();
-    const known = genres.find((g) => g.trim().toLowerCase() === wanted);
+    const known = existingGenres.find((g) => g.trim().toLowerCase() === wanted);
     if (known) info.genre = known;
   }
   return info;

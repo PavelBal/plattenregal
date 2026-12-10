@@ -12,7 +12,7 @@ import en from '../js/i18n/en.js';
 const SAME_IN_BOTH = new Set([
   'format.vinyl', 'format.cd', // format names
   'sortField.genre', 'sortField.format', 'media.format', // the same word in both languages
-  'sync.offline',
+  'sync.offline', // "Offline" is a German word too
   'group.rating', // stars and numbers only
   'sortManager.name', // "Name *"
   'conflict.remote' // "Google Drive:"
@@ -68,6 +68,20 @@ test('.html keys carry the same tags, attributes and links; others carry no mark
   assert.deepEqual(problems, []);
 });
 
+// The prompts ask for the same JSON in both languages: the same field names and the same quoted
+// values (format values, confidence words, the test answer).
+test('Gemini prompts ask for the same JSON fields and values in both languages', () => {
+  const fields = (text) => [...text.matchAll(/"(\w+)":/g)].map((m) => m[1]).sort();
+  const enums = (text) => [...text.matchAll(/"([^"]*)"(?=\s*\|)|(?<=\|\s*)"([^"]*)"/g)].map((m) => m[1] ?? m[2]).sort();
+  const keys = Object.keys(de).filter((key) => key.startsWith('gemini.prompt.'));
+  assert.ok(keys.length >= 4);
+  for (const key of keys) {
+    assert.deepEqual(fields(en[key]), fields(de[key]), `${key}: JSON fields`);
+    assert.deepEqual(enums(en[key]), enums(de[key]), `${key}: enum values`);
+  }
+  assert.deepEqual(enums(de['gemini.prompt.cover']), ['CD', 'Kassette', 'Sonstiges', 'Vinyl', 'high', 'low', 'medium']);
+});
+
 test('no English value is left in German', () => {
   const same = Object.keys(de).filter((key) => JSON.stringify(de[key]) === JSON.stringify(en[key]));
   assert.deepEqual(same.filter((key) => !SAME_IN_BOTH.has(key)), [], 'equal values not listed in SAME_IN_BOTH');
@@ -76,7 +90,6 @@ test('no English value is left in German', () => {
   const german = /[äöüßÄÖÜ„]|\b(und|oder|nicht|der|die|das|mit|für|auf|ist|bitte|Medien|Fach|Regal)\b/;
   const leftovers = [];
   for (const [key, value] of Object.entries(en)) {
-    // Prompts name the stored German format values on purpose ("Kassette", "Sonstiges").
     for (const text of Object.values(forms(value))) {
       if (german.test(text.replace(/<a [^>]*>/g, ''))) leftovers.push(`${key}: ${text.slice(0, 80)}`);
     }

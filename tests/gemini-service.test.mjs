@@ -260,7 +260,7 @@ test('error messages of the Gemini service', async () => {
 // --- The collection's genres and English requests (issue #24, Q57) ---
 
 const GENRE_LINE_DE = (genres) => `Genres, die schon in der Sammlung vorkommen: ${JSON.stringify(genres)}
-Wenn eines davon passt, verwende es für "genre" genau so geschrieben; sonst nenne das Genre auf Deutsch.`;
+Wenn eines davon passt, verwende es für "genre" genau so geschrieben; sonst nenne ein passendes Genre (wie in den Beispielen oben).`;
 
 test('collectionGenres(): each genre once, most frequent first, ties alphabetical', () => {
   const list = [{ genre: 'Rock' }, { genre: 'jazz' }, { genre: ' Rock ' }, { genre: 'Ambient' }, { genre: '' }, {}, { genre: 'Ärger' }, { genre: 'Jazz' }];
@@ -279,6 +279,14 @@ test('analyzeCoverImage sends the collection\'s genres and takes their spelling'
   const plain = stubFetch(okResponse('{"genre":"Jazz"}'));
   await analyzeCoverImage({ apiKey: RAW_KEY, model: MODEL, base64: 'AAAA', existingGenres: [] });
   assert.equal(JSON.parse(plain[0].options.body).contents[0].parts[0].text, COVER_PROMPT);
+  // The empty-genre fills are not suggested, but their spelling is still taken.
+  const fills = stubFetch(okResponse('{"genre":"sonstiges"}'));
+  const filled = await analyzeCoverImage({ apiKey: RAW_KEY, model: MODEL, base64: 'AAAA', existingGenres: ['Sonstiges', 'Jazz', 'Other'] });
+  assert.equal(JSON.parse(fills[0].options.body).contents[0].parts[0].text, `${COVER_PROMPT}\n${GENRE_LINE_DE(['Jazz'])}`);
+  assert.equal(filled.genre, 'Sonstiges');
+  const onlyFills = stubFetch(okResponse('{"genre":"Jazz"}'));
+  await analyzeCoverImage({ apiKey: RAW_KEY, model: MODEL, base64: 'AAAA', existingGenres: ['Other'] });
+  assert.equal(JSON.parse(onlyFills[0].options.body).contents[0].parts[0].text, COVER_PROMPT);
   // At most MAX_PROMPT_GENRES are sent; the spelling of any of them is taken.
   const many = Array.from({ length: MAX_PROMPT_GENRES + 5 }, (_, i) => `Genre ${i}`);
   const capped = stubFetch(okResponse(`{"genre":"genre ${MAX_PROMPT_GENRES + 2}"}`));

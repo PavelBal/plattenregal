@@ -328,7 +328,7 @@ Identifiziere das Album so präzise wie möglich. Antworte ausschließlich mit e
 Wenn etwas unklar ist, schätze plausibel oder lasse es leer (year: null). Keine Erklärtexte außerhalb des JSON.`,
   // {genres}: the collection's genres as a JSON array, most frequent first
   'gemini.prompt.coverGenres': `Genres, die schon in der Sammlung vorkommen: {genres}
-Wenn eines davon passt, verwende es für "genre" genau so geschrieben; sonst nenne das Genre auf Deutsch.`,
+Wenn eines davon passt, verwende es für "genre" genau so geschrieben; sonst nenne ein passendes Genre (wie in den Beispielen oben).`,
   // {goal}: the user's wish, {items}: the collection as JSON
   'gemini.prompt.sorting': `Du bist ein Musik-Kurator und Regal-Architekt.
 Aufgabe: Erstelle eine Sortierung/Gruppierung für alle unten aufgelisteten Medien.
