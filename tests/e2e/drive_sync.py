@@ -2842,6 +2842,51 @@ try:
             check(len(d.cover_ok_bodies) == 1 and b'JFIF' in d.cover_ok_bodies[0], 'one upload of the new photo')
             check((pushed_item(d, 'l0') or {}).get('coverDriveFileId') == 'cover-file-1', 'pushed with its Drive ID')
 
+        with scenario('133. Drive IDs of an upload pass are applied at its end, only in its epoch'):
+            local = cover_catalog(U2, [own_photo(0, 'l', None, CV1), item(1, 'l'), own_photo(2, 'l', None, CV1)])
+            d = FakeDrive(remote=cover_catalog(U0, [item(0, 'l'), item(1, 'l'), item(2, 'l')]), modified=M0,
+                          hold={'cover': [2]})
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: MANUAL, TOKEN_KEY: valid_token(), CATALOG_KEY: local},
+                                covers={'l0': ('l0-photo', CV1), 'l2': ('l2-photo', CV1)})
+            pg.click('#btn-sync-status')  # local edits: a push, which uploads the pending photos first
+            check(wait_py(pg, lambda: len(d.held) == 1), 'first photo uploaded, second held')
+            check(len(d.cover_ok_bodies) == 1 and b'l0-photo' in d.cover_ok_bodies[0], "l0's photo is on Drive")
+            pg.click('#btn-open-settings')
+            pg.click('#btn-gdrive-disconnect')
+            pg.keyboard.press('Escape')
+            d.release()
+            quiet(pg)
+            edit_notes(pg, 'l1', 'after "Trennen"')  # saves the catalog
+            check((local_item(pg, 'l0') or {}).get('coverDriveFileId') is None, "the old pass's Drive ID is not applied")
+            check(not d.uploaded, 'nothing pushed')
+            print('133b. the push path applies the Drive IDs')
+            pg.click('#btn-open-settings')
+            pg.click('#btn-gdrive-connect')
+            check(wait_conflict(pg), 'first sync after reconnecting asks')
+            pg.click('#btn-conflict-local')
+            check(wait_py(pg, lambda: len(d.uploaded) == 1), 'pushed')
+            check((pushed_item(d, 'l0') or {}).get('coverDriveFileId') == 'cover-file-1' and
+                  (pushed_item(d, 'l2') or {}).get('coverDriveFileId') == 'cover-file-1', 'both Drive IDs pushed')
+            check((local_item(pg, 'l2') or {}).get('coverDriveFileId') == 'cover-file-1', 'and saved locally')
+
+            print('133c. a result for a photo the editor replaced during the upload is not applied')
+            local = cover_catalog(U2, [own_photo(0, 'l', None, CV1), item(1, 'l')])
+            d = FakeDrive(remote=cover_catalog(U0, [item(0, 'l'), item(1, 'l')]), modified=M0, hold={'cover': [1]})
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: MANUAL, TOKEN_KEY: valid_token(), CATALOG_KEY: local},
+                                covers={'l0': ('old-photo', CV1)})
+            pg.click('#btn-sync-status')
+            check(wait_py(pg, lambda: len(d.held) == 1), "the push's upload of the old photo held")
+            d.cover_upload_errors.append(503)  # the editor's own upload of the new photo fails
+            set_photo_and_save(pg, 'l0')
+            wait_js(pg, "!document.getElementById('media-modal').open")
+            mine = (local_item(pg, 'l0') or {}).get('coverUpdatedAt')
+            d.release()
+            check(wait_py(pg, lambda: len(d.uploaded) == 1), 'pushed')
+            check(len(d.cover_ok_bodies) == 2 and b'old-photo' in d.cover_ok_bodies[0] and b'JFIF' in d.cover_ok_bodies[1],
+                  f'the new photo is uploaded too ({len(d.cover_ok_bodies)})')
+            up = pushed_item(d, 'l0') or {}
+            check((up.get('coverDriveFileId'), up.get('coverUpdatedAt')) == ('cover-file-1', mine), f'pushed with the new version ({up})')
+
         b.close()
 except Exception as exc:
     failures.append(f'exception: {exc}')

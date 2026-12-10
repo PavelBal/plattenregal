@@ -576,34 +576,47 @@ function handleDriveError(err, { silent = false } = {}) {
 // unless the epoch changed (Rule 1: old-epoch work writes nothing).
 async function uploadMissingLocalCovers(epoch = syncEpoch) {
   if (!driveAdapter.isConnected()) return;
-  let changed = false;
+  const uploaded = []; // { itemId, version, driveId }, applied once at the end
   try {
     for (const item of state.catalog.items) {
       if (epoch !== syncEpoch) return;
-      if (isCoverPending(item)) {
-        const cached = await localStore.getCoverBlob(item.id);
-        // Only this device's own photo: an older copy of another device's pending photo would
-        // overwrite its newer one on Drive. A photo the cache could not store comes from memory.
-        let blob = cached && isOwnPendingCopy(item, cached.version) ? cached.blob : null;
-        const inMemory = sessionOnlyCovers.get(item.id);
-        if (!blob && inMemory && inMemory.version === (item.coverUpdatedAt ?? null)) blob = inMemory.blob;
-        if (blob && epoch === syncEpoch) {
-          try {
-            const driveId = await driveAdapter.uploadCover(item.id, blob, { cached: state.settings });
-            if (epoch !== syncEpoch) return;
-            item.coverDriveFileId = driveId;
-            if (sessionOnlyCovers.get(item.id) === inMemory) sessionOnlyCovers.delete(item.id);
-            changed = true;
-          } catch (err) {
-            if (isNetworkError(err) || err?.code === 'ABORTED') throw err;
-            console.warn('Eigenfoto konnte nicht auf Drive hochgeladen werden:', err);
-          }
-        }
+      if (!isCoverPending(item)) continue;
+      const version = item.coverUpdatedAt ?? null;
+      const cached = await localStore.getCoverBlob(item.id);
+      // Only this device's own photo: an older copy of another device's pending photo would
+      // overwrite its newer one on Drive. A photo the cache could not store comes from memory.
+      let blob = cached && isOwnPendingCopy(item, cached.version) ? cached.blob : null;
+      const inMemory = sessionOnlyCovers.get(item.id);
+      if (!blob && inMemory && inMemory.version === version) blob = inMemory.blob;
+      if (!blob || epoch !== syncEpoch) continue;
+      try {
+        const driveId = await driveAdapter.uploadCover(item.id, blob, { cached: state.settings });
+        uploaded.push({ itemId: item.id, version, driveId });
+      } catch (err) {
+        if (isNetworkError(err) || err?.code === 'ABORTED') throw err;
+        console.warn('Eigenfoto konnte nicht auf Drive hochgeladen werden:', err);
       }
     }
   } finally {
-    if (changed && epoch === syncEpoch) localStore.saveCatalog(state.catalog);
+    applyUploadedCovers(uploaded, epoch);
   }
+}
+
+// The single place where Drive IDs of uploaded photos reach the catalog: at the end of an upload
+// pass, synchronously, only in its epoch (after "Trennen", an account switch or "Leeren" nothing
+// is applied; the file is found by name later), and only to the current item with that ID that is
+// still pending with the uploaded photo's version.
+function applyUploadedCovers(uploaded, epoch) {
+  if (epoch !== syncEpoch || uploaded.length === 0) return;
+  let changed = false;
+  for (const { itemId, version, driveId } of uploaded) {
+    const item = currentItem(itemId);
+    if (!item || !isCoverPending(item) || (item.coverUpdatedAt ?? null) !== version) continue;
+    item.coverDriveFileId = driveId;
+    sessionOnlyCovers.delete(itemId);
+    changed = true;
+  }
+  if (changed) localStore.saveCatalog(state.catalog);
 }
 
 // Keeps only session-only photos whose item is still pending with that very version.
