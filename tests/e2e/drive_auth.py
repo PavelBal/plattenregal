@@ -1148,6 +1148,129 @@ try:
         check(not gis(pg)['requests'], f'no requestAccessToken without a tap ({gis(pg)["requests"]})')
         ctx.close()
 
+        # Help guides (issue #25): static texts in index.html (#help-modal), opened by the "?" buttons.
+        HELP_GEMINI = 'Hilfe: Gemini API-Key erstellen'
+        HELP_CLIENT_ID = 'Hilfe: Google Client-ID einrichten'
+
+        def help_state(pg):
+            return pg.evaluate("""() => {
+              const d = document.getElementById('help-modal');
+              const shown = (id) => { const el = document.getElementById(id); return Boolean(el && el.offsetParent !== null); };
+              return {
+                open: d.open,
+                gemini: shown('help-gemini'),
+                clientId: shown('help-client-id'),
+                presetNote: shown('help-client-id-preset'),
+                presetConnect: shown('help-client-id-preset-connect'),
+                focus: document.activeElement?.id || null,
+              };
+            }""")
+
+        def track_requests(pg):
+            seen = []
+            pg.on('request', lambda r: seen.append(r.url))
+            return seen
+
+        print('35. help guides: "?" buttons with names, each opens its guide, Escape closes only the help')
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: {'autoSync': False}})
+        open_settings(pg)
+        gemini_btn = pg.get_by_role('button', name=HELP_GEMINI, exact=True)
+        client_btn = pg.get_by_role('button', name=HELP_CLIENT_ID, exact=True)
+        check(gemini_btn.count() == 1 and client_btn.count() == 1, 'both "?" buttons have their accessible names')
+        check(pg.get_attribute('#btn-help-gemini', 'aria-haspopup') == 'dialog'
+              and pg.get_attribute('#btn-help-client-id', 'aria-haspopup') == 'dialog', 'buttons announce a dialog')
+        # The buttons sit outside the field labels: the inputs keep their own names.
+        check(pg.get_by_label('Gemini API-Key', exact=True).get_attribute('id') == 'setting-gemini-key',
+              'Gemini key input named by its label only')
+        check(pg.get_by_label('Google OAuth Client-ID (Webanwendung)', exact=True).get_attribute('id') == 'setting-client-id',
+              'Client ID input named by its label only')
+        check(help_state(pg)['open'] is False, 'help closed at first')
+        seen = track_requests(pg)
+        gemini_btn.click()
+        hs = help_state(pg)
+        check(hs['open'] and hs['gemini'] and not hs['clientId'], f'Gemini guide shown alone ({hs})')
+        check(pg.get_by_role('dialog', name='Gemini API-Key erstellen', exact=True).count() == 1, 'dialog named after the Gemini guide')
+        check(settings_open(pg), 'Settings stays open below')
+        details = pg.locator('#help-gemini details')
+        check(details.count() == 1 and pg.evaluate("!document.querySelector('#help-gemini details').open"),
+              'fold-out for the safer key exists, closed')
+        pg.click('#help-gemini details > summary')
+        check(pg.evaluate("document.querySelector('#help-gemini details').open"), 'fold-out opens on tap')
+        check('Websites' in pg.text_content('#help-gemini details'), 'fold-out names the website restriction')
+        pg.locator('#help-gemini details').scroll_into_view_if_needed()
+        pg.keyboard.press('Escape')
+        pg.wait_for_timeout(100)
+        hs = help_state(pg)
+        check(not hs['open'] and settings_open(pg), f'Escape closes only the help ({hs})')
+        check(hs['focus'] == 'btn-help-gemini', f'focus back on the "?" button ({hs["focus"]})')
+        client_btn.click()
+        hs = help_state(pg)
+        check(hs['open'] and hs['clientId'] and not hs['gemini'], f'Client ID guide shown alone ({hs})')
+        check(pg.get_by_role('dialog', name='Google Drive einrichten (Client-ID)', exact=True).count() == 1,
+              'dialog named after the Client ID guide')
+        check(not hs['presetNote'], 'no preset note without a preset')
+        check(pg.evaluate("document.querySelector('#help-modal .modal-body').scrollTop") == 0,
+              'the guide starts at the top after the scrolled fold-out')
+        links = pg.evaluate("""() => [...document.querySelectorAll('#help-modal a')].map((a) => ({
+          href: a.getAttribute('href'), target: a.target, rel: a.rel }))""")
+        check(len(links) >= 4 and all(l['href'].startswith('https://') and l['target'] == '_blank'
+                                      and set(l['rel'].split()) >= {'noopener', 'noreferrer'} for l in links),
+              f'every guide link is https, opens a new tab with noopener noreferrer ({links})')
+        pg.click('#help-modal .modal-close')
+        pg.wait_for_timeout(100)
+        hs = help_state(pg)
+        check(not hs['open'] and settings_open(pg) and hs['focus'] == 'btn-help-client-id',
+              f'"✕" closes the help, focus back on its button ({hs})')
+        gemini_btn.click()
+        pg.click('#help-modal .modal-footer [data-close-modal="help-modal"]')
+        pg.wait_for_timeout(100)
+        hs = help_state(pg)
+        check(not hs['open'] and settings_open(pg) and hs['focus'] == 'btn-help-gemini',
+              f'footer "Schließen" closes the help, focus back on its button ({hs})')
+        origins = pg.locator('#help-modal .help-origin').all_text_contents()
+        check(len(origins) == 3 and set(origins) == {base}, f'Cloud Console origins are this app\'s origin ({origins})')
+        check(base in pg.text_content('#help-client-id'), 'own Client ID: the JavaScript origin is named')
+        check(not seen and not log, f'opening the guides sends no request ({seen})')
+        check(len(ctx.pages) == 1, 'no tab opened without a tap on a link')
+        check('README' not in pg.text_content('#gdrive-status-detail'),
+              f'status points to the "?" ({pg.text_content("#gdrive-status-detail")})')
+        ctx.close()
+
+        print('35b. help guide with a preset Client ID: the note says nothing needs to be entered')
+        ctx, pg, log = open_page(b, preset=FAKE_PRESET, local={SETTINGS_KEY: {'autoSync': False}})
+        open_settings(pg)
+        pg.click('#btn-help-client-id')
+        hs = help_state(pg)
+        check(hs['open'] and hs['clientId'] and hs['presetNote'] and hs['presetConnect'],
+              f'preset note shown, with the tap on "Mit Google verbinden" ({hs})')
+        check(FAKE_PRESET not in pg.text_content('#help-modal'), 'the preset value itself is not shown')
+        pg.keyboard.press('Escape')
+        ctx.close()
+        ctx, pg, log = open_page(b, preset=FAKE_PRESET, local={SETTINGS_KEY: {'googleClientId': FAKE_ENTERED, 'autoSync': False}})
+        open_settings(pg)
+        pg.click('#btn-help-client-id')
+        check(not help_state(pg)['presetNote'], 'no preset note when a Client ID is entered')
+        ctx.close()
+        preset_connected = {k: v for k, v in CONNECTED_SETTINGS.items() if k != 'googleClientId'}
+        ctx, pg, log = open_page(b, preset=FAKE_PRESET, local={SETTINGS_KEY: preset_connected, TOKEN_KEY: valid_token()})
+        open_settings(pg)
+        check(pg.text_content('#btn-gdrive-connect') == 'Neu anmelden', 'connected: the button reads "Neu anmelden"')
+        pg.click('#btn-help-client-id')
+        hs = help_state(pg)
+        check(hs['presetNote'] and not hs['presetConnect'],
+              f'connected with the preset: note without the "Mit Google verbinden" step ({hs})')
+        ctx.close()
+
+        print('35c. the help is no editor dialog: a sync started meanwhile pulls')
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: CONNECTED_SETTINGS, TOKEN_KEY: valid_token()})
+        open_settings(pg)
+        pg.click('#btn-help-gemini')
+        pg.evaluate("document.getElementById('btn-gdrive-sync-now').click()")  # the help makes Settings inert
+        wait_label(pg, 'Synchronisiert')
+        check(pg.locator('.media-card').count() == 2 and not conflict_open(pg), 'Drive catalog pulled while the help is open')
+        check(help_state(pg)['open'] and settings_open(pg), 'help and Settings stay open')
+        ctx.close()
+
         b.close()
 except Exception as exc:
     failures.append(f'exception: {exc}')
