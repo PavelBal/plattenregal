@@ -17,6 +17,11 @@ export const DEFAULT_SETTINGS = {
   // pull or push. Device-local, never part of catalog.json.
   lastRemoteModifiedTime: null,
   lastSyncedLocalUpdatedAt: null,
+  // Pending uploads: one entry per catalog upload attempt whose answer has not arrived, holding
+  // the snapshot's updatedAt (a retry of the same snapshot adds another entry). Newest last, at
+  // most MAX_PENDING_PUSH_STAMPS entries (sync-decision.js). Device-local like the baseline: not
+  // in the catalog, catalog.json, exports or the Konfig-Code. Cleared by every sync epoch change.
+  pendingPushStamps: [],
   // Google account email, used only as login_hint when reconnecting. Device-local, never in
   // the Konfig-Code, the catalog or exports.
   driveAccountHint: '',

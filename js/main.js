@@ -2,7 +2,15 @@ import { createEmptyCatalog, createDemoCatalog } from './schema.js';
 import { LocalStorageAdapter } from './storage/storage-interface.js';
 import { GoogleDriveAdapter, SyncConflictError } from './storage/google-drive-adapter.js';
 import { applySorting } from './core/sorting-engine.js';
-import { decideSyncAction, needsRemoteCatalog, conflictReason } from './core/sync-decision.js';
+import {
+  decideSyncAction,
+  needsRemoteCatalog,
+  conflictReason,
+  addPendingStamp,
+  dropPendingStamp,
+  isPendingStamp,
+  isUnaccountedRemote
+} from './core/sync-decision.js';
 import { exportCatalogJson, exportActiveViewMarkdown, readImportedJsonFile } from './services/export-service.js';
 import { renderSortingsBar, renderGenreFilterOptions, renderCatalog, escapeHtml } from './ui/catalog-view.js';
 import { setupMediaModal } from './ui/media-modal.js';
@@ -135,9 +143,26 @@ let syncEpoch = 0;
 
 // The only way to change the epoch. Running Drive requests of the old epoch are aborted so the
 // sync lock frees at once; abortWrites: false (the clear) lets an upload already in flight finish.
+// Pending upload stamps belong to the old link and baseline, so they are forgotten.
 function bumpSyncEpoch({ abortWrites }) {
   syncEpoch++;
   driveAdapter.abortInFlight({ includeWrites: abortWrites });
+  setPendingPushStamps([]);
+}
+
+// Pending upload stamps (settings.pendingPushStamps): one entry per upload attempt whose answer
+// has not arrived, holding the snapshot's updatedAt. A sync that finds one of them on Drive adopts it as the
+// baseline instead of asking or pulling (see decideSyncAction()). A failed write (storage full
+// or blocked) keeps the list in memory and is only logged: it never stops an upload.
+function setPendingPushStamps(list) {
+  const current = state.settings.pendingPushStamps;
+  if (Array.isArray(current) && current.length === list.length && current.every((s, i) => s === list[i])) return;
+  state.settings = { ...state.settings, pendingPushStamps: list };
+  try {
+    localStore.saveSettings(state.settings);
+  } catch (err) {
+    console.warn('Ausstehende Uploads konnten nicht gespeichert werden:', err);
+  }
 }
 
 // Dialogs that hold catalog drafts. Settings and the conflict dialog hold none.
@@ -391,8 +416,12 @@ async function uploadMissingLocalCovers(epoch = syncEpoch) {
 // The sync baseline: Drive modifiedTime and local catalog.updatedAt after a successful sync.
 // Both sides agree from here on (or, when cleared, nothing is decided yet), so a conflict still
 // shown is outdated and is closed.
-function recordBaseline(remoteModifiedTime, localUpdatedAt) {
-  updateSettings({ lastRemoteModifiedTime: remoteModifiedTime, lastSyncedLocalUpdatedAt: localUpdatedAt });
+// extra: settings from the same result (Drive IDs, the pending stamp list without the settled
+// entry), stored in the same write as the baseline. Separate writes could store one without the
+// other: a removed entry with the old baseline lets the next sync settle a second entry for the
+// same version, and the timed-out attempt it stood for is then pulled when it lands.
+function recordBaseline(remoteModifiedTime, localUpdatedAt, extra = {}) {
+  updateSettings({ ...extra, lastRemoteModifiedTime: remoteModifiedTime, lastSyncedLocalUpdatedAt: localUpdatedAt });
   pendingConflict = null;
   const dialog = document.getElementById('conflict-modal');
   if (dialog.open) dialog.close();
@@ -408,6 +437,7 @@ function recordBaseline(remoteModifiedTime, localUpdatedAt) {
 // null (conflict, error, or a new epoch).
 async function pushToDrive({ silent = false, expectedRemoteModifiedTime, decisionStamp } = {}) {
   const epoch = syncEpoch;
+  let attemptStamp = null; // the entry this attempt added to pendingPushStamps
   setSyncIndicator('busy', 'Synchronisiere…');
   try {
     await uploadMissingLocalCovers(epoch);
@@ -417,15 +447,32 @@ async function pushToDrive({ silent = false, expectedRemoteModifiedTime, decisio
     // Snapshot: an edit made during the upload keeps the catalog dirty for the next sync.
     const snapshot = JSON.parse(JSON.stringify(state.catalog));
     if (decisionStamp !== undefined && snapshot.updatedAt !== decisionStamp) return 'retry';
+    // One entry per attempt, remembered before the upload starts: if its answer is lost
+    // (deadline), a later sync that finds this snapshot on Drive knows it is this device's own.
+    // A retry of the same snapshot adds another entry. Kept on failure (except a refused upload,
+    // below); an entry for an upload that never left is harmless.
+    setPendingPushStamps(addPendingStamp(state.settings.pendingPushStamps, snapshot.updatedAt));
+    attemptStamp = snapshot.updatedAt;
     const cached = { ...state.settings, lastRemoteModifiedTime: expectedRemoteModifiedTime };
     const res = await driveAdapter.pushCatalog(snapshot, { cached });
     if (epoch !== syncEpoch) return null;
-    updateSettings({ driveFileId: res.fileId, driveFolderId: res.folderId, driveCoversFolderId: res.coversFolderId });
-    recordBaseline(res.modifiedTime, snapshot.updatedAt);
+    // Only this attempt is confirmed: one entry goes. An older timed-out upload, or an earlier
+    // attempt of this same snapshot, may still land later. One write with the baseline.
+    recordBaseline(res.modifiedTime, snapshot.updatedAt, {
+      driveFileId: res.fileId,
+      driveFolderId: res.folderId,
+      driveCoversFolderId: res.coversFolderId,
+      pendingPushStamps: dropPendingStamp(state.settings.pendingPushStamps, snapshot.updatedAt)
+    });
     return 'ok';
   } catch (err) {
     if (epoch !== syncEpoch) return null;
     if (err instanceof SyncConflictError) {
+      // Refused before the upload request (Drive changed): nothing was sent, so this attempt's
+      // entry goes. Every other failure keeps it, because that upload may have reached Drive.
+      if (attemptStamp !== null) {
+        setPendingPushStamps(dropPendingStamp(state.settings.pendingPushStamps, attemptStamp));
+      }
       deferSync({ interactive: !silent, conflict: true });
     } else {
       handleDriveError(err, { silent });
@@ -449,8 +496,11 @@ function commitPull(remote, basis, { interactive, conflict = false }) {
   clearTimeout(syncDebounceTimer);
   state.catalog = remote.catalog;
   localStore.saveCatalog(state.catalog);
-  updateSettings({ driveFileId: remote.fileId, driveFolderId: remote.folderId, driveCoversFolderId: remote.coversFolderId });
-  recordBaseline(remote.modifiedTime, remote.catalog.updatedAt);
+  recordBaseline(remote.modifiedTime, remote.catalog.updatedAt, {
+    driveFileId: remote.fileId,
+    driveFolderId: remote.folderId,
+    driveCoversFolderId: remote.coversFolderId
+  });
   renderAll();
   return true;
 }
@@ -538,8 +588,15 @@ function syncWithDrive({ interactive = false } = {}) {
       if (state.syncStatus === 'busy') refreshSyncBadge();
       return;
     }
-    for (let attempt = 0; attempt < MAX_SYNC_ATTEMPTS; attempt++) {
-      if ((await runSync({ interactive: entry.interactive })) !== 'retry') return;
+    // An adopted own upload is not an attempt: the pass after it must still push. Each adopt
+    // removes one entry and records the Drive version as the baseline (so the same version never
+    // counts again), and entries are only added by the push that ends the loop, so there are at
+    // most MAX_PENDING_PUSH_STAMPS adopt passes.
+    for (let attempt = 0; attempt < MAX_SYNC_ATTEMPTS; ) {
+      const outcome = await runSync({ interactive: entry.interactive });
+      if (outcome === 'adopted') continue;
+      if (outcome !== 'retry') return;
+      attempt++;
     }
     // Edits keep arriving during the sync; the debounced sync of the latest one follows.
     refreshSyncBadge();
@@ -547,7 +604,8 @@ function syncWithDrive({ interactive = false } = {}) {
   return entry.promise;
 }
 
-// One sync pass. Returns 'retry' when the decision no longer matches the state it was made on.
+// One sync pass. Returns 'retry' when the decision no longer matches the state it was made on,
+// 'adopted' when Drive held one of this device's own unconfirmed uploads (decide again).
 async function runSync({ interactive }) {
   if (!driveAdapter.isConnected()) {
     refreshSyncBadge();
@@ -597,14 +655,36 @@ async function runSync({ interactive }) {
     const action = decideSyncAction({
       ...input,
       remoteHasItems,
-      sameUpdatedAt: remoteCatalog ? remoteCatalog.updatedAt === localStamp : null
+      sameUpdatedAt: remoteCatalog ? remoteCatalog.updatedAt === localStamp : null,
+      remoteIsOwnUpload: remoteCatalog
+        ? isPendingStamp(state.settings.pendingPushStamps, remoteCatalog.updatedAt)
+        : null
     });
 
     switch (action) {
+      case 'adopt-own-upload':
+        // Drive holds a snapshot this device uploaded without getting the answer, in a version
+        // not accounted for yet (decideSyncAction() checks isUnaccountedRemote()). Record it as
+        // the baseline and decide again: newer local work is then pushed without a dialog, and
+        // the older snapshot is never pulled over it. One entry goes: another attempt may still
+        // land later. Baseline and removal in one write.
+        recordBaseline(remote.modifiedTime, remoteCatalog.updatedAt, {
+          pendingPushStamps: dropPendingStamp(state.settings.pendingPushStamps, remoteCatalog.updatedAt)
+        });
+        return 'adopted';
       case 'adopt-baseline':
         // A local edit made during the download: decide again (no false "Synchronisiert").
         if (state.catalog.updatedAt !== localStamp) return 'retry';
-        recordBaseline(remote.modifiedTime, localStamp);
+        // Also the late attempt of a snapshot this device still holds: one entry goes, but only
+        // for a Drive version not accounted for yet (never for the baseline's own version). In
+        // the same write as the baseline.
+        recordBaseline(
+          remote.modifiedTime,
+          localStamp,
+          isUnaccountedRemote(input)
+            ? { pendingPushStamps: dropPendingStamp(state.settings.pendingPushStamps, localStamp) }
+            : {}
+        );
       // falls through
       case 'noop':
         setSyncIndicator('ok', 'Synchronisiert');
