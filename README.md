@@ -44,6 +44,7 @@ Die App nutzt ausschließlich den minimalen Scope `https://www.googleapis.com/au
      `https://<dein-github-name>.github.io`
      *(Für lokales Testen optional zusätzlich `http://localhost:8000`)*
 5. Kopiere die generierte **Client-ID** (`...apps.googleusercontent.com`) und trage sie in der App unter **⚙ Einstellungen → Google OAuth Client-ID** ein.
+6. Auf einem neuen Gerät mit leerem Katalog genügt danach **Mit Google Drive verbinden** auf der Startseite: Nach der Anmeldung lädt die App die vorhandene `catalog.json`. Lade dort nicht vorher die Demo-Sammlung, sonst fragt die App beim ersten Abgleich nach, welche Version gelten soll.
 
 > **Für Maintainer: voreingestellte Client-ID.** In `js/storage/storage-interface.js` kann `DEFAULT_GOOGLE_CLIENT_ID` eine öffentliche OAuth-Web-Client-ID enthalten (ausgeliefert leer: `''`). Dann klappt die Anmeldung ohne eigene Eingabe; eine in den Einstellungen eingetragene Client-ID hat Vorrang. Die Voreinstellung wird nie in den Einstellungen gespeichert, exportiert oder in den Konfig-Code übernommen. Ins Repository gehört nur die Client-ID, niemals ein API-Key, ein Client-Secret oder ein Token.
 > - **Dasselbe Cloud-Projekt** wie die Client-ID, die deine bestehenden Geräte nutzen: `drive.file` gibt nur Zugriff auf Dateien, die über dieses Projekt angelegt wurden. Eine Client-ID aus einem anderen Projekt findet die vorhandene `catalog.json` nicht.

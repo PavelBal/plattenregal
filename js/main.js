@@ -12,7 +12,13 @@ import {
   isUnaccountedRemote
 } from './core/sync-decision.js';
 import { exportCatalogJson, exportActiveViewMarkdown, readImportedJsonFile } from './services/export-service.js';
-import { renderSortingsBar, renderGenreFilterOptions, renderCatalog, escapeHtml } from './ui/catalog-view.js';
+import {
+  renderSortingsBar,
+  renderGenreFilterOptions,
+  renderCatalog,
+  setEmptyStateDriveConnected,
+  escapeHtml
+} from './ui/catalog-view.js';
 import { setupMediaModal } from './ui/media-modal.js';
 import { setupShelfEditor } from './ui/shelf-editor.js';
 import { setupSortManager } from './ui/sort-manager.js';
@@ -125,6 +131,8 @@ function setSyncIndicator(status, label) {
   const lbl = document.getElementById('sync-status-label');
   pill.className = `sync-pill sync-${status}`;
   lbl.textContent = label;
+  // Every change of the token state passes through here: keep the empty state's Drive button in step.
+  setEmptyStateDriveConnected(driveAdapter.isConnected());
 }
 
 // Settings that link this device to one Drive account's files. Reset when the account changes.
@@ -304,6 +312,9 @@ function renderAll() {
     onOpenItem: (id) => mediaModal.open(id),
     onOpenAdd: () => mediaModal.open(null),
     onLoadDemo: loadDemoData,
+    onConnectDrive: connectDriveFromEmptyState,
+    onOpenSettings: () => settingsModal.open(),
+    driveConnected: driveAdapter.isConnected(),
     onOpenShelfEditor: () => shelfEditor.open()
   });
 
@@ -768,6 +779,20 @@ async function connectDrive({ prompt = '' } = {}) {
     await syncWithDrive({ interactive: true });
   } finally {
     connecting = false;
+  }
+}
+
+// "Mit Google Drive verbinden" in the empty state, decided at tap time. With a Client ID (entered
+// or preset) connectDrive() runs synchronously from the tap, so the GIS popup opens before the
+// first await; a known account (expired token) is passed as login_hint, as from the badge.
+function connectDriveFromEmptyState() {
+  if (driveAdapter.isConnected()) {
+    syncWithDrive({ interactive: true });
+  } else if (effectiveGoogleClientId(state.settings)) {
+    connectDrive({ prompt: '' });
+  } else {
+    settingsModal.open({ focusClientId: true });
+    notify('Für Google Drive zuerst eine OAuth Client-ID eintragen oder einen Konfig-Code einfügen.', 'info');
   }
 }
 

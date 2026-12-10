@@ -53,12 +53,14 @@ AUTO_SYNC = {**CONNECTED_SETTINGS, 'autoSync': True}
 # window.__gisMode: 'ok' (grant a token), 'cancel' (user closes the popup), 'pending' (popup open).
 GIS_MOCK = """
 (() => {
-  window.__gis = { init: [], requests: [], revoked: [] };
+  window.__gis = { init: [], requests: [], revoked: [], stacks: [] };
   window.google = { accounts: { oauth2: {
     initTokenClient(config) {
       window.__gis.init.push({ client_id: config.client_id, scope: config.scope });
       return { requestAccessToken(overrides) {
         window.__gis.requests.push(overrides || {});
+        // The caller's stack: a tap handler's frame shows the call ran synchronously from the tap.
+        window.__gis.stacks.push(new Error().stack || '');
         const mode = window.__gisMode || 'ok';
         if (mode === 'ok') setTimeout(() => config.callback({ access_token: 'tok-new', expires_in: '3599' }), 0);
         if (mode === 'cancel') setTimeout(() => config.error_callback({ type: 'popup_closed' }), 0);
@@ -176,7 +178,22 @@ def make_drive(status_override=None, email=HINT, fresh=False, missing_ids=(), ab
     return log, handler
 
 
-def open_page(browser, local=None, session=None, clock=False, gis_mode='ok', **drive_opts):
+STORAGE_MODULE = 'js/storage/storage-interface.js'
+PRESET_LINE = "export const DEFAULT_GOOGLE_CLIENT_ID = '';"
+
+
+def preset_module(preset):
+    """storage-interface.js as served with DEFAULT_GOOGLE_CLIENT_ID set to `preset` (no test hook
+    in the app code: the served file is rewritten)."""
+    with open(os.path.join(root, STORAGE_MODULE), encoding='utf-8', newline='') as fh:
+        src = fh.read()
+    if PRESET_LINE not in src:
+        failures.append(f'preset line not found in {STORAGE_MODULE}')
+    return src.replace(PRESET_LINE, f'export const DEFAULT_GOOGLE_CLIENT_ID = {json.dumps(preset)};')
+
+
+def open_page(browser, local=None, session=None, clock=False, gis_mode='ok', preset=None, **drive_opts):
+    """preset: serve the app with this DEFAULT_GOOGLE_CLIENT_ID (a fake value)."""
     ctx = browser.new_context(service_workers='block')
     ctx.set_default_timeout(5000)
     pg = ctx.new_page()
@@ -185,6 +202,8 @@ def open_page(browser, local=None, session=None, clock=False, gis_mode='ok', **d
 
     def router(route):
         url = route.request.url
+        if preset is not None and urlparse(url).path == f'/{STORAGE_MODULE}':
+            return route.fulfill(status=200, content_type='text/javascript; charset=utf-8', body=preset_module(preset))
         if url.startswith(base):
             return route.continue_()
         if url.startswith('https://www.googleapis.com/'):
@@ -795,6 +814,216 @@ try:
         check(toast_on_top('Einstellungen lokal gespeichert.') == 'on top', 'running toast above the reopened dialog')
         check(result_text() == '', 'result cleared when the dialog opens again')
         check(not log, f'no Drive request ({log})')
+        ctx.close()
+
+
+        # --- Issue #19: empty-state onboarding and the preset Client ID ---
+        EMPTY_TITLE = 'Dein Plattenregal ist noch leer'
+        EMPTY_TEXT = 'Starte lokal mit deinem ersten Medium oder hole deine bestehende Sammlung von Google Drive.'
+        EMPTY_HINT = 'Schon eine Sammlung auf Google Drive? Dann zuerst verbinden, nicht die Demo laden.'
+        EMPTY_SETTINGS_LINE = 'Gemini-API-Key oder Konfig-Code: in den Einstellungen.'
+        NO_CLIENT_ID_TOAST = 'Für Google Drive zuerst eine OAuth Client-ID eintragen oder einen Konfig-Code einfügen.'
+        PULL_TOAST = 'Katalog von Google Drive aktualisiert (2 Medien).'
+        PRESET_PLACEHOLDER = 'Voreingestellt – eigene Client-ID optional'
+        PRESET_STATUS = 'Voreingestellte Client-ID aktiv, aktuell nicht verbunden.'
+        FAKE_PRESET = '000000000000-presetfake.apps.googleusercontent.com'
+        FAKE_ENTERED = '111111111111-enteredfake.apps.googleusercontent.com'
+
+        def empty_state(pg):
+            return pg.evaluate("""() => {
+              const root = document.querySelector('#catalog-root .empty-state');
+              if (!root) return null;
+              const text = (sel) => root.querySelector(sel)?.textContent.trim() ?? null;
+              const visible = (el) => Boolean(el && el.offsetParent !== null);
+              return {
+                title: text('h3'),
+                text: text('.empty-intro'),
+                buttons: [...root.querySelectorAll('.empty-actions button')].filter(visible)
+                  .map((b) => ({ id: b.id, text: b.textContent.trim(), cls: b.className })),
+                hint: visible(root.querySelector('.empty-hint')) ? text('.empty-hint') : null,
+                settingsLine: text('.empty-settings-line'),
+                settingsButton: root.querySelector('.empty-settings-line button')?.id || null,
+              };
+            }""")
+
+        def toast_texts(pg):
+            return pg.locator('.toast').all_text_contents()
+
+        def wait_toast(pg, text, timeout=5000):
+            try:
+                pg.wait_for_function(
+                    f"[...document.querySelectorAll('.toast')].some((t) => t.textContent === {json.dumps(text)})",
+                    timeout=timeout)
+                return True
+            except Exception:
+                return False
+
+        def tapped_synchronously(pg):
+            # Called from the tap: the click listener's frame is on the stack. After an await the
+            # call runs in a later microtask, without it, and popup blockers may stop the popup.
+            stacks = gis(pg)['stacks']
+            return bool(stacks) and all('at HTMLButtonElement.' in st for st in stacks)
+
+        def all_local_storage(pg):
+            return pg.evaluate("Object.keys(localStorage).map((k) => k + '=' + localStorage.getItem(k)).join('\\n')")
+
+        def copy_config_code(pg):
+            open_settings(pg)
+            pg.evaluate('window.__clip = undefined')
+            pg.click('#btn-copy-config-code')
+            pg.wait_for_function('typeof window.__clip === "string"')
+            clip = pg.evaluate('window.__clip')
+            return json.loads(base64.b64decode(clip.split(':', 1)[1]).decode('utf-8'))
+
+        def close_settings(pg):
+            pg.click('[data-close-modal="settings-modal"]')
+
+        print('26. empty state: texts, button order, "Lokal starten", "Einstellungen", demo; filter-empty unchanged')
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: {'autoSync': False}})
+        es = empty_state(pg)
+        check(es is not None and es['title'] == EMPTY_TITLE and es['text'] == EMPTY_TEXT, f'heading and text ({es})')
+        ids = [x['id'] for x in es['buttons']]
+        check(ids == ['empty-add-btn', 'empty-drive-btn', 'empty-demo-btn'], f'button order ({ids})')
+        check([x['text'] for x in es['buttons']] == ['Lokal starten (+ Medium)', 'Mit Google Drive verbinden', 'Demo-Sammlung laden'],
+              f'button texts ({[x["text"] for x in es["buttons"]]})')
+        cls = [x['cls'] for x in es['buttons']]
+        check('btn-primary' in cls[0] and 'btn-secondary' in cls[1] and 'btn-ghost' in cls[2]
+              and 'btn-primary' not in cls[1] + cls[2], f'primary, secondary, quiet ({cls})')
+        check(es['hint'] == EMPTY_HINT, f'hint line ({es["hint"]})')
+        check(es['settingsLine'] == EMPTY_SETTINGS_LINE and es['settingsButton'] == 'empty-settings-btn',
+              f'settings line with a link-style button ({es["settingsLine"]}, {es["settingsButton"]})')
+        check('btn-link' in pg.get_attribute('#empty-settings-btn', 'class'), 'settings button is link-style')
+        pg.click('#empty-add-btn')
+        check(pg.evaluate("document.getElementById('media-modal').open") is True, '"Lokal starten" opens the add dialog')
+        check(not pg.locator('#btn-delete-media').is_visible(), 'add dialog for a new item')
+        pg.keyboard.press('Escape')
+        pg.wait_for_function("!document.querySelector('dialog[open]')")
+        pg.click('#empty-settings-btn')
+        check(settings_open(pg), '"Einstellungen" opens Settings')
+        close_settings(pg)
+        pg.click('#empty-demo-btn')
+        check(wait_toast(pg, 'Demo-Sammlung geladen.'), f'demo loaded ({toast_texts(pg)})')
+        check(pg.locator('.media-card').count() == 6 and empty_state(pg) is None, 'demo cards, no empty state')
+        pg.fill('#search-input', 'zzzz-kein-treffer')
+        es = empty_state(pg)
+        check(es is not None and es['title'] == 'Keine Treffer für deine Filter' and es['buttons'] == []
+              and es['hint'] is None and es['settingsLine'] is None, f'filter-empty state unchanged ({es})')
+        check(pg.locator('#empty-drive-btn').count() == 0, 'no Drive button in the filter-empty state')
+        check(not gis(pg)['requests'] and not log, 'no sign-in, no Drive request')
+        ctx.close()
+
+        print('27. "Mit Google Drive verbinden" without any Client ID: Settings at the Client ID field, toast')
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: {'autoSync': False}})
+        pg.click('#empty-drive-btn')
+        check(settings_open(pg), 'Settings opened')
+        check(pg.evaluate('document.activeElement && document.activeElement.id') == 'setting-client-id',
+              f'focus on the Client ID field ({pg.evaluate("document.activeElement && document.activeElement.id")})')
+        check(wait_toast(pg, NO_CLIENT_ID_TOAST), f'toast ({toast_texts(pg)})')
+        check(pg.locator('.toast-info', has_text=NO_CLIENT_ID_TOAST).count() == 1, 'info toast')
+        check(not gis(pg)['requests'] and not gis(pg)['init'], f'no requestAccessToken call ({gis(pg)})')
+        check(not log, 'no Drive request')
+        check(badge(pg)['label'] == 'Lokal', f'badge ({badge(pg)})')
+        ctx.close()
+
+        print('28. entered Client ID, Drive holds a catalog: one tap signs in and pulls without a dialog')
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: {'googleClientId': 'test-client.example', 'autoSync': False}})
+        check(badge(pg)['label'] == 'Drive getrennt', f'badge before ({badge(pg)})')
+        pg.click('#empty-drive-btn')
+        wait_label(pg, 'Synchronisiert')
+        g = gis(pg)
+        check(g['requests'] == [{'prompt': ''}], f'one requestAccessToken with prompt "" ({g["requests"]})')
+        check(tapped_synchronously(pg), f'requestAccessToken ran inside the tap ({g["stacks"]})')
+        check([i['client_id'] for i in g['init']] == ['test-client.example'], f'entered Client ID used ({g["init"]})')
+        check(pg.locator('.media-card').count() == 2, 'Drive catalog shown')
+        check(not conflict_open(pg), 'no conflict dialog')
+        check(wait_toast(pg, PULL_TOAST), f'pull toast ({toast_texts(pg)})')
+        check(not settings_open(pg), 'Settings did not open')
+        check(not uploads(log), f'nothing uploaded ({uploads(log)})')
+        ctx.close()
+
+        print('29. entered Client ID, empty Drive: catalog.json created, empty state stays; Drive button only while disconnected')
+        ctx, pg, log = open_page(b, fresh=True, local={SETTINGS_KEY: {'googleClientId': 'test-client.example', 'autoSync': False}})
+        pg.click('#empty-drive-btn')
+        wait_label(pg, 'Synchronisiert')
+        check(gis(pg)['requests'] == [{'prompt': ''}] and tapped_synchronously(pg), f'one sign-in from the tap ({gis(pg)["requests"]})')
+        check(any(m == 'POST' and '/upload/drive/v3/files?' in u for m, u, _ in log), 'catalog.json created')
+        check(wait_toast(pg, 'Ordner /Plattenregal/catalog.json auf Google Drive angelegt.'), f'toast ({toast_texts(pg)})')
+        es = empty_state(pg)
+        check(es is not None and es['title'] == EMPTY_TITLE, 'empty state stays')
+        check(es and [x['id'] for x in es['buttons']] == ['empty-add-btn', 'empty-demo-btn'] and es['hint'] is None,
+              f'no Drive button or hint while connected ({es and es["buttons"]}, {es and es["hint"]})')
+        pg.reload(wait_until='load')
+        pg.wait_for_function("document.getElementById('sync-status-label').textContent !== ''")
+        pg.wait_for_timeout(200)
+        check(badge(pg)['label'] == 'Drive aktiv', f'valid token after the reload ({badge(pg)})')
+        es = empty_state(pg)
+        check(es and 'empty-drive-btn' not in [x['id'] for x in es['buttons']], 'no Drive button with a valid token at startup')
+        open_settings(pg)
+        pg.click('#btn-gdrive-disconnect')
+        close_settings(pg)
+        es = empty_state(pg)
+        check(es and [x['id'] for x in es['buttons']] == ['empty-add-btn', 'empty-drive-btn', 'empty-demo-btn']
+              and es['hint'] == EMPTY_HINT, f'Drive button back after "Trennen" ({es and es["buttons"]})')
+        ctx.close()
+
+        print('30. preset Client ID: used when nothing is entered, never stored or exported; an entered ID wins')
+        ctx, pg, log = open_page(b, preset=FAKE_PRESET, local={SETTINGS_KEY: {'autoSync': False}})
+        check(badge(pg)['label'] == 'Drive getrennt', f'badge with a preset ({badge(pg)})')
+        open_settings(pg)
+        check(pg.input_value('#setting-client-id') == '', 'Client ID field stays empty')
+        check(pg.get_attribute('#setting-client-id', 'placeholder') == PRESET_PLACEHOLDER,
+              f'placeholder ({pg.get_attribute("#setting-client-id", "placeholder")})')
+        check(pg.text_content('#gdrive-status-detail') == PRESET_STATUS, f'status ({pg.text_content("#gdrive-status-detail")})')
+        close_settings(pg)
+        pg.click('#empty-drive-btn')
+        wait_label(pg, 'Synchronisiert')
+        g = gis(pg)
+        check([i['client_id'] for i in g['init']] == [FAKE_PRESET], f'sign-in with the preset ({g["init"]})')
+        check(g['requests'] == [{'prompt': ''}] and tapped_synchronously(pg), f'one sign-in from the tap ({g["requests"]})')
+        check(pg.locator('.media-card').count() == 2 and not conflict_open(pg), 'Drive catalog pulled without a dialog')
+        check(ls(pg, SETTINGS_KEY).get('googleClientId', '') == '', f'settings keep no Client ID ({ls(pg, SETTINGS_KEY)})')
+        check(FAKE_PRESET not in all_local_storage(pg), 'preset not in localStorage')
+        cfg = copy_config_code(pg)
+        check(cfg.get('googleClientId') == '' and FAKE_PRESET not in json.dumps(cfg), f'Konfig-Code without the preset ({cfg})')
+        check(pg.input_value('#setting-client-id') == '' and ls(pg, SETTINGS_KEY).get('googleClientId', '') == '',
+              'copying the Konfig-Code stores no Client ID')
+        check(FAKE_PRESET not in all_local_storage(pg), 'preset still not in localStorage')
+        ctx.close()
+
+        print('30b. preset and an entered Client ID: the entered one is used')
+        ctx, pg, log = open_page(b, preset=FAKE_PRESET, local={SETTINGS_KEY: {'googleClientId': FAKE_ENTERED, 'autoSync': False}})
+        open_settings(pg)
+        check(pg.input_value('#setting-client-id') == FAKE_ENTERED, 'field shows the entered ID')
+        check(pg.get_attribute('#setting-client-id', 'placeholder') != PRESET_PLACEHOLDER, 'normal placeholder')
+        check(pg.text_content('#gdrive-status-detail') == 'Client-ID gespeichert, aktuell nicht verbunden.',
+              f'status ({pg.text_content("#gdrive-status-detail")})')
+        close_settings(pg)
+        pg.click('#empty-drive-btn')
+        wait_label(pg, 'Synchronisiert')
+        check([i['client_id'] for i in gis(pg)['init']] == [FAKE_ENTERED], f'entered ID wins ({gis(pg)["init"]})')
+        ctx.close()
+
+        print('30c. preset, expired token: badge "Neu verbinden", the tap reconnects with the hint')
+        preset_linked = {k: v for k, v in CONNECTED_SETTINGS.items() if k != 'googleClientId'}
+        ctx, pg, log = open_page(b, preset=FAKE_PRESET, local={SETTINGS_KEY: preset_linked, TOKEN_KEY: EXPIRED})
+        check(is_reconnect(badge(pg)), f'badge reconnect/warn ({badge(pg)})')
+        pg.click('#btn-sync-status')
+        wait_label(pg, 'Synchronisiert')
+        g = gis(pg)
+        check(g['requests'] == [{'prompt': '', 'login_hint': HINT}] and [i['client_id'] for i in g['init']] == [FAKE_PRESET],
+              f'reconnect with the preset and the hint ({g["requests"]}, {g["init"]})')
+        ctx.close()
+
+        print('31. expired token and an empty catalog: the empty-state button reconnects with login_hint')
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: CONNECTED_SETTINGS, TOKEN_KEY: EXPIRED})
+        check(is_reconnect(badge(pg)), f'badge reconnect/warn ({badge(pg)})')
+        check(pg.locator('#empty-drive-btn').is_visible(), 'Drive button shown')
+        pg.click('#empty-drive-btn')
+        wait_label(pg, 'Synchronisiert')
+        check(gis(pg)['requests'] == [{'prompt': '', 'login_hint': HINT}] and tapped_synchronously(pg),
+              f'reconnect like the badge ({gis(pg)["requests"]})')
+        check(pg.locator('.media-card').count() == 2 and not conflict_open(pg), 'Drive catalog pulled without a dialog')
+        check(not settings_open(pg), 'Settings did not open')
         ctx.close()
 
         b.close()

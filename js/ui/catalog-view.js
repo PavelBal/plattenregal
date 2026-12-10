@@ -40,6 +40,14 @@ export function renderGenreFilterOptions(items, currentGenre) {
   select.value = genres.includes(currentGenre) ? currentGenre : 'all';
 }
 
+// Shows the empty state's Drive button and hint only while Drive is not connected. A no-op when
+// the empty state is not shown.
+export function setEmptyStateDriveConnected(connected) {
+  document.querySelectorAll('#catalog-root .empty-onboarding .js-empty-drive').forEach((el) => {
+    el.hidden = Boolean(connected);
+  });
+}
+
 export function renderCatalog({
   catalog,
   groups,
@@ -49,6 +57,9 @@ export function renderCatalog({
   onOpenItem,
   onOpenAdd,
   onLoadDemo,
+  onConnectDrive,
+  onOpenSettings,
+  driveConnected,
   onOpenShelfEditor
 }) {
   const root = document.getElementById('catalog-root');
@@ -59,18 +70,27 @@ export function renderCatalog({
   stats.textContent = `${catalog.items.length} Medien (${vinylCount} Vinyl · ${cdCount} CD)`;
 
   if (catalog.items.length === 0) {
+    // Onboarding for a new user or a new device. The Drive button and its hint show only while
+    // no valid token exists (setEmptyStateDriveConnected() keeps them current between renders).
     root.innerHTML = `
-      <div class="empty-state">
+      <div class="empty-state empty-onboarding">
         <h3>Dein Plattenregal ist noch leer</h3>
-        <p>Fotografiere deine erste CD oder Schallplatte, importiere eine bestehende JSON-Datei oder lade zum Testen die Demo-Sammlung.</p>
+        <p class="empty-intro">Starte lokal mit deinem ersten Medium oder hole deine bestehende Sammlung von Google Drive.</p>
         <div class="empty-actions">
-          <button type="button" class="btn btn-primary" id="empty-add-btn">+ Erstes Medium hinzufügen</button>
-          <button type="button" class="btn btn-secondary" id="empty-demo-btn">Demo-Sammlung laden</button>
+          <button type="button" class="btn btn-primary" id="empty-add-btn">Lokal starten (+ Medium)</button>
+          <button type="button" class="btn btn-secondary js-empty-drive" id="empty-drive-btn">Mit Google Drive verbinden</button>
+          <button type="button" class="btn btn-ghost" id="empty-demo-btn">Demo-Sammlung laden</button>
         </div>
+        <p class="empty-hint js-empty-drive">Schon eine Sammlung auf Google Drive? Dann zuerst verbinden, nicht die Demo laden.</p>
+        <p class="empty-settings-line">Gemini-API-Key oder Konfig-Code: in den <button type="button" class="btn-link" id="empty-settings-btn">Einstellungen</button>.</p>
       </div>
     `;
+    setEmptyStateDriveConnected(driveConnected);
     root.querySelector('#empty-add-btn')?.addEventListener('click', onOpenAdd);
+    // Must stay synchronous: the handler opens the Google sign-in popup before any await.
+    root.querySelector('#empty-drive-btn')?.addEventListener('click', onConnectDrive);
     root.querySelector('#empty-demo-btn')?.addEventListener('click', onLoadDemo);
+    root.querySelector('#empty-settings-btn')?.addEventListener('click', onOpenSettings);
     return;
   }
 
