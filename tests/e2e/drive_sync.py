@@ -147,6 +147,8 @@ class FakeDrive:
         self.covers = dict(covers or {})
         self.cover_status = 200
         self.cover_bodies = []        # request bodies of own photo uploads
+        self.cover_ok_bodies = []     # ... of those that succeeded
+        self.cover_upload_errors = [] # HTTP statuses for the next photo uploads, one per attempt
 
     def push_from_other_device(self, cat, modified):
         self.remote, self.modified, self.trashed = cat, modified, False
@@ -225,8 +227,16 @@ class FakeDrive:
                 return logged('meta', lambda: reply({'error': {'code': 404}}, 404))
             return logged('meta', lambda: reply({'id': fid, 'name': 'catalog.json', 'modifiedTime': self.modified, 'trashed': self.trashed}))
         if u.path.startswith('/upload/drive/v3/files') and 'modifiedTime' not in qs.get('fields', [''])[0]:
-            self.cover_bodies.append(req.post_data_buffer or b'')
-            return logged('cover', lambda: reply({'id': 'cover-file-1'}))  # own cover photo upload
+            body_bytes = req.post_data_buffer or b''
+            self.cover_bodies.append(body_bytes)
+
+            def answer_cover():  # own cover photo upload; cover_upload_errors fail the next ones
+                if self.cover_upload_errors:
+                    status = self.cover_upload_errors.pop(0)
+                    return reply({'error': {'code': status}}, status)
+                self.cover_ok_bodies.append(body_bytes)
+                reply({'id': 'cover-file-1'})
+            return logged('cover', answer_cover)
         if u.path.startswith('/upload/drive/v3/files'):
             target = u.path.rsplit('/', 1)[1] if req.method == 'PATCH' else None
 
@@ -679,6 +689,31 @@ NO_CACHE_API = """
   };
 })();
 """
+
+
+def session_only_photo(b, d, local):
+    """A page without a usable Cache API where l0 gets a new photo whose upload fails (503):
+    the photo exists only in memory. Returns (page, its coverUpdatedAt)."""
+    ctx, pg = open_page(b, d, {SETTINGS_KEY: MANUAL, TOKEN_KEY: valid_token(), CATALOG_KEY: local}, init=NO_CACHE_API)
+    d.cover_upload_errors.append(503)
+    set_photo_and_save(pg, 'l0')
+    check(wait_toast(pg, SESSION_ONLY), f'session-only photo ({toasts(pg)})')
+    return pg, (local_item(pg, 'l0') or {}).get('coverUpdatedAt')
+
+
+def pushed_item(d, item_id):
+    return next((i for i in (d.uploaded[-1] if d.uploaded else {}).get('items', []) if i['id'] == item_id), None)
+
+
+def import_catalog(pg, cat):
+    """Imports cat through Settings (confirm() is accepted) and closes Settings again."""
+    before = local_stamp(pg)
+    pg.click('#btn-open-settings')
+    pg.set_input_files('#import-json-input', files=[{
+        'name': 'backup.json', 'mimeType': 'application/json', 'buffer': json.dumps(cat).encode('utf-8')}])
+    check(wait_py(pg, lambda: local_stamp(pg) != before), 'imported (new stamp)')  # the item count may not change
+    pg.evaluate("document.getElementById('settings-modal').close()")
+    wait_js(pg, "!document.getElementById('settings-modal').open")
 
 
 def tiny_png():
@@ -2686,6 +2721,126 @@ try:
                   f'the new photo was uploaded, not the old cached one ({d.kinds("cover")})')
             up = next(i for i in d.uploaded[-1]['items'] if i['id'] == 'l0')
             check((up.get('coverDriveFileId'), up.get('coverUpdatedAt')) == ('cover-file-1', mine), f'pushed item is on Drive ({up})')
+
+        with scenario('132h. session-only photos follow the catalog: kept when a pull or import keeps them, dropped otherwise'):
+            local = cover_catalog(U0, [item(0, 'l'), item(1, 'l')])
+            d = FakeDrive(remote=local, modified=M0)
+            pg, mine = session_only_photo(b, d, local)
+            d.cover_upload_errors.append(503)
+            pg.click('#btn-sync-status')
+            check(wait_py(pg, lambda: len(d.uploaded) == 1), 'pushed as pending')
+            other = {**d.remote, 'updatedAt': U3,
+                     'items': [{**i, 'notes': 'other'} if i['id'] == 'l1' else i for i in d.remote['items']]}
+            d.push_from_other_device(other, M2)
+            pg.click('#btn-sync-status')
+            check(wait_py(pg, lambda: (local_item(pg, 'l1') or {}).get('notes') == 'other'), 'pulled; l0 stays pending')
+            edit_notes(pg, 'l1', 'local edit')  # uploads happen with a push
+            pg.click('#btn-sync-status')
+            check(wait_py(pg, lambda: len(d.uploaded) == 2), 'pushed')
+            check(len(d.cover_ok_bodies) == 1 and b'JFIF' in d.cover_ok_bodies[0], 'the kept photo is uploaded from memory')
+            up = pushed_item(d, 'l0') or {}
+            check((up.get('coverDriveFileId'), up.get('coverUpdatedAt')) == ('cover-file-1', mine), f'pushed with its Drive ID ({up})')
+
+            print('132h-2. a pull with another version of the photo drops it ("Drive-Version übernehmen")')
+            d = FakeDrive(remote=local, modified=M0)
+            pg, mine = session_only_photo(b, d, local)
+            d.push_from_other_device(cover_catalog(U1, [own_photo(0, 'l', None, CV2), item(1, 'l')]), M1)
+            pg.click('#btn-sync-status')
+            check(wait_conflict(pg), 'conflict dialog')
+            pg.click('#btn-conflict-remote')
+            check(wait_toast(pg, 'Google-Drive-Version übernommen.'), f'Drive version taken ({toasts(pg)})')
+            edit_notes(pg, 'l1', 'after the pull')
+            pg.click('#btn-sync-status')
+            check(wait_py(pg, lambda: len(d.uploaded) == 1), 'pushed')
+            check(not d.cover_ok_bodies and len(d.kinds('cover')) == 1, f'no photo upload ({d.kinds("cover")})')
+            up = pushed_item(d, 'l0') or {}
+            check((up.get('coverDriveFileId'), up.get('coverUpdatedAt')) == (None, CV2), f"the other device's pending photo stays ({up})")
+
+            print('132h-3. a JSON import of the same photo keeps it')
+            d = FakeDrive(remote=local, modified=M0)
+            pg, mine = session_only_photo(b, d, local)
+            pg.click('#btn-open-settings')
+            exported = json.loads(download_text(pg, '#btn-export-json'))
+            pg.keyboard.press('Escape')
+            import_catalog(pg, exported)
+            pg.click('#btn-sync-status')
+            check(wait_py(pg, lambda: len(d.uploaded) == 1), 'pushed')
+            check(len(d.cover_ok_bodies) == 1 and b'JFIF' in d.cover_ok_bodies[0], 'the kept photo is uploaded')
+
+            print('132h-4. an import with another version, or the demo, drops it')
+            for label_, replace in (('import of another version', True), ('demo', False)):
+                d = FakeDrive(remote=local, modified=M0)
+                pg, mine = session_only_photo(b, d, local)
+                pg.click('#btn-open-settings')
+                exported = json.loads(download_text(pg, '#btn-export-json'))
+                pg.keyboard.press('Escape')
+                if replace:
+                    import_catalog(pg, {**exported, 'items': [{**i, 'coverUpdatedAt': CV2} if i['id'] == 'l0' else i
+                                                              for i in exported['items']]})
+                else:
+                    pg.click('#btn-open-settings')
+                    pg.click('#btn-load-demo')  # confirm() is accepted
+                    check(wait_cards(pg, 6), 'demo loaded')
+                import_catalog(pg, exported)  # the photo's own version again
+                pg.click('#btn-sync-status')
+                check(wait_py(pg, lambda: len(d.uploaded) == 1), f'{label_}: pushed')
+                check(not d.cover_ok_bodies, f'{label_}: the dropped photo is not uploaded ({len(d.cover_ok_bodies)})')
+
+        with scenario('132i. session-only photos are cleared with the photo, the item and "Leeren", kept through "Trennen"'):
+            local = cover_catalog(U0, [item(0, 'l'), item(1, 'l')])
+            for label_ in ('photo removed', 'official cover', 'item deleted'):
+                d = FakeDrive(remote=local, modified=M0)
+                pg, mine = session_only_photo(b, d, local)
+                pg.click('#btn-open-settings')
+                exported = json.loads(download_text(pg, '#btn-export-json'))
+                pg.keyboard.press('Escape')
+                pg.click('.media-card[data-item-id="l0"]')
+                wait_js(pg, "document.getElementById('media-modal').open")
+                if label_ == 'photo removed':
+                    pg.click('#btn-remove-cover')
+                    pg.click('#btn-save-media')
+                elif label_ == 'official cover':
+                    pg.route('https://itunes.apple.com/**', lambda route: route.fulfill(
+                        status=200, headers={'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json'},
+                        body=json.dumps({'results': [{'artistName': 'L Artist', 'collectionName': 'L Title 0',
+                                                      'artworkUrl100': 'https://covers.example/l0/100x100bb.jpg'}] * 3})))
+                    pg.click('#btn-search-cover')
+                    pg.click('.cover-result-btn')
+                    pg.click('#btn-save-media')
+                else:
+                    pg.click('#btn-delete-media')  # confirm() is accepted
+                wait_js(pg, "!document.getElementById('media-modal').open")
+                import_catalog(pg, exported)  # a backup that still has the photo pending
+                pg.click('#btn-sync-status')
+                check(wait_py(pg, lambda: len(d.uploaded) == 1), f'{label_}: pushed')
+                check(not d.cover_ok_bodies, f'{label_}: the cleared photo is not uploaded')
+
+            print('132i-2. "Lokalen Katalog leeren" clears it')
+            d = FakeDrive(remote=local, modified=M0)
+            pg, mine = session_only_photo(b, d, local)
+            d.cover_upload_errors.append(503)
+            pg.click('#btn-sync-status')
+            check(wait_py(pg, lambda: len(d.uploaded) == 1), 'pushed as pending')
+            pg.click('#btn-open-settings')
+            pg.click('#btn-clear-local')  # confirm() is accepted
+            pg.click('#btn-sync-status')
+            check(wait_cards(pg, 2), 'pulled back, l0 pending with the same version')
+            edit_notes(pg, 'l1', 'after "Leeren"')
+            pg.click('#btn-sync-status')
+            check(wait_py(pg, lambda: len(d.uploaded) == 2), 'pushed')
+            check(not d.cover_ok_bodies, f'the cleared photo is not uploaded ({len(d.cover_ok_bodies)})')
+
+            print('132i-3. "Trennen" and reconnect keep it: one upload of the new photo')
+            d = FakeDrive(remote=local, modified=M0)
+            pg, mine = session_only_photo(b, d, local)
+            pg.click('#btn-open-settings')
+            pg.click('#btn-gdrive-disconnect')
+            pg.click('#btn-gdrive-connect')
+            check(wait_conflict(pg), 'first sync after reconnecting asks')
+            pg.click('#btn-conflict-local')
+            check(wait_py(pg, lambda: len(d.uploaded) == 1), 'pushed')
+            check(len(d.cover_ok_bodies) == 1 and b'JFIF' in d.cover_ok_bodies[0], 'one upload of the new photo')
+            check((pushed_item(d, 'l0') or {}).get('coverDriveFileId') == 'cover-file-1', 'pushed with its Drive ID')
 
         b.close()
 except Exception as exc:
