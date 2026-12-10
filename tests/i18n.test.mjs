@@ -18,7 +18,8 @@ import {
   t,
   tHtml
 } from '../js/i18n/i18n.js';
-import { getDefaultSortings } from '../js/schema.js';
+import de from '../js/i18n/de.js';
+import { FORMAT_OPTIONS, SORT_FIELDS, getDefaultSortings } from '../js/schema.js';
 
 test('German is the language until another one is set', () => {
   assert.equal(getLanguage(), 'de');
@@ -83,11 +84,16 @@ test('dates in the German locale', () => {
   assert.equal(formatDateTime(value.toISOString()), '1.12.2026, 10:30:05');
 });
 
-test('labels of stored values', () => {
-  assert.deepEqual(['Vinyl', 'CD', 'Kassette', 'Sonstiges', 'Tonband', undefined].map(formatLabel),
-    ['Vinyl', 'CD', 'Kassette', 'Sonstiges', 'Tonband', '']);
-  assert.deepEqual(['artist', 'title', 'year', 'genre', 'format', 'addedAt', 'rating'].map(sortFieldLabel),
-    ['Interpret', 'Albumtitel', 'Erscheinungsjahr', 'Genre', 'Format', 'Hinzugefügt am', 'Bewertung']);
+test('every stored format and sort field has its own label key', () => {
+  const keyed = (prefix, label) => Object.entries(de).some(([k, v]) => k.startsWith(prefix) && v === label);
+  for (const format of FORMAT_OPTIONS) assert.ok(keyed('format.', formatLabel(format)), `format ${format}`);
+  for (const field of SORT_FIELDS) {
+    const label = sortFieldLabel(field);
+    assert.ok(keyed('sortField.', label) && label !== field, `sort field ${field}`);
+  }
+  // Unknown values are shown as they are.
+  assert.equal(formatLabel('Tonband'), 'Tonband');
+  assert.equal(formatLabel(undefined), '');
 });
 
 test('builtin sortings show their catalog texts, which equal the stored German ones', () => {

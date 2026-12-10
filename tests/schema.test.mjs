@@ -162,3 +162,23 @@ test('isOwnPendingCopy: a cached copy is this device\'s pending photo only with 
   assert.equal(isOwnPendingCopy({ hasLocalCover: true, coverDriveFileId: 'cov-1', coverUpdatedAt: V1 }, V1), false);
   assert.equal(isOwnPendingCopy({ coverUpdatedAt: null }, null), false);
 });
+
+test('migrateCatalog() ignores groupings and sort fields named like object prototype keys', () => {
+  const migrated = migrateCatalog({
+    items: [],
+    sortings: ['constructor', 'toString', '__proto__'].map((name, i) => ({
+      id: `sort-${i}`,
+      type: 'rules',
+      name: 'Proto',
+      groupBy: name,
+      criteria: [{ field: name, direction: 'asc' }, { field: 'year', direction: 'desc' }]
+    })).concat({
+      id: 'sort-x', type: 'rules', name: 'Nur Proto', groupBy: 'genre',
+      criteria: [{ field: 'constructor' }, { field: '__proto__' }, { field: 'toString' }]
+    })
+  });
+  const custom = migrated.sortings.filter((s) => !s.builtin);
+  assert.deepEqual(custom.map((s) => s.groupBy), ['none', 'none', 'none', 'genre']);
+  for (const s of custom.slice(0, 3)) assert.deepEqual(s.criteria, [{ field: 'year', direction: 'desc' }]);
+  assert.deepEqual(custom[3].criteria, []);
+});
