@@ -1,3 +1,16 @@
+// Default model for photo recognition and AI sortings.
+export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+// The default before gemini-3.5-flash-lite. New API keys get HTTP 404 for it.
+const LEGACY_DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+
+// Model to use for a stored or imported value: an empty value and the old default become the
+// current default, any other model stays as the user typed it (trimmed).
+export function migrateGeminiModel(model) {
+  const clean = typeof model === 'string' ? model.trim() : '';
+  if (!clean || clean === LEGACY_DEFAULT_GEMINI_MODEL) return DEFAULT_GEMINI_MODEL;
+  return clean;
+}
+
 function extractJson(text) {
   if (!text) throw new Error('Leere Antwort von der Gemini API.');
   const trimmed = text.trim();
@@ -15,7 +28,7 @@ function extractJson(text) {
   }
 }
 
-async function callGemini({ apiKey, model, parts, temperature = 0.2 }) {
+async function callGemini({ apiKey, model, parts }) {
   const key = (apiKey || '').trim();
   if (!key) {
     throw new Error('Kein Gemini API-Key hinterlegt. Bitte in den Einstellungen eintragen.');
@@ -25,7 +38,7 @@ async function callGemini({ apiKey, model, parts, temperature = 0.2 }) {
   if (!/^[\x21-\x7E]+$/.test(key)) {
     throw new Error('Der Gemini API-Key enthält ungültige Zeichen. Bitte in den Einstellungen neu eintragen.');
   }
-  const cleanModel = (model || 'gemini-2.5-flash').trim();
+  const cleanModel = (model || '').trim() || DEFAULT_GEMINI_MODEL;
   // The key goes into the x-goog-api-key header, never into the URL,
   // so it stays out of server and proxy URL logs and copied request URLs.
   // Devtools and HAR exports still show request headers, including this one.
@@ -39,8 +52,9 @@ async function callGemini({ apiKey, model, parts, temperature = 0.2 }) {
     },
     body: JSON.stringify({
       contents: [{ role: 'user', parts }],
+      // No temperature, topP or topK: gemini-3.5-flash-lite and newer models ignore them, and
+      // Google announced HTTP 400 for them in later models.
       generationConfig: {
-        temperature,
         responseMimeType: 'application/json'
       }
     })
@@ -79,7 +93,6 @@ Wenn etwas unklar ist, schätze plausibel oder lasse es leer (year: null). Keine
   return await callGemini({
     apiKey,
     model,
-    temperature: 0.15,
     parts: [
       { text: prompt },
       { inlineData: { mimeType, data: base64 } }
@@ -133,7 +146,6 @@ ${JSON.stringify(compactItems)}`;
   const result = await callGemini({
     apiKey,
     model,
-    temperature: 0.35,
     parts: [{ text: prompt }]
   });
 
@@ -183,7 +195,6 @@ export async function testGeminiConnection({ apiKey, model }) {
   const res = await callGemini({
     apiKey,
     model,
-    temperature: 0,
     parts: [{ text: 'Antworte mit {"ok": true}' }]
   });
   return Boolean(res && res.ok);

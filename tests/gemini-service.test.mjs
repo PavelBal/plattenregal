@@ -2,14 +2,16 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  DEFAULT_GEMINI_MODEL,
   analyzeCoverImage,
+  migrateGeminiModel,
   suggestSorting,
   testGeminiConnection
 } from '../js/services/gemini-service.js';
 
 const RAW_KEY = '  test-key-123  ';
 const KEY = 'test-key-123';
-const MODEL = 'gemini-2.5-flash';
+const MODEL = 'gemini-3.5-flash-lite';
 const originalFetch = globalThis.fetch;
 
 function stubFetch(responseFactory) {
@@ -82,6 +84,13 @@ for (const c of cases) {
     assert.equal(calls[0].options.method, 'POST');
     assertKeyOnlyInHeader(calls[0]);
   });
+
+  test(`${c.name} sends no sampling parameters`, async () => {
+    const calls = stubFetch(okResponse(c.response));
+    await c.run();
+    const config = JSON.parse(calls[0].options.body).generationConfig;
+    assert.deepEqual(config, { responseMimeType: 'application/json' });
+  });
 }
 
 test('a whitespace-only key is rejected before any request is sent', async () => {
@@ -122,5 +131,24 @@ for (const [label, badKey] of [['NUL', 'test\u0000key-123'], ['newline', 'test\n
       }
     );
     assert.equal(calls.length, 0, 'fetch must not be called');
+  });
+}
+
+test('the old default model becomes the current default, other models stay', () => {
+  assert.equal(DEFAULT_GEMINI_MODEL, 'gemini-3.5-flash-lite');
+  assert.equal(migrateGeminiModel('gemini-2.5-flash'), DEFAULT_GEMINI_MODEL);
+  assert.equal(migrateGeminiModel('  gemini-2.5-flash  '), DEFAULT_GEMINI_MODEL);
+  for (const empty of [undefined, null, '', '   ', 42]) {
+    assert.equal(migrateGeminiModel(empty), DEFAULT_GEMINI_MODEL, `empty value ${JSON.stringify(empty)}`);
+  }
+  assert.equal(migrateGeminiModel('gemini-3.6-flash'), 'gemini-3.6-flash');
+  assert.equal(migrateGeminiModel(' gemini-2.5-pro '), 'gemini-2.5-pro');
+});
+
+for (const model of [undefined, '', '   ']) {
+  test(`a request without a model (${JSON.stringify(model)}) uses the default model`, async () => {
+    const calls = stubFetch(okResponse('{"ok":true}'));
+    await testGeminiConnection({ apiKey: RAW_KEY, model });
+    assert.equal(new URL(calls[0].url).pathname, `/v1beta/models/${DEFAULT_GEMINI_MODEL}:generateContent`);
   });
 }
