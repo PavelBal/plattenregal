@@ -2,7 +2,15 @@
 // Run from the repo root: node --test tests/*.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { decideSyncAction, needsRemoteCatalog, conflictReason } from '../js/core/sync-decision.js';
+import {
+  decideSyncAction,
+  needsRemoteCatalog,
+  conflictReason,
+  addPendingStamp,
+  settlePendingStamps,
+  dropPendingStamp,
+  MAX_PENDING_PUSH_STAMPS
+} from '../js/core/sync-decision.js';
 
 // A linked device with a baseline, both catalogs non-empty and different updatedAt values.
 const base = {
@@ -12,7 +20,8 @@ const base = {
   remoteChanged: false,
   localHasItems: true,
   remoteHasItems: true,
-  sameUpdatedAt: false
+  sameUpdatedAt: false,
+  remoteIsOwnUpload: false
 };
 const decide = (patch) => decideSyncAction({ ...base, ...patch });
 
@@ -75,7 +84,7 @@ test('a remote emptied on another device is pulled when local is unchanged', () 
 });
 
 test('every input combination yields one of the known actions', () => {
-  const actions = new Set(['init-push', 'pull', 'push', 'conflict', 'noop', 'adopt-baseline']);
+  const actions = new Set(['init-push', 'pull', 'push', 'conflict', 'noop', 'adopt-baseline', 'adopt-own-upload']);
   const keys = Object.keys(base);
   for (let mask = 0; mask < 1 << keys.length; mask++) {
     const input = Object.fromEntries(keys.map((k, i) => [k, Boolean(mask & (1 << i))]));
@@ -90,12 +99,12 @@ test('every input combination yields one of the known actions', () => {
 
 test('every decision that reads remote content gets it (needsRemoteCatalog ties to decideSyncAction)', () => {
   const keys = ['hasBaseline', 'localDirty', 'remoteExists', 'remoteChanged', 'localHasItems'];
-  const contentActions = new Set(['pull', 'conflict', 'adopt-baseline']);
+  const contentActions = new Set(['pull', 'conflict', 'adopt-baseline', 'adopt-own-upload']);
   for (let mask = 0; mask < 1 << keys.length; mask++) {
     const input = Object.fromEntries(keys.map((k, i) => [k, Boolean(mask & (1 << i))]));
     // Where the catalog is downloaded, the table tests above pin the result down.
     if (!needsRemoteCatalog(input)) {
-      const action = decideSyncAction({ ...input, remoteHasItems: null, sameUpdatedAt: null });
+      const action = decideSyncAction({ ...input, remoteHasItems: null, sameUpdatedAt: null, remoteIsOwnUpload: null });
       assert.ok(!contentActions.has(action), `${JSON.stringify(input)} -> ${action} without the remote catalog`);
     }
   }
@@ -135,4 +144,83 @@ test('with a baseline, both changed and equal updatedAt: adopt the baseline inst
   // Unknown content stays a conflict; the content is always downloaded for this case.
   assert.equal(decide({ localDirty: true, remoteChanged: true, sameUpdatedAt: null }), 'conflict');
   assert.equal(needsRemoteCatalog({ ...base, localDirty: true, remoteChanged: true }), true);
+});
+
+// --- issue #15: Drive holds one of this device's unconfirmed uploads ---
+test('remote is an own unconfirmed upload: adopt it, with or without a baseline, dirty or clean', () => {
+  for (const hasBaseline of [true, false]) {
+    for (const localDirty of [true, false]) {
+      for (const remoteChanged of [true, false]) {
+        for (const localHasItems of [true, false]) {
+          assert.equal(
+            decide({ hasBaseline, localDirty, remoteChanged, localHasItems, remoteIsOwnUpload: true }),
+            'adopt-own-upload',
+            JSON.stringify({ hasBaseline, localDirty, remoteChanged, localHasItems })
+          );
+        }
+      }
+    }
+  }
+});
+
+test('equal updatedAt keeps adopt-baseline even when the remote is an own upload', () => {
+  assert.equal(decide({ localDirty: true, remoteChanged: true, sameUpdatedAt: true, remoteIsOwnUpload: true }), 'adopt-baseline');
+  assert.equal(decide({ hasBaseline: false, sameUpdatedAt: true, remoteIsOwnUpload: true }), 'adopt-baseline');
+});
+
+test('remoteIsOwnUpload false or unknown leaves the table unchanged', () => {
+  for (const remoteIsOwnUpload of [false, null, undefined]) {
+    assert.equal(decide({ localDirty: true, remoteChanged: true, remoteIsOwnUpload }), 'conflict');
+    assert.equal(decide({ localDirty: false, remoteChanged: true, remoteIsOwnUpload }), 'pull');
+    assert.equal(decide({ localDirty: true, remoteChanged: false, remoteIsOwnUpload }), 'push');
+    assert.equal(decide({ hasBaseline: false, remoteIsOwnUpload }), 'conflict');
+  }
+  // Without the remote catalog nothing is known about it.
+  assert.equal(decide({ localDirty: true, remoteChanged: false, remoteHasItems: null, sameUpdatedAt: null, remoteIsOwnUpload: null }), 'push');
+});
+
+test('no remote file: init-push even when an own upload is pending', () => {
+  assert.equal(decide({ remoteExists: false, remoteIsOwnUpload: true }), 'init-push');
+});
+
+test('after adopting the own upload, the re-decision pushes a newer local catalog, never an emptied one', () => {
+  // The adopted baseline is the own upload's stamp; the newer local catalog is dirty, Drive unchanged.
+  assert.equal(decide({ localDirty: true, remoteChanged: false, remoteIsOwnUpload: false }), 'push');
+  assert.equal(decide({ localDirty: false, remoteChanged: false, remoteIsOwnUpload: false }), 'noop');
+  // An emptied local catalog over a non-empty Drive still asks.
+  assert.equal(decide({ localDirty: true, remoteChanged: false, localHasItems: false, remoteIsOwnUpload: false }), 'conflict');
+});
+
+test('addPendingStamp(): newest last, no duplicates, at most MAX_PENDING_PUSH_STAMPS', () => {
+  assert.equal(MAX_PENDING_PUSH_STAMPS, 5);
+  assert.deepEqual(addPendingStamp([], 'a'), ['a']);
+  assert.deepEqual(addPendingStamp(['a', 'b'], 'c'), ['a', 'b', 'c']);
+  assert.deepEqual(addPendingStamp(['a', 'b'], 'a'), ['b', 'a']);
+  assert.deepEqual(addPendingStamp(['a', 'b', 'c', 'd', 'e'], 'f'), ['b', 'c', 'd', 'e', 'f']);
+  // Not an array (settings from older versions, damaged storage) counts as empty.
+  assert.deepEqual(addPendingStamp(undefined, 'a'), ['a']);
+  assert.deepEqual(addPendingStamp('x', 'a'), ['a']);
+  // Never mutates its input.
+  const list = ['a'];
+  addPendingStamp(list, 'b');
+  assert.deepEqual(list, ['a']);
+});
+
+test('settlePendingStamps(): removes the stamp and every older one', () => {
+  assert.deepEqual(settlePendingStamps(['a', 'b', 'c'], 'b'), ['c']);
+  assert.deepEqual(settlePendingStamps(['a', 'b', 'c'], 'c'), []);
+  assert.deepEqual(settlePendingStamps(['a', 'b', 'c'], 'a'), ['b', 'c']);
+  // An unknown stamp changes nothing.
+  assert.deepEqual(settlePendingStamps(['a', 'b'], 'z'), ['a', 'b']);
+  assert.deepEqual(settlePendingStamps(undefined, 'a'), []);
+  const list = ['a', 'b'];
+  settlePendingStamps(list, 'a');
+  assert.deepEqual(list, ['a', 'b']);
+});
+
+test('dropPendingStamp(): a confirmed upload removes only its own stamp', () => {
+  // Older stamps stay: their uploads may still land on Drive later (a timed-out request).
+  assert.deepEqual(dropPendingStamp(['a', 'b', 'c'], 'b'), ['a', 'c']);
+  assert.deepEqual(dropPendingStamp(['a'], 'z'), ['a']);
+  assert.deepEqual(dropPendingStamp(null, 'a'), []);
 });

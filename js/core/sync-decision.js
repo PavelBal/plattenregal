@@ -9,9 +9,15 @@ export function needsRemoteCatalog({ hasBaseline, localDirty, remoteExists, remo
   return Boolean(remoteExists && (!hasBaseline || remoteChanged || (localDirty && !localHasItems)));
 }
 
-// Returns 'init-push' | 'pull' | 'push' | 'conflict' | 'noop' | 'adopt-baseline'.
-// remoteHasItems / sameUpdatedAt are null when the remote catalog was not downloaded; a branch
-// that needs one of them and gets null answers 'conflict' (never an unchecked push or pull).
+// Returns 'init-push' | 'pull' | 'push' | 'conflict' | 'noop' | 'adopt-baseline' |
+// 'adopt-own-upload'.
+// remoteHasItems / sameUpdatedAt / remoteIsOwnUpload are null when the remote catalog was not
+// downloaded; a branch that needs one of them and gets null answers 'conflict' (never an
+// unchecked push or pull).
+// remoteIsOwnUpload: the remote catalog's updatedAt is one of this device's pending upload stamps
+// (an upload whose answer never arrived). Drive then holds this device's own earlier snapshot:
+// 'adopt-own-upload' records it as the baseline and the caller decides again, which pushes newer
+// local work instead of asking or pulling the older snapshot over it.
 export function decideSyncAction({
   hasBaseline,
   localDirty,
@@ -19,10 +25,13 @@ export function decideSyncAction({
   remoteChanged,
   localHasItems,
   remoteHasItems = null,
-  sameUpdatedAt = null
+  sameUpdatedAt = null,
+  remoteIsOwnUpload = null
 }) {
   const unknown = (v) => v === null || v === undefined;
   if (!remoteExists) return 'init-push';
+  // Equal updatedAt keeps the plain adopt below (or the pull of an empty local catalog).
+  if (remoteIsOwnUpload === true && sameUpdatedAt !== true) return 'adopt-own-upload';
 
   if (!hasBaseline) {
     // First connect, upgrade, or after "Trennen"/account switch: compare the catalogs themselves.
@@ -53,4 +62,30 @@ export function conflictReason({ hasBaseline, localHasItems, remoteHasItems }) {
   if (!hasBaseline) return 'no-baseline';
   if (!localHasItems && remoteHasItems) return 'local-emptied';
   return 'remote-changed';
+}
+
+// Pending upload stamps: the updatedAt of every catalog snapshot this device sent to Drive whose
+// upload was not confirmed. Device-local (settings only), newest last.
+export const MAX_PENDING_PUSH_STAMPS = 5;
+
+const stampList = (list) => (Array.isArray(list) ? list.filter((s) => typeof s === 'string') : []);
+
+// Remembers a snapshot right before its upload. Drops the oldest beyond the cap.
+export function addPendingStamp(list, stamp) {
+  const next = stampList(list).filter((s) => s !== stamp);
+  next.push(stamp);
+  return next.slice(-MAX_PENDING_PUSH_STAMPS);
+}
+
+// A confirmed upload: only its own stamp goes. Older ones stay, because a timed-out upload may
+// still land on Drive after this one.
+export function dropPendingStamp(list, stamp) {
+  return stampList(list).filter((s) => s !== stamp);
+}
+
+// The stamp was seen on Drive: it and every older one (sent before it) are settled.
+export function settlePendingStamps(list, stamp) {
+  const current = stampList(list);
+  const i = current.indexOf(stamp);
+  return i === -1 ? current : current.slice(i + 1);
 }
