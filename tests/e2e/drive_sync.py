@@ -342,7 +342,7 @@ def open_page(browser, drive, local, settle=True, init=None, clock=False, preset
     starts (version None: a legacy entry without the X-Cover-Version header). The seeding page
     (icons/icon.svg) runs the init scripts too, so covers= cannot be combined with an init that
     breaks the Cache API (NO_CACHE_API)."""
-    ctx = browser.new_context(service_workers='block')
+    ctx = browser.new_context(service_workers='block', locale='de-DE')
     contexts.append(ctx)
     ctx.set_default_timeout(5000)
     pg = ctx.new_page()

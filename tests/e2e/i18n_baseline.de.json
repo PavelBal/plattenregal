@@ -173,6 +173,9 @@
    "Markdown exportieren",
    "JSON importieren",
    "Hell / Dunkel",
+   "Sprache / Language",
+   "Deutsch",
+   "English",
    "Demo-Sammlung laden",
    "Lokalen Katalog leeren",
    "Schließen",
@@ -192,7 +195,7 @@
    "Kopiere den Key und füge ihn hier in das Feld „Gemini API-Key“ ein.",
    "Tippe auf „Einstellungen speichern“ und danach auf „KI-Verbindung testen“.",
    "Kostenlose Stufe: Sie reicht für eine private Sammlung. Es gibt Limits pro Minute und pro Tag; ist das Tageslimit erreicht, geht es am nächsten Tag weiter.",
-   "Datennutzung: In der kostenlosen Stufe darf Google die gesendeten Inhalte (deine Cover-Fotos und die Medienliste für die KI-Sortierung) und die Antworten nutzen, um seine Produkte zu verbessern; dabei können auch Menschen sie lesen. Für Nutzer im EWR, in der Schweiz und im Vereinigten Königreich gelten laut den Nutzungsbedingungen der Gemini API auch in der kostenlosen Stufe die Datenregeln der bezahlten Stufe: Google nutzt die Inhalte dann nicht, um seine Produkte zu verbessern, speichert sie aber für begrenzte Zeit, um Missbrauch zu erkennen. Sende trotzdem nichts Vertrauliches.",
+   "Datennutzung: In der kostenlosen Stufe darf Google die gesendeten Inhalte (deine Cover-Fotos, die Genres deiner Sammlung und die Medienliste für die KI-Sortierung) und die Antworten nutzen, um seine Produkte zu verbessern; dabei können auch Menschen sie lesen. Für Nutzer im EWR, in der Schweiz und im Vereinigten Königreich gelten laut den Nutzungsbedingungen der Gemini API auch in der kostenlosen Stufe die Datenregeln der bezahlten Stufe: Google nutzt die Inhalte dann nicht, um seine Produkte zu verbessern, speichert sie aber für begrenzte Zeit, um Missbrauch zu erkennen. Sende trotzdem nichts Vertrauliches.",
    "Nur auf diesem Gerät: Der Key wird nie auf Google Drive gespeichert. Er steckt aber im Konfig-Code: Gib den Code nur an deine eigenen Geräte weiter.",
    "Sicherer: Key nur für diese Website freigeben (Google Cloud Console)",
    "Neue Keys aus AI Studio sind seit dem 28. Mai 2026 an ein Dienstkonto gebunden und lassen sich nur auf IP-Adressen einschränken. Auf dem Smartphone hilft das nicht, weil sich seine IP-Adresse ständig ändert. Einen Standard-Key aus der Google Cloud Console kannst du dagegen auf diese Website beschränken: Andere Websites können ihn dann nicht nutzen (außerhalb eines Browsers lässt sich die Sperre allerdings umgehen).",
@@ -310,6 +313,8 @@
    "option[value] gemini-3.5-flash-lite",
    "option[value] gemini-3.6-flash",
    "option[value] gemini-3.1-flash-lite",
+   "option[value] de",
+   "option[value] en",
    "button[aria-label] Schließen",
    "a[href] https://aistudio.google.com/apikey",
    "a[href] https://ai.google.dev/gemini-api/terms",
@@ -431,6 +436,9 @@
    "Markdown exportieren",
    "JSON importieren",
    "Hell / Dunkel",
+   "Sprache / Language",
+   "Deutsch",
+   "English",
    "Demo-Sammlung laden",
    "Lokalen Katalog leeren",
    "Schließen"
@@ -453,7 +461,8 @@
    "input#setting-auto-sync[checked] true",
    "button[aria-label] Hilfe: Gemini API-Key erstellen",
    "input[placeholder] AIzaSy…",
-   "input#setting-gemini-model[value] gemini-3.5-flash-lite"
+   "input#setting-gemini-model[value] gemini-3.5-flash-lite",
+   "select#setting-language[selected] Deutsch"
   ],
   "toasts": [],
   "badges": [
@@ -520,6 +529,9 @@
    "Markdown exportieren",
    "JSON importieren",
    "Hell / Dunkel",
+   "Sprache / Language",
+   "Deutsch",
+   "English",
    "Demo-Sammlung laden",
    "Lokalen Katalog leeren",
    "Schließen"
@@ -542,7 +554,8 @@
    "input#setting-auto-sync[checked] true",
    "button[aria-label] Hilfe: Gemini API-Key erstellen",
    "input[placeholder] AIzaSy…",
-   "input#setting-gemini-model[value] gemini-3.5-flash-lite"
+   "input#setting-gemini-model[value] gemini-3.5-flash-lite",
+   "select#setting-language[selected] Deutsch"
   ],
   "toasts": [
    "toast toast-info: Für Google Drive zuerst eine OAuth Client-ID eintragen oder einen Konfig-Code einfügen."
@@ -3355,6 +3368,9 @@
    "Markdown exportieren",
    "JSON importieren",
    "Hell / Dunkel",
+   "Sprache / Language",
+   "Deutsch",
+   "English",
    "Demo-Sammlung laden",
    "Lokalen Katalog leeren",
    "Schließen"
@@ -3390,7 +3406,8 @@
    "input#setting-auto-sync[checked] true",
    "button[aria-label] Hilfe: Gemini API-Key erstellen",
    "input[placeholder] AIzaSy…",
-   "input#setting-gemini-model[value] gemini-3.5-flash-lite"
+   "input#setting-gemini-model[value] gemini-3.5-flash-lite",
+   "select#setting-language[selected] Deutsch"
   ],
   "toasts": [],
   "badges": [
@@ -3503,6 +3520,9 @@
    "Markdown exportieren",
    "JSON importieren",
    "Hell / Dunkel",
+   "Sprache / Language",
+   "Deutsch",
+   "English",
    "Demo-Sammlung laden",
    "Lokalen Katalog leeren",
    "Schließen"
@@ -3538,7 +3558,8 @@
    "input#setting-auto-sync[checked] true",
    "button[aria-label] Hilfe: Gemini API-Key erstellen",
    "input[placeholder] AIzaSy…",
-   "input#setting-gemini-model[value] gemini-3.5-flash-lite"
+   "input#setting-gemini-model[value] gemini-3.5-flash-lite",
+   "select#setting-language[selected] Deutsch"
   ],
   "toasts": [],
   "badges": [
@@ -3651,6 +3672,9 @@
    "Markdown exportieren",
    "JSON importieren",
    "Hell / Dunkel",
+   "Sprache / Language",
+   "Deutsch",
+   "English",
    "Demo-Sammlung laden",
    "Lokalen Katalog leeren",
    "Schließen"
@@ -3687,7 +3711,8 @@
    "button[aria-label] Hilfe: Gemini API-Key erstellen",
    "input[placeholder] AIzaSy…",
    "input#setting-gemini-key[value] test-gemini-key",
-   "input#setting-gemini-model[value] gemini-3.5-flash-lite"
+   "input#setting-gemini-model[value] gemini-3.5-flash-lite",
+   "select#setting-language[selected] Deutsch"
   ],
   "toasts": [
    "toast toast-success: Einstellungen lokal gespeichert."
@@ -3802,6 +3827,9 @@
    "Markdown exportieren",
    "JSON importieren",
    "Hell / Dunkel",
+   "Sprache / Language",
+   "Deutsch",
+   "English",
    "Demo-Sammlung laden",
    "Lokalen Katalog leeren",
    "Schließen"
@@ -3838,7 +3866,8 @@
    "button[aria-label] Hilfe: Gemini API-Key erstellen",
    "input[placeholder] AIzaSy…",
    "input#setting-gemini-key[value] test-gemini-key",
-   "input#setting-gemini-model[value] gemini-3.5-flash-lite"
+   "input#setting-gemini-model[value] gemini-3.5-flash-lite",
+   "select#setting-language[selected] Deutsch"
   ],
   "toasts": [],
   "badges": [
@@ -3952,6 +3981,9 @@
    "Markdown exportieren",
    "JSON importieren",
    "Hell / Dunkel",
+   "Sprache / Language",
+   "Deutsch",
+   "English",
    "Demo-Sammlung laden",
    "Lokalen Katalog leeren",
    "Schließen"
@@ -3988,7 +4020,8 @@
    "button[aria-label] Hilfe: Gemini API-Key erstellen",
    "input[placeholder] AIzaSy…",
    "input#setting-gemini-key[value] test-gemini-key",
-   "input#setting-gemini-model[value] gemini-3.5-flash-lite"
+   "input#setting-gemini-model[value] gemini-3.5-flash-lite",
+   "select#setting-language[selected] Deutsch"
   ],
   "toasts": [
    "toast toast-success: Konfig-Code in die Zwischenablage kopiert (enthält deinen API-Key – vertraulich behandeln)."
@@ -4104,6 +4137,9 @@
    "Markdown exportieren",
    "JSON importieren",
    "Hell / Dunkel",
+   "Sprache / Language",
+   "Deutsch",
+   "English",
    "Demo-Sammlung laden",
    "Lokalen Katalog leeren",
    "Schließen"
@@ -4140,7 +4176,8 @@
    "button[aria-label] Hilfe: Gemini API-Key erstellen",
    "input[placeholder] AIzaSy…",
    "input#setting-gemini-key[value] test-gemini-key",
-   "input#setting-gemini-model[value] gemini-3.5-flash-lite"
+   "input#setting-gemini-model[value] gemini-3.5-flash-lite",
+   "select#setting-language[selected] Deutsch"
   ],
   "toasts": [
    "toast toast-error: Kein Konfig-Code eingefügt."
@@ -4258,6 +4295,9 @@
    "Markdown exportieren",
    "JSON importieren",
    "Hell / Dunkel",
+   "Sprache / Language",
+   "Deutsch",
+   "English",
    "Demo-Sammlung laden",
    "Lokalen Katalog leeren",
    "Schließen"
@@ -4294,7 +4334,8 @@
    "button[aria-label] Hilfe: Gemini API-Key erstellen",
    "input[placeholder] AIzaSy…",
    "input#setting-gemini-key[value] test-gemini-key",
-   "input#setting-gemini-model[value] gemini-3.5-flash-lite"
+   "input#setting-gemini-model[value] gemini-3.5-flash-lite",
+   "select#setting-language[selected] Deutsch"
   ],
   "toasts": [
    "toast toast-error: Das ist kein Konfig-Code. Er beginnt mit „PLATTENREGAL_CFG:“."
@@ -4412,6 +4453,9 @@
    "Markdown exportieren",
    "JSON importieren",
    "Hell / Dunkel",
+   "Sprache / Language",
+   "Deutsch",
+   "English",
    "Demo-Sammlung laden",
    "Lokalen Katalog leeren",
    "Schließen"
@@ -4448,7 +4492,8 @@
    "button[aria-label] Hilfe: Gemini API-Key erstellen",
    "input[placeholder] AIzaSy…",
    "input#setting-gemini-key[value] test-gemini-key",
-   "input#setting-gemini-model[value] gemini-3.5-flash-lite"
+   "input#setting-gemini-model[value] gemini-3.5-flash-lite",
+   "select#setting-language[selected] Deutsch"
   ],
   "toasts": [
    "toast toast-error: Der Konfig-Code ist unvollständig oder beschädigt. Bitte auf dem anderen Gerät neu kopieren und vollständig einfügen."
@@ -4566,6 +4611,9 @@
    "Markdown exportieren",
    "JSON importieren",
    "Hell / Dunkel",
+   "Sprache / Language",
+   "Deutsch",
+   "English",
    "Demo-Sammlung laden",
    "Lokalen Katalog leeren",
    "Schließen"
@@ -4602,7 +4650,8 @@
    "button[aria-label] Hilfe: Gemini API-Key erstellen",
    "input[placeholder] AIzaSy…",
    "input#setting-gemini-key[value] test-gemini-key",
-   "input#setting-gemini-model[value] gemini-3.5-flash-lite"
+   "input#setting-gemini-model[value] gemini-3.5-flash-lite",
+   "select#setting-language[selected] Deutsch"
   ],
   "toasts": [
    "toast toast-error: Der Konfig-Code enthält weder Client-ID noch API-Key."
@@ -4720,6 +4769,9 @@
    "Markdown exportieren",
    "JSON importieren",
    "Hell / Dunkel",
+   "Sprache / Language",
+   "Deutsch",
+   "English",
    "Demo-Sammlung laden",
    "Lokalen Katalog leeren",
    "Schließen"
@@ -4756,7 +4808,8 @@
    "button[aria-label] Hilfe: Gemini API-Key erstellen",
    "input[placeholder] AIzaSy…",
    "input#setting-gemini-key[value] test-gemini-key",
-   "input#setting-gemini-model[value] gemini-3.5-flash-lite"
+   "input#setting-gemini-model[value] gemini-3.5-flash-lite",
+   "select#setting-language[selected] Deutsch"
   ],
   "toasts": [],
   "badges": [
@@ -4872,6 +4925,9 @@
    "Markdown exportieren",
    "JSON importieren",
    "Hell / Dunkel",
+   "Sprache / Language",
+   "Deutsch",
+   "English",
    "Demo-Sammlung laden",
    "Lokalen Katalog leeren",
    "Schließen"
@@ -4909,7 +4965,8 @@
    "button[aria-label] Hilfe: Gemini API-Key erstellen",
    "input[placeholder] AIzaSy…",
    "input#setting-gemini-key[value] test-gemini-key",
-   "input#setting-gemini-model[value] gemini-3.5-flash-lite"
+   "input#setting-gemini-model[value] gemini-3.5-flash-lite",
+   "select#setting-language[selected] Deutsch"
   ],
   "toasts": [
    "toast toast-success: Einstellungen lokal gespeichert."
@@ -5026,6 +5083,9 @@
    "Markdown exportieren",
    "JSON importieren",
    "Hell / Dunkel",
+   "Sprache / Language",
+   "Deutsch",
+   "English",
    "Demo-Sammlung laden",
    "Lokalen Katalog leeren",
    "Schließen"
@@ -5063,7 +5123,8 @@
    "button[aria-label] Hilfe: Gemini API-Key erstellen",
    "input[placeholder] AIzaSy…",
    "input#setting-gemini-key[value] test-gemini-key",
-   "input#setting-gemini-model[value] gemini-3.5-flash-lite"
+   "input#setting-gemini-model[value] gemini-3.5-flash-lite",
+   "select#setting-language[selected] Deutsch"
   ],
   "toasts": [
    "toast toast-success: Konfig-Code in die Zwischenablage kopiert (enthält deinen API-Key – vertraulich behandeln).",
@@ -5182,6 +5243,9 @@
    "Markdown exportieren",
    "JSON importieren",
    "Hell / Dunkel",
+   "Sprache / Language",
+   "Deutsch",
+   "English",
    "Demo-Sammlung laden",
    "Lokalen Katalog leeren",
    "Schließen",
@@ -5193,7 +5257,7 @@
    "Kopiere den Key und füge ihn hier in das Feld „Gemini API-Key“ ein.",
    "Tippe auf „Einstellungen speichern“ und danach auf „KI-Verbindung testen“.",
    "Kostenlose Stufe: Sie reicht für eine private Sammlung. Es gibt Limits pro Minute und pro Tag; ist das Tageslimit erreicht, geht es am nächsten Tag weiter.",
-   "Datennutzung: In der kostenlosen Stufe darf Google die gesendeten Inhalte (deine Cover-Fotos und die Medienliste für die KI-Sortierung) und die Antworten nutzen, um seine Produkte zu verbessern; dabei können auch Menschen sie lesen. Für Nutzer im EWR, in der Schweiz und im Vereinigten Königreich gelten laut den Nutzungsbedingungen der Gemini API auch in der kostenlosen Stufe die Datenregeln der bezahlten Stufe: Google nutzt die Inhalte dann nicht, um seine Produkte zu verbessern, speichert sie aber für begrenzte Zeit, um Missbrauch zu erkennen. Sende trotzdem nichts Vertrauliches.",
+   "Datennutzung: In der kostenlosen Stufe darf Google die gesendeten Inhalte (deine Cover-Fotos, die Genres deiner Sammlung und die Medienliste für die KI-Sortierung) und die Antworten nutzen, um seine Produkte zu verbessern; dabei können auch Menschen sie lesen. Für Nutzer im EWR, in der Schweiz und im Vereinigten Königreich gelten laut den Nutzungsbedingungen der Gemini API auch in der kostenlosen Stufe die Datenregeln der bezahlten Stufe: Google nutzt die Inhalte dann nicht, um seine Produkte zu verbessern, speichert sie aber für begrenzte Zeit, um Missbrauch zu erkennen. Sende trotzdem nichts Vertrauliches.",
    "Nur auf diesem Gerät: Der Key wird nie auf Google Drive gespeichert. Er steckt aber im Konfig-Code: Gib den Code nur an deine eigenen Geräte weiter.",
    "Sicherer: Key nur für diese Website freigeben (Google Cloud Console)",
    "Schließen"
@@ -5232,6 +5296,7 @@
    "input[placeholder] AIzaSy…",
    "input#setting-gemini-key[value] test-gemini-key",
    "input#setting-gemini-model[value] gemini-3.5-flash-lite",
+   "select#setting-language[selected] Deutsch",
    "button[aria-label] Schließen"
   ],
   "toasts": [],
@@ -5346,6 +5411,9 @@
    "Markdown exportieren",
    "JSON importieren",
    "Hell / Dunkel",
+   "Sprache / Language",
+   "Deutsch",
+   "English",
    "Demo-Sammlung laden",
    "Lokalen Katalog leeren",
    "Schließen",
@@ -5357,7 +5425,7 @@
    "Kopiere den Key und füge ihn hier in das Feld „Gemini API-Key“ ein.",
    "Tippe auf „Einstellungen speichern“ und danach auf „KI-Verbindung testen“.",
    "Kostenlose Stufe: Sie reicht für eine private Sammlung. Es gibt Limits pro Minute und pro Tag; ist das Tageslimit erreicht, geht es am nächsten Tag weiter.",
-   "Datennutzung: In der kostenlosen Stufe darf Google die gesendeten Inhalte (deine Cover-Fotos und die Medienliste für die KI-Sortierung) und die Antworten nutzen, um seine Produkte zu verbessern; dabei können auch Menschen sie lesen. Für Nutzer im EWR, in der Schweiz und im Vereinigten Königreich gelten laut den Nutzungsbedingungen der Gemini API auch in der kostenlosen Stufe die Datenregeln der bezahlten Stufe: Google nutzt die Inhalte dann nicht, um seine Produkte zu verbessern, speichert sie aber für begrenzte Zeit, um Missbrauch zu erkennen. Sende trotzdem nichts Vertrauliches.",
+   "Datennutzung: In der kostenlosen Stufe darf Google die gesendeten Inhalte (deine Cover-Fotos, die Genres deiner Sammlung und die Medienliste für die KI-Sortierung) und die Antworten nutzen, um seine Produkte zu verbessern; dabei können auch Menschen sie lesen. Für Nutzer im EWR, in der Schweiz und im Vereinigten Königreich gelten laut den Nutzungsbedingungen der Gemini API auch in der kostenlosen Stufe die Datenregeln der bezahlten Stufe: Google nutzt die Inhalte dann nicht, um seine Produkte zu verbessern, speichert sie aber für begrenzte Zeit, um Missbrauch zu erkennen. Sende trotzdem nichts Vertrauliches.",
    "Nur auf diesem Gerät: Der Key wird nie auf Google Drive gespeichert. Er steckt aber im Konfig-Code: Gib den Code nur an deine eigenen Geräte weiter.",
    "Sicherer: Key nur für diese Website freigeben (Google Cloud Console)",
    "Neue Keys aus AI Studio sind seit dem 28. Mai 2026 an ein Dienstkonto gebunden und lassen sich nur auf IP-Adressen einschränken. Auf dem Smartphone hilft das nicht, weil sich seine IP-Adresse ständig ändert. Einen Standard-Key aus der Google Cloud Console kannst du dagegen auf diese Website beschränken: Andere Websites können ihn dann nicht nutzen (außerhalb eines Browsers lässt sich die Sperre allerdings umgehen).",
@@ -5403,6 +5471,7 @@
    "input[placeholder] AIzaSy…",
    "input#setting-gemini-key[value] test-gemini-key",
    "input#setting-gemini-model[value] gemini-3.5-flash-lite",
+   "select#setting-language[selected] Deutsch",
    "button[aria-label] Schließen"
   ],
   "toasts": [],
@@ -5517,6 +5586,9 @@
    "Markdown exportieren",
    "JSON importieren",
    "Hell / Dunkel",
+   "Sprache / Language",
+   "Deutsch",
+   "English",
    "Demo-Sammlung laden",
    "Lokalen Katalog leeren",
    "Schließen",
@@ -5571,6 +5643,7 @@
    "input[placeholder] AIzaSy…",
    "input#setting-gemini-key[value] test-gemini-key",
    "input#setting-gemini-model[value] gemini-3.5-flash-lite",
+   "select#setting-language[selected] Deutsch",
    "button[aria-label] Schließen"
   ],
   "toasts": [],
@@ -5581,7 +5654,7 @@
  },
  {
   "step": "settings: stored",
-  "value": "{\"googleClientId\":\"test-client.example\",\"geminiApiKey\":\"test-gemini-key\",\"geminiModel\":\"gemini-3.5-flash-lite\",\"autoSync\":true,\"driveFileId\":null,\"driveFolderId\":null,\"driveCoversFolderId\":null,\"lastRemoteModifiedTime\":null,\"lastSyncedLocalUpdatedAt\":null,\"pendingPushStamps\":[],\"driveAccountHint\":\"\",\"activeSortingId\":\"builtin-shelf\",\"theme\":\"dark\",\"viewMode\":\"grid\"}"
+  "value": "{\"googleClientId\":\"test-client.example\",\"geminiApiKey\":\"test-gemini-key\",\"geminiModel\":\"gemini-3.5-flash-lite\",\"autoSync\":true,\"driveFileId\":null,\"driveFolderId\":null,\"driveCoversFolderId\":null,\"lastRemoteModifiedTime\":null,\"lastSyncedLocalUpdatedAt\":null,\"pendingPushStamps\":[],\"driveAccountHint\":\"\",\"activeSortingId\":\"builtin-shelf\",\"language\":null,\"theme\":\"dark\",\"viewMode\":\"grid\"}"
  },
  {
   "step": "media: AI recognized",
@@ -8726,7 +8799,7 @@
  },
  {
   "step": "sortings: stored catalog",
-  "value": "{\"schemaVersion\":4,\"updatedAt\":\"2026-12-01T09:30:00.000Z\",\"revision\":11,\"items\":[{\"id\":\"demo-1\",\"artist\":\"Kendrick Lamar\",\"title\":\"To Pimp a Butterfly\",\"format\":\"Vinyl\",\"year\":2015,\"genre\":\"Hip-Hop\",\"subgenres\":[\"Jazz Rap\",\"Conscious Hip-Hop\"],\"label\":\"Top Dawg Entertainment\",\"catalogNumber\":\"\",\"condition\":\"NM (Near Mint)\",\"rating\":5,\"notes\":\"2LP Gatefold Pressung\",\"tags\":[\"Favorit\",\"Abend\"],\"coverUrl\":\"\",\"coverDriveFileId\":null,\"hasLocalCover\":false,\"coverUpdatedAt\":null,\"addedAt\":\"2026-11-25T09:30:00.000Z\",\"updatedAt\":\"2026-12-01T09:30:00.000Z\"},{\"id\":\"demo-2\",\"artist\":\"System of a Down\",\"title\":\"Toxicity\",\"format\":\"CD\",\"year\":2001,\"genre\":\"Rock / Metal\",\"subgenres\":[\"Alternative Metal\"],\"label\":\"American Recordings\",\"catalogNumber\":\"\",\"condition\":\"VG+ (Very Good+)\",\"rating\":5,\"notes\":\"Erstauflage Jewelcase\",\"tags\":[\"Klassiker\",\"Energie\"],\"coverUrl\":\"\",\"coverDriveFileId\":null,\"hasLocalCover\":false,\"coverUpdatedAt\":null,\"addedAt\":\"2026-11-26T09:30:00.000Z\",\"updatedAt\":\"2026-12-01T09:30:00.000Z\"},{\"id\":\"demo-3\",\"artist\":\"Ólafur Arnalds\",\"title\":\"re:member\",\"format\":\"Vinyl\",\"year\":2018,\"genre\":\"Neoklassik / Ambient\",\"subgenres\":[\"Modern Classical\",\"Electronic\"],\"label\":\"Mercury KX\",\"catalogNumber\":\"\",\"condition\":\"M (Mint)\",\"rating\":5,\"notes\":\"180g Pressung, extrem sauberer Klang\",\"tags\":[\"Entspannung\",\"Fokus\"],\"coverUrl\":\"\",\"coverDriveFileId\":null,\"hasLocalCover\":false,\"coverUpdatedAt\":null,\"addedAt\":\"2026-11-27T09:30:00.000Z\",\"updatedAt\":\"2026-12-01T09:30:00.000Z\"},{\"id\":\"demo-4\",\"artist\":\"Christian Löffler\",\"title\":\"Mare\",\"format\":\"Vinyl\",\"year\":2016,\"genre\":\"Electronic\",\"subgenres\":[\"Melodic Techno\",\"Deep House\"],\"label\":\"Ki Records\",\"catalogNumber\":\"\",\"condition\":\"NM (Near Mint)\",\"rating\":4,\"notes\":\"2LP inkl. Artwork-Beilage\",\"tags\":[\"Abend\",\"Atmosphäre\"],\"coverUrl\":\"\",\"coverDriveFileId\":null,\"hasLocalCover\":false,\"coverUpdatedAt\":null,\"addedAt\":\"2026-11-28T09:30:00.000Z\",\"updatedAt\":\"2026-12-01T09:30:00.000Z\"},{\"id\":\"demo-5\",\"artist\":\"Miles Davis\",\"title\":\"Kind of Blue\",\"format\":\"Vinyl\",\"year\":1959,\"genre\":\"Jazz\",\"subgenres\":[\"Modal Jazz\"],\"label\":\"Columbia\",\"catalogNumber\":\"\",\"condition\":\"NM (Near Mint)\",\"rating\":5,\"notes\":\"Reissue 180g Mono\",\"tags\":[\"Klassiker\",\"Abend\"],\"coverUrl\":\"\",\"coverDriveFileId\":null,\"hasLocalCover\":false,\"coverUpdatedAt\":null,\"addedAt\":\"2026-11-29T09:30:00.000Z\",\"updatedAt\":\"2026-12-01T09:30:00.000Z\"},{\"id\":\"med-<UUID>\",\"artist\":\"Fake Artist\",\"title\":\"Fake Album\",\"format\":\"Vinyl\",\"year\":2001,\"genre\":\"Pop\",\"subgenres\":[],\"label\":\"\",\"catalogNumber\":\"\",\"condition\":\"\",\"rating\":0,\"notes\":\"\",\"tags\":[],\"coverUrl\":\"https://itunes.apple.com/art/600x600bb.png\",\"coverDriveFileId\":null,\"hasLocalCover\":false,\"coverUpdatedAt\":null,\"addedAt\":\"2026-12-01T09:30:00.000Z\",\"updatedAt\":\"2026-12-01T09:30:00.000Z\"}],\"shelf\":{\"sections\":[{\"id\":\"sec-1\",\"name\":\"Fach 1 – Vinyl (Wohnzimmer links)\",\"itemIds\":[\"demo-1\",\"demo-3\",\"demo-4\",\"demo-5\",\"med-<UUID>\"]},{\"id\":\"sec-2\",\"name\":\"Fach 2 – CDs (Sideboard)\",\"itemIds\":[\"demo-2\"]}]},\"sortings\":[{\"id\":\"builtin-shelf\",\"name\":\"Mein Regal\",\"type\":\"shelf\",\"builtin\":true,\"description\":\"Physische Anordnung genau wie in deinem Regal\"},{\"id\":\"builtin-artist\",\"name\":\"Interpret A–Z\",\"type\":\"rules\",\"builtin\":true,\"description\":\"Alphabetisch nach Interpret, dann Erscheinungsjahr\",\"groupBy\":\"none\",\"criteria\":[{\"field\":\"artist\",\"direction\":\"asc\"},{\"field\":\"year\",\"direction\":\"asc\"},{\"field\":\"title\",\"direction\":\"asc\"}]},{\"id\":\"builtin-genre-year\",\"name\":\"Genre & Jahr\",\"type\":\"rules\",\"builtin\":true,\"description\":\"Gruppiert nach Genre, innerhalb chronologisch\",\"groupBy\":\"genre\",\"criteria\":[{\"field\":\"year\",\"direction\":\"asc\"},{\"field\":\"artist\",\"direction\":\"asc\"}]},{\"id\":\"builtin-recent\",\"name\":\"Neuzugänge\",\"type\":\"rules\",\"builtin\":true,\"description\":\"Zuletzt hinzugefügte Medien zuerst\",\"groupBy\":\"none\",\"criteria\":[{\"field\":\"addedAt\",\"direction\":\"desc\"}]},{\"id\":\"sort-<UUID>\",\"name\":\"Nach Genre\",\"type\":\"rules\",\"builtin\":false,\"groupBy\":\"genre\",\"criteria\":[{\"field\":\"year\",\"direction\":\"desc\"},{\"field\":\"artist\",\"direction\":\"asc\"}],\"description\":\"Sortiert nach Erscheinungsjahr (↓) → Interpret (↑)\"},{\"id\":\"sort-<UUID>\",\"name\":\"Nach Format\",\"type\":\"rules\",\"builtin\":false,\"groupBy\":\"format\",\"criteria\":[{\"field\":\"year\",\"direction\":\"desc\"},{\"field\":\"rating\",\"direction\":\"asc\"}],\"description\":\"Sortiert nach Erscheinungsjahr (↓) → Bewertung (↑)\"},{\"id\":\"sort-<UUID>\",\"name\":\"Nach Jahrzehnt\",\"type\":\"rules\",\"builtin\":false,\"groupBy\":\"decade\",\"criteria\":[{\"field\":\"year\",\"direction\":\"desc\"},{\"field\":\"artist\",\"direction\":\"asc\"}],\"description\":\"Sortiert nach Erscheinungsjahr (↓) → Interpret (↑)\"},{\"id\":\"sort-<UUID>\",\"name\":\"Nach Buchstabe\",\"type\":\"rules\",\"builtin\":false,\"groupBy\":\"artistLetter\",\"criteria\":[{\"field\":\"year\",\"direction\":\"desc\"}],\"description\":\"Sortiert nach Erscheinungsjahr (↓)\"},{\"id\":\"sort-<UUID>\",\"name\":\"Nach Bewertung\",\"type\":\"rules\",\"builtin\":false,\"groupBy\":\"rating\",\"criteria\":[{\"field\":\"year\",\"direction\":\"desc\"},{\"field\":\"artist\",\"direction\":\"asc\"}],\"description\":\"Sortiert nach Erscheinungsjahr (↓) → Interpret (↑)\"}]}"
+  "value": "{\"schemaVersion\":4,\"updatedAt\":\"2026-12-01T09:30:00.000Z\",\"revision\":11,\"items\":[{\"id\":\"demo-1\",\"artist\":\"Kendrick Lamar\",\"title\":\"To Pimp a Butterfly\",\"format\":\"Vinyl\",\"year\":2015,\"genre\":\"Hip-Hop\",\"subgenres\":[\"Jazz Rap\",\"Conscious Hip-Hop\"],\"label\":\"Top Dawg Entertainment\",\"catalogNumber\":\"\",\"condition\":\"NM (Near Mint)\",\"rating\":5,\"notes\":\"2LP Gatefold Pressung\",\"tags\":[\"Favorit\",\"Abend\"],\"coverUrl\":\"\",\"coverDriveFileId\":null,\"hasLocalCover\":false,\"coverUpdatedAt\":null,\"addedAt\":\"2026-11-25T09:30:00.000Z\",\"updatedAt\":\"2026-12-01T09:30:00.000Z\"},{\"id\":\"demo-2\",\"artist\":\"System of a Down\",\"title\":\"Toxicity\",\"format\":\"CD\",\"year\":2001,\"genre\":\"Rock / Metal\",\"subgenres\":[\"Alternative Metal\"],\"label\":\"American Recordings\",\"catalogNumber\":\"\",\"condition\":\"VG+ (Very Good+)\",\"rating\":5,\"notes\":\"Erstauflage Jewelcase\",\"tags\":[\"Klassiker\",\"Energie\"],\"coverUrl\":\"\",\"coverDriveFileId\":null,\"hasLocalCover\":false,\"coverUpdatedAt\":null,\"addedAt\":\"2026-11-26T09:30:00.000Z\",\"updatedAt\":\"2026-12-01T09:30:00.000Z\"},{\"id\":\"demo-3\",\"artist\":\"Ólafur Arnalds\",\"title\":\"re:member\",\"format\":\"Vinyl\",\"year\":2018,\"genre\":\"Neoklassik / Ambient\",\"subgenres\":[\"Modern Classical\",\"Electronic\"],\"label\":\"Mercury KX\",\"catalogNumber\":\"\",\"condition\":\"M (Mint)\",\"rating\":5,\"notes\":\"180g Pressung, extrem sauberer Klang\",\"tags\":[\"Entspannung\",\"Fokus\"],\"coverUrl\":\"\",\"coverDriveFileId\":null,\"hasLocalCover\":false,\"coverUpdatedAt\":null,\"addedAt\":\"2026-11-27T09:30:00.000Z\",\"updatedAt\":\"2026-12-01T09:30:00.000Z\"},{\"id\":\"demo-4\",\"artist\":\"Christian Löffler\",\"title\":\"Mare\",\"format\":\"Vinyl\",\"year\":2016,\"genre\":\"Electronic\",\"subgenres\":[\"Melodic Techno\",\"Deep House\"],\"label\":\"Ki Records\",\"catalogNumber\":\"\",\"condition\":\"NM (Near Mint)\",\"rating\":4,\"notes\":\"2LP inkl. Artwork-Beilage\",\"tags\":[\"Abend\",\"Atmosphäre\"],\"coverUrl\":\"\",\"coverDriveFileId\":null,\"hasLocalCover\":false,\"coverUpdatedAt\":null,\"addedAt\":\"2026-11-28T09:30:00.000Z\",\"updatedAt\":\"2026-12-01T09:30:00.000Z\"},{\"id\":\"demo-5\",\"artist\":\"Miles Davis\",\"title\":\"Kind of Blue\",\"format\":\"Vinyl\",\"year\":1959,\"genre\":\"Jazz\",\"subgenres\":[\"Modal Jazz\"],\"label\":\"Columbia\",\"catalogNumber\":\"\",\"condition\":\"NM (Near Mint)\",\"rating\":5,\"notes\":\"Reissue 180g Mono\",\"tags\":[\"Klassiker\",\"Abend\"],\"coverUrl\":\"\",\"coverDriveFileId\":null,\"hasLocalCover\":false,\"coverUpdatedAt\":null,\"addedAt\":\"2026-11-29T09:30:00.000Z\",\"updatedAt\":\"2026-12-01T09:30:00.000Z\"},{\"id\":\"med-<UUID>\",\"artist\":\"Fake Artist\",\"title\":\"Fake Album\",\"format\":\"Vinyl\",\"year\":2001,\"genre\":\"Pop\",\"subgenres\":[],\"label\":\"\",\"catalogNumber\":\"\",\"condition\":\"\",\"rating\":0,\"notes\":\"\",\"tags\":[],\"coverUrl\":\"https://itunes.apple.com/art/600x600bb.png\",\"coverDriveFileId\":null,\"hasLocalCover\":false,\"coverUpdatedAt\":null,\"addedAt\":\"2026-12-01T09:30:00.000Z\",\"updatedAt\":\"2026-12-01T09:30:00.000Z\"}],\"shelf\":{\"sections\":[{\"id\":\"sec-1\",\"name\":\"Fach 1 – Vinyl (Wohnzimmer links)\",\"itemIds\":[\"demo-1\",\"demo-3\",\"demo-4\",\"demo-5\",\"med-<UUID>\"]},{\"id\":\"sec-2\",\"name\":\"Fach 2 – CDs (Sideboard)\",\"itemIds\":[\"demo-2\"]}]},\"sortings\":[{\"id\":\"builtin-shelf\",\"name\":\"Mein Regal\",\"type\":\"shelf\",\"builtin\":true,\"description\":\"Physische Anordnung genau wie in deinem Regal\"},{\"id\":\"builtin-artist\",\"name\":\"Interpret A–Z\",\"type\":\"rules\",\"builtin\":true,\"description\":\"Alphabetisch nach Interpret, dann Erscheinungsjahr\",\"groupBy\":\"none\",\"criteria\":[{\"field\":\"artist\",\"direction\":\"asc\"},{\"field\":\"year\",\"direction\":\"asc\"},{\"field\":\"title\",\"direction\":\"asc\"}]},{\"id\":\"builtin-genre-year\",\"name\":\"Genre & Jahr\",\"type\":\"rules\",\"builtin\":true,\"description\":\"Gruppiert nach Genre, innerhalb chronologisch\",\"groupBy\":\"genre\",\"criteria\":[{\"field\":\"year\",\"direction\":\"asc\"},{\"field\":\"artist\",\"direction\":\"asc\"}]},{\"id\":\"builtin-recent\",\"name\":\"Neuzugänge\",\"type\":\"rules\",\"builtin\":true,\"description\":\"Zuletzt hinzugefügte Medien zuerst\",\"groupBy\":\"none\",\"criteria\":[{\"field\":\"addedAt\",\"direction\":\"desc\"}]},{\"id\":\"sort-<UUID>\",\"name\":\"Nach Genre\",\"type\":\"rules\",\"builtin\":false,\"groupBy\":\"genre\",\"criteria\":[{\"field\":\"year\",\"direction\":\"desc\"},{\"field\":\"artist\",\"direction\":\"asc\"}],\"description\":\"\"},{\"id\":\"sort-<UUID>\",\"name\":\"Nach Format\",\"type\":\"rules\",\"builtin\":false,\"groupBy\":\"format\",\"criteria\":[{\"field\":\"year\",\"direction\":\"desc\"},{\"field\":\"rating\",\"direction\":\"asc\"}],\"description\":\"\"},{\"id\":\"sort-<UUID>\",\"name\":\"Nach Jahrzehnt\",\"type\":\"rules\",\"builtin\":false,\"groupBy\":\"decade\",\"criteria\":[{\"field\":\"year\",\"direction\":\"desc\"},{\"field\":\"artist\",\"direction\":\"asc\"}],\"description\":\"\"},{\"id\":\"sort-<UUID>\",\"name\":\"Nach Buchstabe\",\"type\":\"rules\",\"builtin\":false,\"groupBy\":\"artistLetter\",\"criteria\":[{\"field\":\"year\",\"direction\":\"desc\"}],\"description\":\"\"},{\"id\":\"sort-<UUID>\",\"name\":\"Nach Bewertung\",\"type\":\"rules\",\"builtin\":false,\"groupBy\":\"rating\",\"criteria\":[{\"field\":\"year\",\"direction\":\"desc\"},{\"field\":\"artist\",\"direction\":\"asc\"}],\"description\":\"\"}]}"
  },
  {
   "step": "ai: open",
@@ -9507,7 +9580,7 @@
  },
  {
   "step": "ai: stored catalog",
-  "value": "{\"schemaVersion\":4,\"updatedAt\":\"2026-12-01T09:30:00.000Z\",\"revision\":14,\"items\":[{\"id\":\"demo-1\",\"artist\":\"Kendrick Lamar\",\"title\":\"To Pimp a Butterfly\",\"format\":\"Vinyl\",\"year\":2015,\"genre\":\"Hip-Hop\",\"subgenres\":[\"Jazz Rap\",\"Conscious Hip-Hop\"],\"label\":\"Top Dawg Entertainment\",\"catalogNumber\":\"\",\"condition\":\"NM (Near Mint)\",\"rating\":5,\"notes\":\"2LP Gatefold Pressung\",\"tags\":[\"Favorit\",\"Abend\"],\"coverUrl\":\"\",\"coverDriveFileId\":null,\"hasLocalCover\":false,\"coverUpdatedAt\":null,\"addedAt\":\"2026-11-25T09:30:00.000Z\",\"updatedAt\":\"2026-12-01T09:30:00.000Z\"},{\"id\":\"demo-2\",\"artist\":\"System of a Down\",\"title\":\"Toxicity\",\"format\":\"CD\",\"year\":2001,\"genre\":\"Rock / Metal\",\"subgenres\":[\"Alternative Metal\"],\"label\":\"American Recordings\",\"catalogNumber\":\"\",\"condition\":\"VG+ (Very Good+)\",\"rating\":5,\"notes\":\"Erstauflage Jewelcase\",\"tags\":[\"Klassiker\",\"Energie\"],\"coverUrl\":\"\",\"coverDriveFileId\":null,\"hasLocalCover\":false,\"coverUpdatedAt\":null,\"addedAt\":\"2026-11-26T09:30:00.000Z\",\"updatedAt\":\"2026-12-01T09:30:00.000Z\"},{\"id\":\"demo-3\",\"artist\":\"Ólafur Arnalds\",\"title\":\"re:member\",\"format\":\"Vinyl\",\"year\":2018,\"genre\":\"Neoklassik / Ambient\",\"subgenres\":[\"Modern Classical\",\"Electronic\"],\"label\":\"Mercury KX\",\"catalogNumber\":\"\",\"condition\":\"M (Mint)\",\"rating\":5,\"notes\":\"180g Pressung, extrem sauberer Klang\",\"tags\":[\"Entspannung\",\"Fokus\"],\"coverUrl\":\"\",\"coverDriveFileId\":null,\"hasLocalCover\":false,\"coverUpdatedAt\":null,\"addedAt\":\"2026-11-27T09:30:00.000Z\",\"updatedAt\":\"2026-12-01T09:30:00.000Z\"},{\"id\":\"demo-4\",\"artist\":\"Christian Löffler\",\"title\":\"Mare\",\"format\":\"Vinyl\",\"year\":2016,\"genre\":\"Electronic\",\"subgenres\":[\"Melodic Techno\",\"Deep House\"],\"label\":\"Ki Records\",\"catalogNumber\":\"\",\"condition\":\"NM (Near Mint)\",\"rating\":4,\"notes\":\"2LP inkl. Artwork-Beilage\",\"tags\":[\"Abend\",\"Atmosphäre\"],\"coverUrl\":\"\",\"coverDriveFileId\":null,\"hasLocalCover\":false,\"coverUpdatedAt\":null,\"addedAt\":\"2026-11-28T09:30:00.000Z\",\"updatedAt\":\"2026-12-01T09:30:00.000Z\"},{\"id\":\"demo-5\",\"artist\":\"Miles Davis\",\"title\":\"Kind of Blue\",\"format\":\"Vinyl\",\"year\":1959,\"genre\":\"Jazz\",\"subgenres\":[\"Modal Jazz\"],\"label\":\"Columbia\",\"catalogNumber\":\"\",\"condition\":\"NM (Near Mint)\",\"rating\":5,\"notes\":\"Reissue 180g Mono\",\"tags\":[\"Klassiker\",\"Abend\"],\"coverUrl\":\"\",\"coverDriveFileId\":null,\"hasLocalCover\":false,\"coverUpdatedAt\":null,\"addedAt\":\"2026-11-29T09:30:00.000Z\",\"updatedAt\":\"2026-12-01T09:30:00.000Z\"},{\"id\":\"med-<UUID>\",\"artist\":\"Fake Artist\",\"title\":\"Fake Album\",\"format\":\"Vinyl\",\"year\":2001,\"genre\":\"Pop\",\"subgenres\":[],\"label\":\"\",\"catalogNumber\":\"\",\"condition\":\"\",\"rating\":0,\"notes\":\"\",\"tags\":[],\"coverUrl\":\"https://itunes.apple.com/art/600x600bb.png\",\"coverDriveFileId\":null,\"hasLocalCover\":false,\"coverUpdatedAt\":null,\"addedAt\":\"2026-12-01T09:30:00.000Z\",\"updatedAt\":\"2026-12-01T09:30:00.000Z\"},{\"id\":\"med-<UUID>\",\"artist\":\"Neu Artist\",\"title\":\"Neu Album\",\"format\":\"Vinyl\",\"year\":null,\"genre\":\"Sonstiges\",\"subgenres\":[],\"label\":\"\",\"catalogNumber\":\"\",\"condition\":\"\",\"rating\":0,\"notes\":\"\",\"tags\":[],\"coverUrl\":\"\",\"coverDriveFileId\":null,\"hasLocalCover\":false,\"coverUpdatedAt\":null,\"addedAt\":\"2026-12-01T09:30:00.000Z\",\"updatedAt\":\"2026-12-01T09:30:00.000Z\"}],\"shelf\":{\"sections\":[{\"id\":\"sec1-<UUID>\",\"name\":\"Ruhig\",\"itemIds\":[\"demo-1\",\"demo-2\"]},{\"id\":\"sec2-<UUID>\",\"name\":\"Laut\",\"itemIds\":[\"demo-3\"]},{\"id\":\"sec3-<UUID>\",\"name\":\"Weitere Medien\",\"itemIds\":[\"demo-4\",\"demo-5\",\"med-<UUID>\"]},{\"id\":\"sec4-<UUID>\",\"name\":\"Neu hinzugefügt (nicht in dieser KI-Sortierung)\",\"itemIds\":[\"med-<UUID>\"]}]},\"sortings\":[{\"id\":\"builtin-shelf\",\"name\":\"Mein Regal\",\"type\":\"shelf\",\"builtin\":true,\"description\":\"Physische Anordnung genau wie in deinem Regal\"},{\"id\":\"builtin-artist\",\"name\":\"Interpret A–Z\",\"type\":\"rules\",\"builtin\":true,\"description\":\"Alphabetisch nach Interpret, dann Erscheinungsjahr\",\"groupBy\":\"none\",\"criteria\":[{\"field\":\"artist\",\"direction\":\"asc\"},{\"field\":\"year\",\"direction\":\"asc\"},{\"field\":\"title\",\"direction\":\"asc\"}]},{\"id\":\"builtin-genre-year\",\"name\":\"Genre & Jahr\",\"type\":\"rules\",\"builtin\":true,\"description\":\"Gruppiert nach Genre, innerhalb chronologisch\",\"groupBy\":\"genre\",\"criteria\":[{\"field\":\"year\",\"direction\":\"asc\"},{\"field\":\"artist\",\"direction\":\"asc\"}]},{\"id\":\"builtin-recent\",\"name\":\"Neuzugänge\",\"type\":\"rules\",\"builtin\":true,\"description\":\"Zuletzt hinzugefügte Medien zuerst\",\"groupBy\":\"none\",\"criteria\":[{\"field\":\"addedAt\",\"direction\":\"desc\"}]},{\"id\":\"sort-<UUID>\",\"name\":\"Nach Genre\",\"type\":\"rules\",\"builtin\":false,\"groupBy\":\"genre\",\"criteria\":[{\"field\":\"year\",\"direction\":\"desc\"},{\"field\":\"artist\",\"direction\":\"asc\"}],\"description\":\"Sortiert nach Erscheinungsjahr (↓) → Interpret (↑)\"},{\"id\":\"sort-<UUID>\",\"name\":\"Nach Format\",\"type\":\"rules\",\"builtin\":false,\"groupBy\":\"format\",\"criteria\":[{\"field\":\"year\",\"direction\":\"desc\"},{\"field\":\"rating\",\"direction\":\"asc\"}],\"description\":\"Sortiert nach Erscheinungsjahr (↓) → Bewertung (↑)\"},{\"id\":\"sort-<UUID>\",\"name\":\"Nach Jahrzehnt\",\"type\":\"rules\",\"builtin\":false,\"groupBy\":\"decade\",\"criteria\":[{\"field\":\"year\",\"direction\":\"desc\"},{\"field\":\"artist\",\"direction\":\"asc\"}],\"description\":\"Sortiert nach Erscheinungsjahr (↓) → Interpret (↑)\"},{\"id\":\"sort-<UUID>\",\"name\":\"Nach Buchstabe\",\"type\":\"rules\",\"builtin\":false,\"groupBy\":\"artistLetter\",\"criteria\":[{\"field\":\"year\",\"direction\":\"desc\"}],\"description\":\"Sortiert nach Erscheinungsjahr (↓)\"},{\"id\":\"sort-<UUID>\",\"name\":\"Nach Bewertung\",\"type\":\"rules\",\"builtin\":false,\"groupBy\":\"rating\",\"criteria\":[{\"field\":\"year\",\"direction\":\"desc\"},{\"field\":\"artist\",\"direction\":\"asc\"}],\"description\":\"Sortiert nach Erscheinungsjahr (↓) → Interpret (↑)\"},{\"id\":\"aisort-<UUID>\",\"name\":\"Stimmungsreise\",\"type\":\"ai\",\"builtin\":false,\"description\":\"Von ruhig bis laut.\",\"prompt\":\"Strukturiere die Sammlung für 4 physische Regalfächer nach klanglicher Verwandtschaft\",\"createdAt\":\"2026-12-01T09:30:00.000Z\",\"groups\":[{\"id\":\"ai-g-1\",\"title\":\"Ruhig\",\"rationale\":\"Für den Abend\",\"itemIds\":[\"demo-1\",\"demo-2\"]},{\"id\":\"ai-g-2\",\"title\":\"Laut\",\"rationale\":\"\",\"itemIds\":[\"demo-3\"]},{\"id\":\"ai-g-rest\",\"title\":\"Weitere Medien\",\"rationale\":\"Automatisch ergänzt\",\"itemIds\":[\"demo-4\",\"demo-5\",\"med-<UUID>\"]}]}]}"
+  "value": "{\"schemaVersion\":4,\"updatedAt\":\"2026-12-01T09:30:00.000Z\",\"revision\":14,\"items\":[{\"id\":\"demo-1\",\"artist\":\"Kendrick Lamar\",\"title\":\"To Pimp a Butterfly\",\"format\":\"Vinyl\",\"year\":2015,\"genre\":\"Hip-Hop\",\"subgenres\":[\"Jazz Rap\",\"Conscious Hip-Hop\"],\"label\":\"Top Dawg Entertainment\",\"catalogNumber\":\"\",\"condition\":\"NM (Near Mint)\",\"rating\":5,\"notes\":\"2LP Gatefold Pressung\",\"tags\":[\"Favorit\",\"Abend\"],\"coverUrl\":\"\",\"coverDriveFileId\":null,\"hasLocalCover\":false,\"coverUpdatedAt\":null,\"addedAt\":\"2026-11-25T09:30:00.000Z\",\"updatedAt\":\"2026-12-01T09:30:00.000Z\"},{\"id\":\"demo-2\",\"artist\":\"System of a Down\",\"title\":\"Toxicity\",\"format\":\"CD\",\"year\":2001,\"genre\":\"Rock / Metal\",\"subgenres\":[\"Alternative Metal\"],\"label\":\"American Recordings\",\"catalogNumber\":\"\",\"condition\":\"VG+ (Very Good+)\",\"rating\":5,\"notes\":\"Erstauflage Jewelcase\",\"tags\":[\"Klassiker\",\"Energie\"],\"coverUrl\":\"\",\"coverDriveFileId\":null,\"hasLocalCover\":false,\"coverUpdatedAt\":null,\"addedAt\":\"2026-11-26T09:30:00.000Z\",\"updatedAt\":\"2026-12-01T09:30:00.000Z\"},{\"id\":\"demo-3\",\"artist\":\"Ólafur Arnalds\",\"title\":\"re:member\",\"format\":\"Vinyl\",\"year\":2018,\"genre\":\"Neoklassik / Ambient\",\"subgenres\":[\"Modern Classical\",\"Electronic\"],\"label\":\"Mercury KX\",\"catalogNumber\":\"\",\"condition\":\"M (Mint)\",\"rating\":5,\"notes\":\"180g Pressung, extrem sauberer Klang\",\"tags\":[\"Entspannung\",\"Fokus\"],\"coverUrl\":\"\",\"coverDriveFileId\":null,\"hasLocalCover\":false,\"coverUpdatedAt\":null,\"addedAt\":\"2026-11-27T09:30:00.000Z\",\"updatedAt\":\"2026-12-01T09:30:00.000Z\"},{\"id\":\"demo-4\",\"artist\":\"Christian Löffler\",\"title\":\"Mare\",\"format\":\"Vinyl\",\"year\":2016,\"genre\":\"Electronic\",\"subgenres\":[\"Melodic Techno\",\"Deep House\"],\"label\":\"Ki Records\",\"catalogNumber\":\"\",\"condition\":\"NM (Near Mint)\",\"rating\":4,\"notes\":\"2LP inkl. Artwork-Beilage\",\"tags\":[\"Abend\",\"Atmosphäre\"],\"coverUrl\":\"\",\"coverDriveFileId\":null,\"hasLocalCover\":false,\"coverUpdatedAt\":null,\"addedAt\":\"2026-11-28T09:30:00.000Z\",\"updatedAt\":\"2026-12-01T09:30:00.000Z\"},{\"id\":\"demo-5\",\"artist\":\"Miles Davis\",\"title\":\"Kind of Blue\",\"format\":\"Vinyl\",\"year\":1959,\"genre\":\"Jazz\",\"subgenres\":[\"Modal Jazz\"],\"label\":\"Columbia\",\"catalogNumber\":\"\",\"condition\":\"NM (Near Mint)\",\"rating\":5,\"notes\":\"Reissue 180g Mono\",\"tags\":[\"Klassiker\",\"Abend\"],\"coverUrl\":\"\",\"coverDriveFileId\":null,\"hasLocalCover\":false,\"coverUpdatedAt\":null,\"addedAt\":\"2026-11-29T09:30:00.000Z\",\"updatedAt\":\"2026-12-01T09:30:00.000Z\"},{\"id\":\"med-<UUID>\",\"artist\":\"Fake Artist\",\"title\":\"Fake Album\",\"format\":\"Vinyl\",\"year\":2001,\"genre\":\"Pop\",\"subgenres\":[],\"label\":\"\",\"catalogNumber\":\"\",\"condition\":\"\",\"rating\":0,\"notes\":\"\",\"tags\":[],\"coverUrl\":\"https://itunes.apple.com/art/600x600bb.png\",\"coverDriveFileId\":null,\"hasLocalCover\":false,\"coverUpdatedAt\":null,\"addedAt\":\"2026-12-01T09:30:00.000Z\",\"updatedAt\":\"2026-12-01T09:30:00.000Z\"},{\"id\":\"med-<UUID>\",\"artist\":\"Neu Artist\",\"title\":\"Neu Album\",\"format\":\"Vinyl\",\"year\":null,\"genre\":\"Sonstiges\",\"subgenres\":[],\"label\":\"\",\"catalogNumber\":\"\",\"condition\":\"\",\"rating\":0,\"notes\":\"\",\"tags\":[],\"coverUrl\":\"\",\"coverDriveFileId\":null,\"hasLocalCover\":false,\"coverUpdatedAt\":null,\"addedAt\":\"2026-12-01T09:30:00.000Z\",\"updatedAt\":\"2026-12-01T09:30:00.000Z\"}],\"shelf\":{\"sections\":[{\"id\":\"sec1-<UUID>\",\"name\":\"Ruhig\",\"itemIds\":[\"demo-1\",\"demo-2\"]},{\"id\":\"sec2-<UUID>\",\"name\":\"Laut\",\"itemIds\":[\"demo-3\"]},{\"id\":\"sec3-<UUID>\",\"name\":\"Weitere Medien\",\"itemIds\":[\"demo-4\",\"demo-5\",\"med-<UUID>\"]},{\"id\":\"sec4-<UUID>\",\"name\":\"Neu hinzugefügt (nicht in dieser KI-Sortierung)\",\"itemIds\":[\"med-<UUID>\"]}]},\"sortings\":[{\"id\":\"builtin-shelf\",\"name\":\"Mein Regal\",\"type\":\"shelf\",\"builtin\":true,\"description\":\"Physische Anordnung genau wie in deinem Regal\"},{\"id\":\"builtin-artist\",\"name\":\"Interpret A–Z\",\"type\":\"rules\",\"builtin\":true,\"description\":\"Alphabetisch nach Interpret, dann Erscheinungsjahr\",\"groupBy\":\"none\",\"criteria\":[{\"field\":\"artist\",\"direction\":\"asc\"},{\"field\":\"year\",\"direction\":\"asc\"},{\"field\":\"title\",\"direction\":\"asc\"}]},{\"id\":\"builtin-genre-year\",\"name\":\"Genre & Jahr\",\"type\":\"rules\",\"builtin\":true,\"description\":\"Gruppiert nach Genre, innerhalb chronologisch\",\"groupBy\":\"genre\",\"criteria\":[{\"field\":\"year\",\"direction\":\"asc\"},{\"field\":\"artist\",\"direction\":\"asc\"}]},{\"id\":\"builtin-recent\",\"name\":\"Neuzugänge\",\"type\":\"rules\",\"builtin\":true,\"description\":\"Zuletzt hinzugefügte Medien zuerst\",\"groupBy\":\"none\",\"criteria\":[{\"field\":\"addedAt\",\"direction\":\"desc\"}]},{\"id\":\"sort-<UUID>\",\"name\":\"Nach Genre\",\"type\":\"rules\",\"builtin\":false,\"groupBy\":\"genre\",\"criteria\":[{\"field\":\"year\",\"direction\":\"desc\"},{\"field\":\"artist\",\"direction\":\"asc\"}],\"description\":\"\"},{\"id\":\"sort-<UUID>\",\"name\":\"Nach Format\",\"type\":\"rules\",\"builtin\":false,\"groupBy\":\"format\",\"criteria\":[{\"field\":\"year\",\"direction\":\"desc\"},{\"field\":\"rating\",\"direction\":\"asc\"}],\"description\":\"\"},{\"id\":\"sort-<UUID>\",\"name\":\"Nach Jahrzehnt\",\"type\":\"rules\",\"builtin\":false,\"groupBy\":\"decade\",\"criteria\":[{\"field\":\"year\",\"direction\":\"desc\"},{\"field\":\"artist\",\"direction\":\"asc\"}],\"description\":\"\"},{\"id\":\"sort-<UUID>\",\"name\":\"Nach Buchstabe\",\"type\":\"rules\",\"builtin\":false,\"groupBy\":\"artistLetter\",\"criteria\":[{\"field\":\"year\",\"direction\":\"desc\"}],\"description\":\"\"},{\"id\":\"sort-<UUID>\",\"name\":\"Nach Bewertung\",\"type\":\"rules\",\"builtin\":false,\"groupBy\":\"rating\",\"criteria\":[{\"field\":\"year\",\"direction\":\"desc\"},{\"field\":\"artist\",\"direction\":\"asc\"}],\"description\":\"\"},{\"id\":\"aisort-<UUID>\",\"name\":\"Stimmungsreise\",\"type\":\"ai\",\"builtin\":false,\"description\":\"Von ruhig bis laut.\",\"prompt\":\"Strukturiere die Sammlung für 4 physische Regalfächer nach klanglicher Verwandtschaft\",\"createdAt\":\"2026-12-01T09:30:00.000Z\",\"groups\":[{\"id\":\"ai-g-1\",\"title\":\"Ruhig\",\"rationale\":\"Für den Abend\",\"itemIds\":[\"demo-1\",\"demo-2\"]},{\"id\":\"ai-g-2\",\"title\":\"Laut\",\"rationale\":\"\",\"itemIds\":[\"demo-3\"]},{\"id\":\"ai-g-rest\",\"title\":\"Weitere Medien\",\"rationale\":\"Automatisch ergänzt\",\"itemIds\":[\"demo-4\",\"demo-5\",\"med-<UUID>\"]}]}]}"
  },
  {
   "step": "shelf: editor",
@@ -10865,7 +10938,7 @@
  },
  {
   "step": "shelf: stored catalog",
-  "value": "{\"schemaVersion\":4,\"updatedAt\":\"2026-12-01T09:30:00.000Z\",\"revision\":17,\"items\":[{\"id\":\"demo-1\",\"artist\":\"Kendrick Lamar\",\"title\":\"To Pimp a Butterfly\",\"format\":\"Vinyl\",\"year\":2015,\"genre\":\"Hip-Hop\",\"subgenres\":[\"Jazz Rap\",\"Conscious Hip-Hop\"],\"label\":\"Top Dawg Entertainment\",\"catalogNumber\":\"\",\"condition\":\"NM (Near Mint)\",\"rating\":5,\"notes\":\"2LP Gatefold Pressung\",\"tags\":[\"Favorit\",\"Abend\"],\"coverUrl\":\"\",\"coverDriveFileId\":null,\"hasLocalCover\":false,\"coverUpdatedAt\":null,\"addedAt\":\"2026-11-25T09:30:00.000Z\",\"updatedAt\":\"2026-12-01T09:30:00.000Z\"},{\"id\":\"demo-2\",\"artist\":\"System of a Down\",\"title\":\"Toxicity\",\"format\":\"CD\",\"year\":2001,\"genre\":\"Rock / Metal\",\"subgenres\":[\"Alternative Metal\"],\"label\":\"American Recordings\",\"catalogNumber\":\"\",\"condition\":\"VG+ (Very Good+)\",\"rating\":5,\"notes\":\"Erstauflage Jewelcase\",\"tags\":[\"Klassiker\",\"Energie\"],\"coverUrl\":\"\",\"coverDriveFileId\":null,\"hasLocalCover\":false,\"coverUpdatedAt\":null,\"addedAt\":\"2026-11-26T09:30:00.000Z\",\"updatedAt\":\"2026-12-01T09:30:00.000Z\"},{\"id\":\"demo-3\",\"artist\":\"Ólafur Arnalds\",\"title\":\"re:member\",\"format\":\"Vinyl\",\"year\":2018,\"genre\":\"Neoklassik / Ambient\",\"subgenres\":[\"Modern Classical\",\"Electronic\"],\"label\":\"Mercury KX\",\"catalogNumber\":\"\",\"condition\":\"M (Mint)\",\"rating\":5,\"notes\":\"180g Pressung, extrem sauberer Klang\",\"tags\":[\"Entspannung\",\"Fokus\"],\"coverUrl\":\"\",\"coverDriveFileId\":null,\"hasLocalCover\":false,\"coverUpdatedAt\":null,\"addedAt\":\"2026-11-27T09:30:00.000Z\",\"updatedAt\":\"2026-12-01T09:30:00.000Z\"},{\"id\":\"demo-4\",\"artist\":\"Christian Löffler\",\"title\":\"Mare\",\"format\":\"Vinyl\",\"year\":2016,\"genre\":\"Electronic\",\"subgenres\":[\"Melodic Techno\",\"Deep House\"],\"label\":\"Ki Records\",\"catalogNumber\":\"\",\"condition\":\"NM (Near Mint)\",\"rating\":4,\"notes\":\"2LP inkl. Artwork-Beilage\",\"tags\":[\"Abend\",\"Atmosphäre\"],\"coverUrl\":\"\",\"coverDriveFileId\":null,\"hasLocalCover\":false,\"coverUpdatedAt\":null,\"addedAt\":\"2026-11-28T09:30:00.000Z\",\"updatedAt\":\"2026-12-01T09:30:00.000Z\"},{\"id\":\"demo-5\",\"artist\":\"Miles Davis\",\"title\":\"Kind of Blue\",\"format\":\"Vinyl\",\"year\":1959,\"genre\":\"Jazz\",\"subgenres\":[\"Modal Jazz\"],\"label\":\"Columbia\",\"catalogNumber\":\"\",\"condition\":\"NM (Near Mint)\",\"rating\":5,\"notes\":\"Reissue 180g Mono\",\"tags\":[\"Klassiker\",\"Abend\"],\"coverUrl\":\"\",\"coverDriveFileId\":null,\"hasLocalCover\":false,\"coverUpdatedAt\":null,\"addedAt\":\"2026-11-29T09:30:00.000Z\",\"updatedAt\":\"2026-12-01T09:30:00.000Z\"},{\"id\":\"med-<UUID>\",\"artist\":\"Fake Artist\",\"title\":\"Fake Album\",\"format\":\"Vinyl\",\"year\":2001,\"genre\":\"Pop\",\"subgenres\":[],\"label\":\"\",\"catalogNumber\":\"\",\"condition\":\"\",\"rating\":0,\"notes\":\"\",\"tags\":[],\"coverUrl\":\"https://itunes.apple.com/art/600x600bb.png\",\"coverDriveFileId\":null,\"hasLocalCover\":false,\"coverUpdatedAt\":null,\"addedAt\":\"2026-12-01T09:30:00.000Z\",\"updatedAt\":\"2026-12-01T09:30:00.000Z\"},{\"id\":\"med-<UUID>\",\"artist\":\"Neu Artist\",\"title\":\"Neu Album\",\"format\":\"Vinyl\",\"year\":null,\"genre\":\"Sonstiges\",\"subgenres\":[],\"label\":\"\",\"catalogNumber\":\"\",\"condition\":\"\",\"rating\":0,\"notes\":\"\",\"tags\":[],\"coverUrl\":\"\",\"coverDriveFileId\":null,\"hasLocalCover\":false,\"coverUpdatedAt\":null,\"addedAt\":\"2026-12-01T09:30:00.000Z\",\"updatedAt\":\"2026-12-01T09:30:00.000Z\"}],\"shelf\":{\"sections\":[{\"id\":\"sec2-<UUID>\",\"name\":\"Hip-Hop\",\"itemIds\":[\"demo-1\"]},{\"id\":\"sec3-<UUID>\",\"name\":\"Jazz\",\"itemIds\":[\"demo-5\"]},{\"id\":\"sec4-<UUID>\",\"name\":\"Neoklassik / Ambient\",\"itemIds\":[\"demo-3\"]},{\"id\":\"sec5-<UUID>\",\"name\":\"Pop\",\"itemIds\":[\"med-<UUID>\"]},{\"id\":\"sec6-<UUID>\",\"name\":\"Rock / Metal\",\"itemIds\":[\"demo-2\"]},{\"id\":\"sec7-<UUID>\",\"name\":\"Sonstiges\",\"itemIds\":[\"med-<UUID>\"]}]},\"sortings\":[{\"id\":\"builtin-shelf\",\"name\":\"Mein Regal\",\"type\":\"shelf\",\"builtin\":true,\"description\":\"Physische Anordnung genau wie in deinem Regal\"},{\"id\":\"builtin-artist\",\"name\":\"Interpret A–Z\",\"type\":\"rules\",\"builtin\":true,\"description\":\"Alphabetisch nach Interpret, dann Erscheinungsjahr\",\"groupBy\":\"none\",\"criteria\":[{\"field\":\"artist\",\"direction\":\"asc\"},{\"field\":\"year\",\"direction\":\"asc\"},{\"field\":\"title\",\"direction\":\"asc\"}]},{\"id\":\"builtin-genre-year\",\"name\":\"Genre & Jahr\",\"type\":\"rules\",\"builtin\":true,\"description\":\"Gruppiert nach Genre, innerhalb chronologisch\",\"groupBy\":\"genre\",\"criteria\":[{\"field\":\"year\",\"direction\":\"asc\"},{\"field\":\"artist\",\"direction\":\"asc\"}]},{\"id\":\"builtin-recent\",\"name\":\"Neuzugänge\",\"type\":\"rules\",\"builtin\":true,\"description\":\"Zuletzt hinzugefügte Medien zuerst\",\"groupBy\":\"none\",\"criteria\":[{\"field\":\"addedAt\",\"direction\":\"desc\"}]},{\"id\":\"sort-<UUID>\",\"name\":\"Nach Genre\",\"type\":\"rules\",\"builtin\":false,\"groupBy\":\"genre\",\"criteria\":[{\"field\":\"year\",\"direction\":\"desc\"},{\"field\":\"artist\",\"direction\":\"asc\"}],\"description\":\"Sortiert nach Erscheinungsjahr (↓) → Interpret (↑)\"},{\"id\":\"sort-<UUID>\",\"name\":\"Nach Format\",\"type\":\"rules\",\"builtin\":false,\"groupBy\":\"format\",\"criteria\":[{\"field\":\"year\",\"direction\":\"desc\"},{\"field\":\"rating\",\"direction\":\"asc\"}],\"description\":\"Sortiert nach Erscheinungsjahr (↓) → Bewertung (↑)\"},{\"id\":\"sort-<UUID>\",\"name\":\"Nach Jahrzehnt\",\"type\":\"rules\",\"builtin\":false,\"groupBy\":\"decade\",\"criteria\":[{\"field\":\"year\",\"direction\":\"desc\"},{\"field\":\"artist\",\"direction\":\"asc\"}],\"description\":\"Sortiert nach Erscheinungsjahr (↓) → Interpret (↑)\"},{\"id\":\"sort-<UUID>\",\"name\":\"Nach Buchstabe\",\"type\":\"rules\",\"builtin\":false,\"groupBy\":\"artistLetter\",\"criteria\":[{\"field\":\"year\",\"direction\":\"desc\"}],\"description\":\"Sortiert nach Erscheinungsjahr (↓)\"},{\"id\":\"sort-<UUID>\",\"name\":\"Nach Bewertung\",\"type\":\"rules\",\"builtin\":false,\"groupBy\":\"rating\",\"criteria\":[{\"field\":\"year\",\"direction\":\"desc\"},{\"field\":\"artist\",\"direction\":\"asc\"}],\"description\":\"Sortiert nach Erscheinungsjahr (↓) → Interpret (↑)\"},{\"id\":\"aisort-<UUID>\",\"name\":\"Stimmungsreise\",\"type\":\"ai\",\"builtin\":false,\"description\":\"Von ruhig bis laut.\",\"prompt\":\"Strukturiere die Sammlung für 4 physische Regalfächer nach klanglicher Verwandtschaft\",\"createdAt\":\"2026-12-01T09:30:00.000Z\",\"groups\":[{\"id\":\"ai-g-1\",\"title\":\"Ruhig\",\"rationale\":\"Für den Abend\",\"itemIds\":[\"demo-1\",\"demo-2\"]},{\"id\":\"ai-g-2\",\"title\":\"Laut\",\"rationale\":\"\",\"itemIds\":[\"demo-3\"]},{\"id\":\"ai-g-rest\",\"title\":\"Weitere Medien\",\"rationale\":\"Automatisch ergänzt\",\"itemIds\":[\"demo-4\",\"demo-5\",\"med-<UUID>\"]}]}]}"
+  "value": "{\"schemaVersion\":4,\"updatedAt\":\"2026-12-01T09:30:00.000Z\",\"revision\":17,\"items\":[{\"id\":\"demo-1\",\"artist\":\"Kendrick Lamar\",\"title\":\"To Pimp a Butterfly\",\"format\":\"Vinyl\",\"year\":2015,\"genre\":\"Hip-Hop\",\"subgenres\":[\"Jazz Rap\",\"Conscious Hip-Hop\"],\"label\":\"Top Dawg Entertainment\",\"catalogNumber\":\"\",\"condition\":\"NM (Near Mint)\",\"rating\":5,\"notes\":\"2LP Gatefold Pressung\",\"tags\":[\"Favorit\",\"Abend\"],\"coverUrl\":\"\",\"coverDriveFileId\":null,\"hasLocalCover\":false,\"coverUpdatedAt\":null,\"addedAt\":\"2026-11-25T09:30:00.000Z\",\"updatedAt\":\"2026-12-01T09:30:00.000Z\"},{\"id\":\"demo-2\",\"artist\":\"System of a Down\",\"title\":\"Toxicity\",\"format\":\"CD\",\"year\":2001,\"genre\":\"Rock / Metal\",\"subgenres\":[\"Alternative Metal\"],\"label\":\"American Recordings\",\"catalogNumber\":\"\",\"condition\":\"VG+ (Very Good+)\",\"rating\":5,\"notes\":\"Erstauflage Jewelcase\",\"tags\":[\"Klassiker\",\"Energie\"],\"coverUrl\":\"\",\"coverDriveFileId\":null,\"hasLocalCover\":false,\"coverUpdatedAt\":null,\"addedAt\":\"2026-11-26T09:30:00.000Z\",\"updatedAt\":\"2026-12-01T09:30:00.000Z\"},{\"id\":\"demo-3\",\"artist\":\"Ólafur Arnalds\",\"title\":\"re:member\",\"format\":\"Vinyl\",\"year\":2018,\"genre\":\"Neoklassik / Ambient\",\"subgenres\":[\"Modern Classical\",\"Electronic\"],\"label\":\"Mercury KX\",\"catalogNumber\":\"\",\"condition\":\"M (Mint)\",\"rating\":5,\"notes\":\"180g Pressung, extrem sauberer Klang\",\"tags\":[\"Entspannung\",\"Fokus\"],\"coverUrl\":\"\",\"coverDriveFileId\":null,\"hasLocalCover\":false,\"coverUpdatedAt\":null,\"addedAt\":\"2026-11-27T09:30:00.000Z\",\"updatedAt\":\"2026-12-01T09:30:00.000Z\"},{\"id\":\"demo-4\",\"artist\":\"Christian Löffler\",\"title\":\"Mare\",\"format\":\"Vinyl\",\"year\":2016,\"genre\":\"Electronic\",\"subgenres\":[\"Melodic Techno\",\"Deep House\"],\"label\":\"Ki Records\",\"catalogNumber\":\"\",\"condition\":\"NM (Near Mint)\",\"rating\":4,\"notes\":\"2LP inkl. Artwork-Beilage\",\"tags\":[\"Abend\",\"Atmosphäre\"],\"coverUrl\":\"\",\"coverDriveFileId\":null,\"hasLocalCover\":false,\"coverUpdatedAt\":null,\"addedAt\":\"2026-11-28T09:30:00.000Z\",\"updatedAt\":\"2026-12-01T09:30:00.000Z\"},{\"id\":\"demo-5\",\"artist\":\"Miles Davis\",\"title\":\"Kind of Blue\",\"format\":\"Vinyl\",\"year\":1959,\"genre\":\"Jazz\",\"subgenres\":[\"Modal Jazz\"],\"label\":\"Columbia\",\"catalogNumber\":\"\",\"condition\":\"NM (Near Mint)\",\"rating\":5,\"notes\":\"Reissue 180g Mono\",\"tags\":[\"Klassiker\",\"Abend\"],\"coverUrl\":\"\",\"coverDriveFileId\":null,\"hasLocalCover\":false,\"coverUpdatedAt\":null,\"addedAt\":\"2026-11-29T09:30:00.000Z\",\"updatedAt\":\"2026-12-01T09:30:00.000Z\"},{\"id\":\"med-<UUID>\",\"artist\":\"Fake Artist\",\"title\":\"Fake Album\",\"format\":\"Vinyl\",\"year\":2001,\"genre\":\"Pop\",\"subgenres\":[],\"label\":\"\",\"catalogNumber\":\"\",\"condition\":\"\",\"rating\":0,\"notes\":\"\",\"tags\":[],\"coverUrl\":\"https://itunes.apple.com/art/600x600bb.png\",\"coverDriveFileId\":null,\"hasLocalCover\":false,\"coverUpdatedAt\":null,\"addedAt\":\"2026-12-01T09:30:00.000Z\",\"updatedAt\":\"2026-12-01T09:30:00.000Z\"},{\"id\":\"med-<UUID>\",\"artist\":\"Neu Artist\",\"title\":\"Neu Album\",\"format\":\"Vinyl\",\"year\":null,\"genre\":\"Sonstiges\",\"subgenres\":[],\"label\":\"\",\"catalogNumber\":\"\",\"condition\":\"\",\"rating\":0,\"notes\":\"\",\"tags\":[],\"coverUrl\":\"\",\"coverDriveFileId\":null,\"hasLocalCover\":false,\"coverUpdatedAt\":null,\"addedAt\":\"2026-12-01T09:30:00.000Z\",\"updatedAt\":\"2026-12-01T09:30:00.000Z\"}],\"shelf\":{\"sections\":[{\"id\":\"sec2-<UUID>\",\"name\":\"Hip-Hop\",\"itemIds\":[\"demo-1\"]},{\"id\":\"sec3-<UUID>\",\"name\":\"Jazz\",\"itemIds\":[\"demo-5\"]},{\"id\":\"sec4-<UUID>\",\"name\":\"Neoklassik / Ambient\",\"itemIds\":[\"demo-3\"]},{\"id\":\"sec5-<UUID>\",\"name\":\"Pop\",\"itemIds\":[\"med-<UUID>\"]},{\"id\":\"sec6-<UUID>\",\"name\":\"Rock / Metal\",\"itemIds\":[\"demo-2\"]},{\"id\":\"sec7-<UUID>\",\"name\":\"Sonstiges\",\"itemIds\":[\"med-<UUID>\"]}]},\"sortings\":[{\"id\":\"builtin-shelf\",\"name\":\"Mein Regal\",\"type\":\"shelf\",\"builtin\":true,\"description\":\"Physische Anordnung genau wie in deinem Regal\"},{\"id\":\"builtin-artist\",\"name\":\"Interpret A–Z\",\"type\":\"rules\",\"builtin\":true,\"description\":\"Alphabetisch nach Interpret, dann Erscheinungsjahr\",\"groupBy\":\"none\",\"criteria\":[{\"field\":\"artist\",\"direction\":\"asc\"},{\"field\":\"year\",\"direction\":\"asc\"},{\"field\":\"title\",\"direction\":\"asc\"}]},{\"id\":\"builtin-genre-year\",\"name\":\"Genre & Jahr\",\"type\":\"rules\",\"builtin\":true,\"description\":\"Gruppiert nach Genre, innerhalb chronologisch\",\"groupBy\":\"genre\",\"criteria\":[{\"field\":\"year\",\"direction\":\"asc\"},{\"field\":\"artist\",\"direction\":\"asc\"}]},{\"id\":\"builtin-recent\",\"name\":\"Neuzugänge\",\"type\":\"rules\",\"builtin\":true,\"description\":\"Zuletzt hinzugefügte Medien zuerst\",\"groupBy\":\"none\",\"criteria\":[{\"field\":\"addedAt\",\"direction\":\"desc\"}]},{\"id\":\"sort-<UUID>\",\"name\":\"Nach Genre\",\"type\":\"rules\",\"builtin\":false,\"groupBy\":\"genre\",\"criteria\":[{\"field\":\"year\",\"direction\":\"desc\"},{\"field\":\"artist\",\"direction\":\"asc\"}],\"description\":\"\"},{\"id\":\"sort-<UUID>\",\"name\":\"Nach Format\",\"type\":\"rules\",\"builtin\":false,\"groupBy\":\"format\",\"criteria\":[{\"field\":\"year\",\"direction\":\"desc\"},{\"field\":\"rating\",\"direction\":\"asc\"}],\"description\":\"\"},{\"id\":\"sort-<UUID>\",\"name\":\"Nach Jahrzehnt\",\"type\":\"rules\",\"builtin\":false,\"groupBy\":\"decade\",\"criteria\":[{\"field\":\"year\",\"direction\":\"desc\"},{\"field\":\"artist\",\"direction\":\"asc\"}],\"description\":\"\"},{\"id\":\"sort-<UUID>\",\"name\":\"Nach Buchstabe\",\"type\":\"rules\",\"builtin\":false,\"groupBy\":\"artistLetter\",\"criteria\":[{\"field\":\"year\",\"direction\":\"desc\"}],\"description\":\"\"},{\"id\":\"sort-<UUID>\",\"name\":\"Nach Bewertung\",\"type\":\"rules\",\"builtin\":false,\"groupBy\":\"rating\",\"criteria\":[{\"field\":\"year\",\"direction\":\"desc\"},{\"field\":\"artist\",\"direction\":\"asc\"}],\"description\":\"\"},{\"id\":\"aisort-<UUID>\",\"name\":\"Stimmungsreise\",\"type\":\"ai\",\"builtin\":false,\"description\":\"Von ruhig bis laut.\",\"prompt\":\"Strukturiere die Sammlung für 4 physische Regalfächer nach klanglicher Verwandtschaft\",\"createdAt\":\"2026-12-01T09:30:00.000Z\",\"groups\":[{\"id\":\"ai-g-1\",\"title\":\"Ruhig\",\"rationale\":\"Für den Abend\",\"itemIds\":[\"demo-1\",\"demo-2\"]},{\"id\":\"ai-g-2\",\"title\":\"Laut\",\"rationale\":\"\",\"itemIds\":[\"demo-3\"]},{\"id\":\"ai-g-rest\",\"title\":\"Weitere Medien\",\"rationale\":\"Automatisch ergänzt\",\"itemIds\":[\"demo-4\",\"demo-5\",\"med-<UUID>\"]}]}]}"
  },
  {
   "step": "export: Markdown plattenregal-2026-12-01.md",
@@ -11229,7 +11302,7 @@
    "          \"direction\": \"asc\"",
    "        }",
    "      ],",
-   "      \"description\": \"Sortiert nach Erscheinungsjahr (↓) → Interpret (↑)\"",
+   "      \"description\": \"\"",
    "    },",
    "    {",
    "      \"id\": \"sort-<UUID>\",",
@@ -11247,7 +11320,7 @@
    "          \"direction\": \"asc\"",
    "        }",
    "      ],",
-   "      \"description\": \"Sortiert nach Erscheinungsjahr (↓) → Bewertung (↑)\"",
+   "      \"description\": \"\"",
    "    },",
    "    {",
    "      \"id\": \"sort-<UUID>\",",
@@ -11265,7 +11338,7 @@
    "          \"direction\": \"asc\"",
    "        }",
    "      ],",
-   "      \"description\": \"Sortiert nach Erscheinungsjahr (↓) → Interpret (↑)\"",
+   "      \"description\": \"\"",
    "    },",
    "    {",
    "      \"id\": \"sort-<UUID>\",",
@@ -11279,7 +11352,7 @@
    "          \"direction\": \"desc\"",
    "        }",
    "      ],",
-   "      \"description\": \"Sortiert nach Erscheinungsjahr (↓)\"",
+   "      \"description\": \"\"",
    "    },",
    "    {",
    "      \"id\": \"sort-<UUID>\",",
@@ -11297,7 +11370,7 @@
    "          \"direction\": \"asc\"",
    "        }",
    "      ],",
-   "      \"description\": \"Sortiert nach Erscheinungsjahr (↓) → Interpret (↑)\"",
+   "      \"description\": \"\"",
    "    },",
    "    {",
    "      \"id\": \"aisort-<UUID>\",",
@@ -11415,6 +11488,9 @@
    "Markdown exportieren",
    "JSON importieren",
    "Hell / Dunkel",
+   "Sprache / Language",
+   "Deutsch",
+   "English",
    "Demo-Sammlung laden",
    "Lokalen Katalog leeren",
    "Schließen"
@@ -11445,7 +11521,8 @@
    "button[aria-label] Hilfe: Gemini API-Key erstellen",
    "input[placeholder] AIzaSy…",
    "input#setting-gemini-key[value] test-gemini-key",
-   "input#setting-gemini-model[value] gemini-3.5-flash-lite"
+   "input#setting-gemini-model[value] gemini-3.5-flash-lite",
+   "select#setting-language[selected] Deutsch"
   ],
   "toasts": [
    "toast toast-success: 3 Medien importiert."
@@ -11531,6 +11608,9 @@
    "Markdown exportieren",
    "JSON importieren",
    "Hell / Dunkel",
+   "Sprache / Language",
+   "Deutsch",
+   "English",
    "Demo-Sammlung laden",
    "Lokalen Katalog leeren",
    "Schließen"
@@ -11561,7 +11641,8 @@
    "button[aria-label] Hilfe: Gemini API-Key erstellen",
    "input[placeholder] AIzaSy…",
    "input#setting-gemini-key[value] test-gemini-key",
-   "input#setting-gemini-model[value] gemini-3.5-flash-lite"
+   "input#setting-gemini-model[value] gemini-3.5-flash-lite",
+   "select#setting-language[selected] Deutsch"
   ],
   "toasts": [
    "toast toast-error: Import fehlgeschlagen: Unexpected end of JSON input"
@@ -12044,6 +12125,9 @@
    "Markdown exportieren",
    "JSON importieren",
    "Hell / Dunkel",
+   "Sprache / Language",
+   "Deutsch",
+   "English",
    "Demo-Sammlung laden",
    "Lokalen Katalog leeren",
    "Schließen"
@@ -12073,7 +12157,8 @@
    "input#setting-auto-sync[checked] false",
    "button[aria-label] Hilfe: Gemini API-Key erstellen",
    "input[placeholder] AIzaSy…",
-   "input#setting-gemini-model[value] gemini-3.5-flash-lite"
+   "input#setting-gemini-model[value] gemini-3.5-flash-lite",
+   "select#setting-language[selected] Deutsch"
   ],
   "toasts": [],
   "badges": [
@@ -12157,6 +12242,9 @@
    "Markdown exportieren",
    "JSON importieren",
    "Hell / Dunkel",
+   "Sprache / Language",
+   "Deutsch",
+   "English",
    "Demo-Sammlung laden",
    "Lokalen Katalog leeren",
    "Schließen"
@@ -12186,7 +12274,8 @@
    "input#setting-auto-sync[checked] false",
    "button[aria-label] Hilfe: Gemini API-Key erstellen",
    "input[placeholder] AIzaSy…",
-   "input#setting-gemini-model[value] gemini-3.5-flash-lite"
+   "input#setting-gemini-model[value] gemini-3.5-flash-lite",
+   "select#setting-language[selected] Deutsch"
   ],
   "toasts": [
    "toast toast-success: Bereits auf dem neuesten Stand."
@@ -12272,6 +12361,9 @@
    "Markdown exportieren",
    "JSON importieren",
    "Hell / Dunkel",
+   "Sprache / Language",
+   "Deutsch",
+   "English",
    "Demo-Sammlung laden",
    "Lokalen Katalog leeren",
    "Schließen"
@@ -12301,7 +12393,8 @@
    "input#setting-auto-sync[checked] false",
    "button[aria-label] Hilfe: Gemini API-Key erstellen",
    "input[placeholder] AIzaSy…",
-   "input#setting-gemini-model[value] gemini-3.5-flash-lite"
+   "input#setting-gemini-model[value] gemini-3.5-flash-lite",
+   "select#setting-language[selected] Deutsch"
   ],
   "toasts": [
    "toast toast-info: Google-Drive-Verbindung getrennt."
@@ -12864,6 +12957,9 @@
    "Markdown exportieren",
    "JSON importieren",
    "Hell / Dunkel",
+   "Sprache / Language",
+   "Deutsch",
+   "English",
    "Demo-Sammlung laden",
    "Lokalen Katalog leeren",
    "Schließen"
@@ -12891,7 +12987,8 @@
    "input#setting-auto-sync[checked] false",
    "button[aria-label] Hilfe: Gemini API-Key erstellen",
    "input[placeholder] AIzaSy…",
-   "input#setting-gemini-model[value] gemini-3.5-flash-lite"
+   "input#setting-gemini-model[value] gemini-3.5-flash-lite",
+   "select#setting-language[selected] Deutsch"
   ],
   "toasts": [],
   "badges": [
@@ -13416,6 +13513,9 @@
    "Markdown exportieren",
    "JSON importieren",
    "Hell / Dunkel",
+   "Sprache / Language",
+   "Deutsch",
+   "English",
    "Demo-Sammlung laden",
    "Lokalen Katalog leeren",
    "Schließen"
@@ -13438,7 +13538,8 @@
    "input#setting-auto-sync[checked] true",
    "button[aria-label] Hilfe: Gemini API-Key erstellen",
    "input[placeholder] AIzaSy…",
-   "input#setting-gemini-model[value] gemini-3.5-flash-lite"
+   "input#setting-gemini-model[value] gemini-3.5-flash-lite",
+   "select#setting-language[selected] Deutsch"
   ],
   "toasts": [],
   "badges": [
@@ -13505,6 +13606,9 @@
    "Markdown exportieren",
    "JSON importieren",
    "Hell / Dunkel",
+   "Sprache / Language",
+   "Deutsch",
+   "English",
    "Demo-Sammlung laden",
    "Lokalen Katalog leeren",
    "Schließen",
@@ -13545,6 +13649,7 @@
    "button[aria-label] Hilfe: Gemini API-Key erstellen",
    "input[placeholder] AIzaSy…",
    "input#setting-gemini-model[value] gemini-3.5-flash-lite",
+   "select#setting-language[selected] Deutsch",
    "button[aria-label] Schließen"
   ],
   "toasts": [],
