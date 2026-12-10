@@ -14,10 +14,11 @@ export function needsRemoteCatalog({ hasBaseline, localDirty, remoteExists, remo
 // remoteHasItems / sameUpdatedAt are null when the remote catalog was not downloaded; a branch
 // that needs one of them and gets null answers 'conflict' (never an unchecked push or pull).
 // remoteIsOwnUpload: the remote catalog's updatedAt is one of this device's pending upload stamps
-// (an upload whose answer never arrived). Drive then holds this device's own earlier snapshot:
-// 'adopt-own-upload' records it as the baseline and the caller decides again, which pushes newer
-// local work instead of asking or pulling the older snapshot over it. null (not downloaded) or
-// false only skips this adopt; it never leads to a conflict by itself.
+// (an upload whose answer never arrived). Drive then holds this device's own snapshot. With equal
+// updatedAt (sameUpdatedAt) that is the local catalog itself and the answer is 'adopt-baseline',
+// never a pull. Otherwise 'adopt-own-upload' records it as the baseline and the caller decides
+// again, which pushes newer local work instead of asking or pulling the older snapshot over it.
+// null (not downloaded) or false only skips these adopts; it never leads to a conflict by itself.
 export function decideSyncAction({
   hasBaseline,
   localDirty,

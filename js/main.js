@@ -432,6 +432,7 @@ function recordBaseline(remoteModifiedTime, localUpdatedAt) {
 // null (conflict, error, or a new epoch).
 async function pushToDrive({ silent = false, expectedRemoteModifiedTime, decisionStamp } = {}) {
   const epoch = syncEpoch;
+  let attemptStamp = null; // the entry this attempt added to pendingPushStamps
   setSyncIndicator('busy', 'Synchronisiere…');
   try {
     await uploadMissingLocalCovers(epoch);
@@ -443,9 +444,10 @@ async function pushToDrive({ silent = false, expectedRemoteModifiedTime, decisio
     if (decisionStamp !== undefined && snapshot.updatedAt !== decisionStamp) return 'retry';
     // One entry per attempt, remembered before the upload starts: if its answer is lost
     // (deadline), a later sync that finds this snapshot on Drive knows it is this device's own.
-    // A retry of the same snapshot adds another entry. Kept on failure; an entry for an upload
-    // that never left is harmless.
+    // A retry of the same snapshot adds another entry. Kept on failure (except a refused upload,
+    // below); an entry for an upload that never left is harmless.
     setPendingPushStamps(addPendingStamp(state.settings.pendingPushStamps, snapshot.updatedAt));
+    attemptStamp = snapshot.updatedAt;
     const cached = { ...state.settings, lastRemoteModifiedTime: expectedRemoteModifiedTime };
     const res = await driveAdapter.pushCatalog(snapshot, { cached });
     if (epoch !== syncEpoch) return null;
@@ -462,6 +464,11 @@ async function pushToDrive({ silent = false, expectedRemoteModifiedTime, decisio
   } catch (err) {
     if (epoch !== syncEpoch) return null;
     if (err instanceof SyncConflictError) {
+      // Refused before the upload request (Drive changed): nothing was sent, so this attempt's
+      // entry goes. Every other failure keeps it, because that upload may have reached Drive.
+      if (attemptStamp !== null) {
+        setPendingPushStamps(dropPendingStamp(state.settings.pendingPushStamps, attemptStamp));
+      }
       deferSync({ interactive: !silent, conflict: true });
     } else {
       handleDriveError(err, { silent });

@@ -806,9 +806,12 @@ try:
             check(conflict_open(pg) is True, 'conflict dialog open again')
             check('4 Medien' in conflict_summary(pg), f'dialog shows the new Drive version ({conflict_summary(pg)})')
             check(baseline(pg) == (M0, U0), f'baseline unchanged ({baseline(pg)})')
+            check(setting(pg, 'pendingPushStamps') == [],
+                  f'the refused attempt sent nothing: its entry is gone ({setting(pg, "pendingPushStamps")})')
             pg.click('#btn-conflict-local')
             wait_toast(pg, 'Katalog auf Google Drive gespeichert.')
             check(len(d.uploaded) == 1 and d.remote.get('updatedAt') == U2, 'upload after the new version was shown')
+            check(setting(pg, 'pendingPushStamps') == [], f'no entry left ({setting(pg, "pendingPushStamps")})')
 
         with scenario('20. "Trennen" while "Lokale Version hochladen" is uploading'):
             d = FakeDrive(remote=REMOTE_OTHER, modified=M1, hold={'upload': 1})
@@ -1715,10 +1718,19 @@ try:
             check(setting(pg, 'pendingPushStamps') == [U2], f'attempt 1 still listed ({setting(pg, "pendingPushStamps")})')
             d.release()  # attempt 1 lands late: same snapshot, newer modifiedTime
             check(len(d.uploaded) == 2, 'attempt 1 written on Drive')
-            pg.clock.run_for(5000)  # let the earlier toasts expire
+            # Records every toast of the next sync, also one that expires before it is read.
+            pg.evaluate("""() => {
+              window.__toastLog = [];
+              new MutationObserver((records) => {
+                for (const r of records) for (const n of r.addedNodes) {
+                  if (n.classList?.contains('toast')) window.__toastLog.push(n.textContent);
+                }
+              }).observe(document.body, { subtree: true, childList: true });
+            }""")
             pg.click('#btn-sync-status')
             check(wait_toast(pg, UP_TO_DATE), f'adopted ({toasts(pg)})')
-            check(not any(t.startswith('Katalog von Google Drive aktualisiert') for t in toasts(pg)), f'no pull ({toasts(pg)})')
+            log = pg.evaluate('window.__toastLog')
+            check(log == [UP_TO_DATE], f'no pull toast during the sync ({log})')
             check(len(d.uploaded) == 2 and local_stamp(pg) == U2, 'no upload, catalog unchanged')
             check(baseline(pg) == (d.modified, U2), f'baseline adopted ({baseline(pg)})')
             check(setting(pg, 'pendingPushStamps') == [], f'its entry removed ({setting(pg, "pendingPushStamps")})')
