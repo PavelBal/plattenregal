@@ -382,6 +382,11 @@ def primary_conflict_button(pg):
     return pg.evaluate("document.querySelector('#conflict-modal .modal-footer .btn-primary').id")
 
 
+def conflict_button_classes(pg):
+    return pg.evaluate("""() => Object.fromEntries(['btn-conflict-remote', 'btn-conflict-local']
+      .map((id) => [id, document.getElementById(id).className]))""")
+
+
 def toasts(pg):
     return pg.locator('.toast').all_text_contents()
 
@@ -1990,6 +1995,33 @@ try:
             check(len(d.uploaded) == 1 and len(d.remote.get('items', [])) == 1, 'no upload of the empty catalog')
             check(baseline(pg) == (d.modified, U2), f'the own upload was adopted ({baseline(pg)})')
             check(setting(pg, 'pendingPushStamps') == [], f'no pending stamps ({setting(pg, "pendingPushStamps")})')
+
+        with scenario('130. demo loaded, then the first connect finds another catalog: neither choice highlighted'):
+            d = FakeDrive(remote=REMOTE_OTHER, modified=M1)
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: {'googleClientId': 'test-client.example', 'autoSync': False}})
+            pg.click('#empty-demo-btn')
+            check(wait_cards(pg, 6), f'demo loaded ({cards(pg)} cards)')
+            check(not d.log, 'nothing sent before the connect')
+            pg.click('#btn-open-settings')
+            pg.click('#btn-gdrive-connect')
+            check(wait_conflict(pg), 'conflict dialog')
+            check(conflict_text(pg) == REASON_NO_BASELINE, f'reason: first connect ({conflict_text(pg)})')
+            cls = conflict_button_classes(pg)
+            check(all('btn-primary' not in c and 'btn-secondary' in c for c in cls.values()),
+                  f'neither button highlighted ({cls})')
+            check(not d.uploaded, 'nothing uploaded before a choice')
+            pg.click('#btn-conflict-remote')
+            check(wait_cards(pg, 3), f'Drive version applied ({cards(pg)} cards)')
+            pg.keyboard.press('Escape')  # close Settings
+            wait_js(pg, "!document.querySelector('dialog[open]')")
+            print('130b. a later conflict of another reason highlights as before')
+            edit_locally(pg)
+            d.push_from_other_device(catalog(U3, 4, 'r'), M2)
+            pg.click('#btn-sync-status')
+            check(wait_conflict(pg), 'conflict dialog')
+            check(REASON_REMOTE in conflict_text(pg), f'reason: remote changed ({conflict_text(pg)})')
+            check(primary_conflict_button(pg) == 'btn-conflict-local', 'upload is the primary button again')
+            check('btn-secondary' in conflict_button_classes(pg)['btn-conflict-remote'], 'Drive version secondary')
 
         b.close()
 except Exception as exc:

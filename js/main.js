@@ -821,14 +821,16 @@ function openConflictModal(remotePayload, reason, basis) {
   } else {
     conflictReasonEl.innerHTML = CONFLICT_REMOTE_CHANGED_HTML;
   }
-  // For an emptied local catalog, taking the Drive version is the expected choice.
-  const preferRemote = reason === 'local-emptied';
+  // The highlighted choice: the Drive version for an emptied local catalog, the upload after a
+  // change on another device, none at the first connect (no-baseline: e.g. the demo collection
+  // against an existing Drive catalog, where neither side is the expected one).
+  const preferred = reason === 'local-emptied' ? 'remote' : reason === 'no-baseline' ? null : 'local';
   const btnRemote = document.getElementById('btn-conflict-remote');
   const btnLocal = document.getElementById('btn-conflict-local');
-  btnRemote.classList.toggle('btn-primary', preferRemote);
-  btnRemote.classList.toggle('btn-secondary', !preferRemote);
-  btnLocal.classList.toggle('btn-primary', !preferRemote);
-  btnLocal.classList.toggle('btn-secondary', preferRemote);
+  btnRemote.classList.toggle('btn-primary', preferred === 'remote');
+  btnRemote.classList.toggle('btn-secondary', preferred !== 'remote');
+  btnLocal.classList.toggle('btn-primary', preferred === 'local');
+  btnLocal.classList.toggle('btn-secondary', preferred !== 'local');
 
   summary.innerHTML = `
     <div><strong>Lokal:</strong> ${formatMediaCount(state.catalog.items.length)} (Stand: ${escapeHtml(localDate)})</div>
