@@ -100,6 +100,13 @@ test('builtin sortings show their catalog texts, which equal the stored German o
   assert.equal(sortingDescription({ id: 'builtin-shelf', builtin: false, description: 'Eigene' }), 'Eigene');
 });
 
+// Stored rule descriptions are recognized by these exact texts (de.js: "do not reword").
+test('the German texts matched against stored rule descriptions stay as they are', () => {
+  assert.deepEqual(['artist', 'title', 'year', 'genre', 'format', 'addedAt', 'rating'].map(sortFieldLabel),
+    ['Interpret', 'Albumtitel', 'Erscheinungsjahr', 'Genre', 'Format', 'Hinzugefügt am', 'Bewertung']);
+  assert.equal(t('sorting.rules.description', { criteria: 'X' }), 'Sortiert nach X');
+});
+
 test('rule sorting descriptions: generated ones follow the language, others stay as stored', () => {
   const criteria = [{ field: 'artist', direction: 'asc' }, { field: 'year', direction: 'desc' }];
   const generated = 'Sortiert nach Interpret (↑) → Erscheinungsjahr (↓)';
