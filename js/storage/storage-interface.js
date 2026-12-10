@@ -124,22 +124,40 @@ export class LocalStorageAdapter {
     }
   }
 
-  // guard: optional check, run right before the write with no await in between.
-  // Returns 'saved', 'refused' (the guard said no: nothing written) or 'unavailable' (no Cache
-  // API, or it failed: the caller may still use the blob in memory).
-  async saveCoverBlob(itemId, blob, version = null, { guard } = {}) {
-    const cache = await this._openCoverCache();
-    if (!cache) return 'unavailable';
-    const headers = { 'Content-Type': blob.type || 'image/jpeg' };
-    if (version) headers[COVER_VERSION_HEADER] = encodeURIComponent(version);
-    if (guard && !guard()) return 'refused';
-    try {
-      await cache.put(this._coverCacheUrl(itemId), new Response(blob, { headers }));
-      return 'saved';
-    } catch (err) {
-      console.warn('Cover konnte nicht im Cache gespeichert werden:', err);
-      return 'unavailable';
-    }
+  // Writes and deletes of one item's entry run one after another: the Cache API does not order
+  // overlapping put() calls, so an older write could otherwise land after a newer one. A failed
+  // write does not stop the next.
+  _queueCoverWrite(itemId, task) {
+    if (!this._coverWrites) this._coverWrites = new Map();
+    const previous = this._coverWrites.get(itemId) || Promise.resolve();
+    const run = previous.then(task, task);
+    const tail = run.catch(() => {});
+    this._coverWrites.set(itemId, tail);
+    tail.then(() => {
+      if (this._coverWrites.get(itemId) === tail) this._coverWrites.delete(itemId);
+    });
+    return run;
+  }
+
+  // guard: optional check, run when the queued write starts, right before the put with no await
+  // in between. Returns 'saved', 'refused' (the guard said no: nothing written) or 'unavailable'
+  // (no Cache API, or it failed, also for a version that cannot be encoded: the caller may still
+  // use the blob in memory).
+  saveCoverBlob(itemId, blob, version = null, { guard } = {}) {
+    return this._queueCoverWrite(itemId, async () => {
+      const cache = await this._openCoverCache();
+      if (!cache) return 'unavailable';
+      if (guard && !guard()) return 'refused';
+      try {
+        const headers = { 'Content-Type': blob.type || 'image/jpeg' };
+        if (version) headers[COVER_VERSION_HEADER] = encodeURIComponent(version);
+        await cache.put(this._coverCacheUrl(itemId), new Response(blob, { headers }));
+        return 'saved';
+      } catch (err) {
+        console.warn('Cover konnte nicht im Cache gespeichert werden:', err);
+        return 'unavailable';
+      }
+    });
   }
 
   // Returns { blob, version }, or null (no entry, or the cache is unavailable).
@@ -163,18 +181,20 @@ export class LocalStorageAdapter {
     }
   }
 
-  // guard: as in saveCoverBlob(). Returns true when the delete ran.
-  async deleteCoverBlob(itemId, { guard } = {}) {
-    const cache = await this._openCoverCache();
-    if (!cache) return false;
-    if (guard && !guard()) return false;
-    try {
-      await cache.delete(this._coverCacheUrl(itemId));
-      return true;
-    } catch (err) {
-      console.warn('Cover konnte nicht aus dem Cache gelöscht werden:', err);
-      return false;
-    }
+  // guard: as in saveCoverBlob(); queued with the item's writes. Returns true when the delete ran.
+  deleteCoverBlob(itemId, { guard } = {}) {
+    return this._queueCoverWrite(itemId, async () => {
+      const cache = await this._openCoverCache();
+      if (!cache) return false;
+      if (guard && !guard()) return false;
+      try {
+        await cache.delete(this._coverCacheUrl(itemId));
+        return true;
+      } catch (err) {
+        console.warn('Cover konnte nicht aus dem Cache gelöscht werden:', err);
+        return false;
+      }
+    });
   }
 
   // Item IDs of all cached own photos (for the prune after a pull).
