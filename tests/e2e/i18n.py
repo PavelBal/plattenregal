@@ -356,9 +356,10 @@ class Run:
     """One browser context. lang: the walk whose RESULTS the snaps go to (and its browser locale);
     locale overrides the browser locale."""
 
-    def __init__(self, browser, local=None, drive=None, preset='', gis_mode='ok', lang='de', locale=None):
+    def __init__(self, browser, local=None, drive=None, preset='', gis_mode='ok', lang='de', locale=None, viewport=None):
         self.lang = lang
-        self.ctx = browser.new_context(service_workers='block', locale=locale or LOCALES[lang], timezone_id='Europe/Berlin')
+        extra = {'viewport': viewport} if viewport else {}
+        self.ctx = browser.new_context(service_workers='block', locale=locale or LOCALES[lang], timezone_id='Europe/Berlin', **extra)
         self.ctx.set_default_timeout(5000)
         self.drive = drive or FakeDrive(remote=None, folders=False)
         self.requests = []  # every request the page made
@@ -802,9 +803,26 @@ def pills(pg):
 
 
 def switch_language(r, lang):
-    """Selects the language in the open Settings."""
+    """Selects the language in the open Settings (focused, as a tap or the keyboard leaves it)."""
+    r.pg.focus('#setting-language')
     r.pg.select_option('#setting-language', lang)
-    r.pg.wait_for_timeout(200)
+    r.pg.wait_for_function(f"document.documentElement.lang === '{lang}'")
+
+
+def export_json(r):
+    """The JSON export of the catalog in memory (Settings open)."""
+    with r.pg.expect_download() as dl:
+        r.pg.click('#btn-export-json')
+    with open(dl.value.path(), encoding='utf-8') as fh:
+        return fh.read()
+
+
+def shelf_section_names(pg):
+    """The shelf sections in memory, as the new-item editor lists them."""
+    pg.click('#btn-add-media')
+    names = pg.evaluate("[...document.querySelectorAll('#field-shelf-section option')].map((o) => o.text)")[1:]
+    pg.click('#media-modal [data-close-modal="media-modal"] >> nth=0')
+    return names
 
 
 # --- Language scenarios ---
@@ -847,6 +865,7 @@ def scenario_switch(b):
     r.requests.clear()
     switch_language(r, 'en')
     check(r.requests == [], f'the switch sends no request ({r.requests[:3]})')
+    check(pg.evaluate('document.activeElement.id') == 'setting-language', 'the focus stays on the language choice')
     check(pg.evaluate('window.__noReload') == 1, 'no reload')
     check(pg.evaluate("document.getElementById('settings-modal').open"), 'Settings stay open')
     check(pg.input_value('#setting-gemini-key') == 'typed-unsaved-key', 'a typed, unsaved API key stays in its field')
@@ -859,7 +878,7 @@ def scenario_switch(b):
     check(pg.evaluate('document.documentElement.lang') == 'en' and pg.title() == 'Plattenregal – CD & Vinyl Catalog',
           '<html lang> and title in English')
     check(header_stats(pg) == '6 items (4 Vinyl · 2 CD)', 'header in English')
-    check(pills(pg)[:4] == ['🗄 My Shelf', 'Artist A–Z', 'Genre & Year', 'New arrivals'], f'builtin pills in English {pills(pg)[:4]}')
+    check(pills(pg)[:4] == ['🗄 My Shelf', 'Artist A–Z', 'Genre & year', 'New arrivals'], f'builtin pills in English {pills(pg)[:4]}')
     check(pg.evaluate("document.getElementById('sync-status-label').textContent") == 'Local', 'badge in English')
     check(pg.evaluate("document.getElementById('btn-gdrive-connect').textContent") == 'Connect with Google', 'connect button in English')
     r.requests.clear()
@@ -920,14 +939,14 @@ def scenario_german_catalog_in_english(b):
     check('Neoklassik / Ambient' in text, 'genre as stored')
     badges = pg.evaluate("[...document.querySelectorAll('.media-badge')].map((e) => e.textContent)")
     check(badges == ['Vinyl', 'Cassette'], f'format badges translated {badges}')
-    check(pills(pg) == ['🗄 My Shelf', 'Artist A–Z', 'Genre & Year', 'New arrivals', 'Mein Regal', 'Eigene Notiz'],
+    check(pills(pg) == ['🗄 My Shelf', 'Artist A–Z', 'Genre & year', 'New arrivals', 'Mein Regal', 'Eigene Notiz'],
           f'builtin pills translated, custom "Mein Regal" as stored {pills(pg)}')
     pg.click('.sort-pill[data-sort-id="sort-1"]')
     check(pg.evaluate("document.getElementById('active-sorting-desc').textContent") == 'Sorted by Artist (↑) → Release year (↓)',
-          'a stored German generated description is shown in English')
+          'a stored German generated description is generated in English')
     pg.click('.sort-pill[data-sort-id="sort-2"]')
-    check(pg.evaluate("document.getElementById('active-sorting-desc').textContent") == 'Meine Beschreibung',
-          'any other stored description as stored')
+    check(pg.evaluate("document.getElementById('active-sorting-desc').textContent") == 'Sorted by Album title (↑)',
+          'any other stored rule description is replaced by the generated one')
     groups = pg.evaluate("[...document.querySelectorAll('.group-title')].map((e) => e.textContent)")
     check(groups == ['Cassette', 'Vinyl'], f'format groups translated {groups}')
     pg.click('.media-card[data-item-id="i1"]')
@@ -936,8 +955,7 @@ def scenario_german_catalog_in_english(b):
           'notes and tags as stored')
     r.close_dialog('media-modal')
     pg.wait_for_timeout(200)
-    check(json.loads(r.stored(CATALOG_KEY)) == json.loads(seeded) or r.stored(CATALOG_KEY) == seeded,
-          'showing it in English writes nothing')
+    check(json.loads(r.stored(CATALOG_KEY)) == json.loads(seeded), 'showing it in English writes nothing')
     r.close()
 
 
@@ -1029,7 +1047,11 @@ def scenario_dialogs_after_switch(b):
     pg.wait_for_function("document.getElementById('conflict-modal').open")
     pg.keyboard.press('Escape')
     pg.click('#btn-open-settings')
+    before = export_json(r)
+    r.requests.clear()
     switch_language(r, 'en')
+    check(r.requests == [], f'Drive linked, valid token, conflict pending: the switch sends no request ({r.requests[:3]})')
+    check(export_json(r) == before, 'the catalog in memory is unchanged (updatedAt, revision, content)')
     r.close_dialog('settings-modal')
     reason = pg.evaluate("document.getElementById('conflict-reason').textContent")
     summary = ' '.join(pg.evaluate("document.getElementById('conflict-summary').innerText").split())
@@ -1085,6 +1107,48 @@ def scenario_dialogs_after_switch(b):
     pg.click('#btn-help-client-id')
     look('help: Client ID', 'help-modal')
     r.close()
+
+
+def scenario_switch_after_init_push(b):
+    print('10. a fresh device whose empty catalog was uploaded keeps its sections on a switch')
+    d = FakeDrive(None, folders=False)
+    r = Run(b, {SETTINGS_KEY: {'googleClientId': CLIENT_ID, 'autoSync': False}}, d, locale='de-DE')
+    pg = r.pg
+    pg.click('#empty-drive-btn')
+    pg.wait_for_function("window.__rec.toasts.some((t) => t.includes('catalog.json'))")
+    check(d.uploads == 1 and r.stored(CATALOG_KEY) is None, 'the empty catalog was uploaded, not stored locally')
+    uploaded = [s['name'] for s in d.catalog['shelf']['sections']]
+    pg.click('#btn-open-settings')
+    r.requests.clear()
+    switch_language(r, 'en')
+    check(r.requests == [], f'the switch sends no request ({r.requests[:3]})')
+    r.close_dialog('settings-modal')
+    check(shelf_section_names(pg) == uploaded == ['Fach 1 – Vinyl', 'Fach 2 – CDs'],
+          'the uploaded sections keep their names in memory')
+    r.close()
+
+
+def scenario_phone_width(b):
+    print('11. 360 px: header (every badge label) and the shelf editor fit in both languages')
+    labels = {'de': ['Lokal', 'Drive aktiv', 'Drive getrennt', 'Neu verbinden', 'Prüfe Drive…', 'Synchronisiere…',
+                     'Synchronisiert', 'Abgleich nötig', 'Offline', 'Sync-Fehler'],
+              'en': ['Local', 'Drive active', 'Drive off', 'Reconnect', 'Checking Drive…', 'Syncing…', 'Synced',
+                     'Needs review', 'Offline', 'Sync error']}
+    for lang, names in labels.items():
+        r = Run(b, lang=lang, viewport={'width': 360, 'height': 740})
+        pg = r.pg
+        pg.click('#empty-demo-btn')
+        widest = 0
+        for label in names:
+            pg.evaluate(f"document.getElementById('sync-status-label').textContent = {json.dumps(label)}")
+            widest = max(widest, pg.evaluate("""() => Math.max(document.querySelector('.header-inner').scrollWidth,
+              document.documentElement.scrollWidth, document.getElementById('btn-open-settings').getBoundingClientRect().right)"""))
+        check(widest <= 360, f'{lang}: header fits 360 px with every badge label ({widest})')
+        pg.click('#btn-edit-shelf')
+        overflow = pg.evaluate("""() => { const edge = document.getElementById('shelf-modal').getBoundingClientRect().right;
+          return [...document.querySelectorAll('#shelf-modal select')].filter((s) => s.checkVisibility() && s.getBoundingClientRect().right > edge + 0.5).length; }""")
+        check(overflow == 0, f'{lang}: the shelf editor\'s menus stay inside the dialog ({overflow} outside)')
+        r.close()
 
 
 def scenario_help_after_switch(b):
@@ -1144,6 +1208,8 @@ try:
         scenario_same_actions(b)
         scenario_dialogs_after_switch(b)
         scenario_help_after_switch(b)
+        scenario_switch_after_init_push(b)
+        scenario_phone_width(b)
         b.close()
 except Exception as exc:
     failures.append(f'exception: {exc}')
