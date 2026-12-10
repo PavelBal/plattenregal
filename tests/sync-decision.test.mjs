@@ -7,8 +7,8 @@ import {
   needsRemoteCatalog,
   conflictReason,
   addPendingStamp,
-  settlePendingStamps,
   dropPendingStamp,
+  isPendingStamp,
   MAX_PENDING_PUSH_STAMPS
 } from '../js/core/sync-decision.js';
 
@@ -206,21 +206,39 @@ test('addPendingStamp(): newest last, no duplicates, at most MAX_PENDING_PUSH_ST
   assert.deepEqual(list, ['a']);
 });
 
-test('settlePendingStamps(): removes the stamp and every older one', () => {
-  assert.deepEqual(settlePendingStamps(['a', 'b', 'c'], 'b'), ['c']);
-  assert.deepEqual(settlePendingStamps(['a', 'b', 'c'], 'c'), []);
-  assert.deepEqual(settlePendingStamps(['a', 'b', 'c'], 'a'), ['b', 'c']);
-  // An unknown stamp changes nothing.
-  assert.deepEqual(settlePendingStamps(['a', 'b'], 'z'), ['a', 'b']);
-  assert.deepEqual(settlePendingStamps(undefined, 'a'), []);
+test('dropPendingStamp(): a confirmed or observed upload removes only its own stamp', () => {
+  // Older stamps stay: their uploads may still land on Drive later (a timed-out request).
+  assert.deepEqual(dropPendingStamp(['a', 'b', 'c'], 'b'), ['a', 'c']);
+  assert.deepEqual(dropPendingStamp(['a', 'b', 'c'], 'c'), ['a', 'b']);
+  assert.deepEqual(dropPendingStamp(['a'], 'z'), ['a']);
+  assert.deepEqual(dropPendingStamp(null, 'a'), []);
   const list = ['a', 'b'];
-  settlePendingStamps(list, 'a');
+  dropPendingStamp(list, 'a');
   assert.deepEqual(list, ['a', 'b']);
 });
 
-test('dropPendingStamp(): a confirmed upload removes only its own stamp', () => {
-  // Older stamps stay: their uploads may still land on Drive later (a timed-out request).
-  assert.deepEqual(dropPendingStamp(['a', 'b', 'c'], 'b'), ['a', 'c']);
-  assert.deepEqual(dropPendingStamp(['a'], 'z'), ['a']);
-  assert.deepEqual(dropPendingStamp(null, 'a'), []);
+test('isPendingStamp(): membership on the normalized list', () => {
+  assert.equal(isPendingStamp(['a', 'b'], 'b'), true);
+  assert.equal(isPendingStamp(['a', 'b'], 'z'), false);
+  assert.equal(isPendingStamp(undefined, 'a'), false);
+  assert.equal(isPendingStamp('abc', 'a'), false);
+  assert.equal(isPendingStamp([1, null], null), false);
+});
+
+// T1 timed out, T2's answer was lost: the sync sees T2 on Drive. T1 must stay listed, so that a
+// late T1 is still recognized as this device's own and never pulled over newer work (Q29).
+test('a stamp seen on Drive leaves older pending stamps listed; a late older one is still own', () => {
+  let list = addPendingStamp(addPendingStamp([], 'T1'), 'T2');
+  assert.equal(isPendingStamp(list, 'T2'), true);
+  // Seen on Drive while the local catalog is newer (T3): adopt.
+  assert.equal(decide({ localDirty: true, remoteChanged: true, remoteIsOwnUpload: isPendingStamp(list, 'T2') }), 'adopt-own-upload');
+  list = dropPendingStamp(list, 'T2');
+  assert.deepEqual(list, ['T1']);
+  // The re-decision pushes T3, whose upload is confirmed.
+  assert.equal(decide({ localDirty: true, remoteChanged: false, remoteIsOwnUpload: false }), 'push');
+  list = dropPendingStamp(addPendingStamp(list, 'T3'), 'T3');
+  assert.deepEqual(list, ['T1']);
+  // T1 lands late: local clean, Drive changed. Without the stamp this would be a silent pull.
+  assert.equal(decide({ localDirty: false, remoteChanged: true, remoteIsOwnUpload: isPendingStamp(list, 'T1') }), 'adopt-own-upload');
+  assert.equal(decide({ localDirty: false, remoteChanged: true, remoteIsOwnUpload: false }), 'pull');
 });

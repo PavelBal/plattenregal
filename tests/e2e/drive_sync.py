@@ -1528,7 +1528,8 @@ try:
 
         with scenario('106. account switch during a hanging request: the old request is aborted, the new sync runs'):
             d = FakeDrive(remote=catalog(U0, 1, 'l'), modified=M0, hold={'meta': [1]}, email='b@example.com')
-            ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: LOCAL_SYNCED},
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: {**BASELINE, 'pendingPushStamps': [U2]}, TOKEN_KEY: valid_token(),
+                                       CATALOG_KEY: LOCAL_SYNCED},
                                 settle=False, clock=True)
             check(wait_py(pg, lambda: len(d.held) == 1), 'metadata request of account A held')
             pg.click('#btn-open-settings')
@@ -1538,6 +1539,7 @@ try:
             check(not any('Verbindung' in t for t in toasts(pg)), f'no error toast ({toasts(pg)})')
             check([u for m, u in d.failed if 'fields=id,name,modifiedTime,trashed' in u],
                   f'the held metadata request of account A was aborted ({d.failed})')
+            check(setting(pg, 'pendingPushStamps') == [], f'pending upload stamps of account A cleared ({setting(pg, "pendingPushStamps")})')
 
         with scenario('107. "Lokalen Katalog leeren" during a hanging download: the next pull does not wait'):
             d = FakeDrive(remote=REMOTE_OTHER, modified=M1, hold={'download': [1]})
@@ -1621,11 +1623,11 @@ try:
 
         # --- issue #15: pending upload stamps. Drive holding one of this device's own unconfirmed
         # uploads is adopted as the baseline, never shown as a conflict or pulled over newer work. ---
-        def lost_upload_answer():
-            """Startup push of LOCAL_EDITED (U2) reaches Drive, its answer is lost: "Offline" after
-            30 s, no baseline, U2 remembered as a pending upload."""
+        def lost_upload_answer(local=LOCAL_EDITED):
+            """Startup push of the local catalog (U2) reaches Drive, its answer is lost: "Offline"
+            after 30 s, no baseline, U2 remembered as a pending upload."""
             d = FakeDrive(remote=catalog(U0, 1, 'l'), modified=M0, lose_upload_reply=1)
-            ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: LOCAL_EDITED},
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: local},
                                 settle=False, clock=True)
             check(wait_py(pg, lambda: len(d.uploaded) == 1), 'upload written on Drive')
             pg.clock.run_for(30100)
@@ -1657,6 +1659,8 @@ try:
             check(wait_py(pg, lambda: len(d.uploaded) == 1), f'the edit is uploaded ({len(d.uploaded)})')
             wait_idle(pg)
             check(baseline(pg) == (d.modified, stamp), f'baseline after the second push ({baseline(pg)})')
+            check(setting(pg, 'pendingPushStamps') == [U2],
+                  f'the confirmed push drops only its own stamp ({setting(pg, "pendingPushStamps")})')
             d.release()  # Drive commits the timed-out upload of U2 late, over the newer catalog
             check(d.remote.get('updatedAt') == U2 and len(d.uploaded) == 2, 'Drive now holds the older U2')
             pg.click('#btn-sync-status')
@@ -1710,6 +1714,34 @@ try:
             check(baseline(pg) == (d.modified, U2), f'baseline recorded ({baseline(pg)})')
             check(label(pg) == 'Synchronisiert', f'badge ({label(pg)})')
             check(setting(pg, 'pendingPushStamps') == [], f'no pending stamps stored ({setting(pg, "pendingPushStamps")})')
+
+        with scenario('116. T1 times out, T2\'s answer is lost and T2 is adopted: T1 stays listed, a late T1 is never pulled'):
+            d = FakeDrive(remote=catalog(U0, 1, 'l'), modified=M0, hold={'upload': [1]})
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: LOCAL_EDITED},
+                                settle=False, clock=True)
+            check(wait_py(pg, lambda: len(d.held) == 1), 'upload of T1 (U2) held')
+            pg.clock.run_for(30100)
+            check(wait_label(pg, 'Offline'), f'T1 timed out ({label(pg)})')
+            d.lose_upload_reply = 1
+            t2 = edit_locally(pg)  # its automatic push reaches Drive, the answer is lost
+            check(wait_py(pg, lambda: len(d.uploaded) == 1), 'T2 written on Drive')
+            pg.clock.run_for(30100)
+            check(wait_label(pg, 'Offline'), f'T2 answer lost ({label(pg)})')
+            check(setting(pg, 'pendingPushStamps') == [U2, t2], f'T1 and T2 pending ({setting(pg, "pendingPushStamps")})')
+            t3 = edit_locally(pg)  # its automatic sync finds T2 on Drive: adopt, then push T3
+            check(wait_py(pg, lambda: len(d.uploaded) == 2), f'T3 uploaded ({len(d.uploaded)})')
+            wait_idle(pg)
+            check(not conflict_open(pg) and d.remote.get('updatedAt') == t3, 'no dialog, Drive holds T3')
+            check(setting(pg, 'pendingPushStamps') == [U2], f'T1 still listed after the adopt of T2 ({setting(pg, "pendingPushStamps")})')
+            d.release()  # T1 lands late, over T3
+            check(d.remote.get('updatedAt') == U2 and len(d.uploaded) == 3, 'Drive now holds the older T1')
+            pg.click('#btn-sync-status')
+            check(wait_toast(pg, 'Katalog auf Google Drive gespeichert.'), f'T3 uploaded again ({toasts(pg)})')
+            check(not conflict_open(pg), 'no conflict dialog')
+            check(local_stamp(pg) == t3, f'no pull of T1 ({local_stamp(pg)})')
+            check(len(d.uploaded) == 4 and d.remote.get('updatedAt') == t3, f'Drive holds T3 ({d.remote.get("updatedAt")})')
+            check(baseline(pg) == (d.modified, t3), f'baseline recorded ({baseline(pg)})')
+            check(setting(pg, 'pendingPushStamps') == [], f'no pending stamps ({setting(pg, "pendingPushStamps")})')
 
         b.close()
 except Exception as exc:

@@ -3,21 +3,21 @@
 // The baseline is the state of the last successful sync: the Drive modifiedTime of catalog.json
 // and the local catalog.updatedAt. localDirty / remoteChanged compare against it.
 
-// Whether the decision needs the downloaded remote catalog. Without it, pass remoteHasItems and
-// sameUpdatedAt as null to decideSyncAction().
+// Whether the decision needs the downloaded remote catalog. Without it, pass remoteHasItems,
+// sameUpdatedAt and remoteIsOwnUpload as null to decideSyncAction().
 export function needsRemoteCatalog({ hasBaseline, localDirty, remoteExists, remoteChanged, localHasItems }) {
   return Boolean(remoteExists && (!hasBaseline || remoteChanged || (localDirty && !localHasItems)));
 }
 
 // Returns 'init-push' | 'pull' | 'push' | 'conflict' | 'noop' | 'adopt-baseline' |
 // 'adopt-own-upload'.
-// remoteHasItems / sameUpdatedAt / remoteIsOwnUpload are null when the remote catalog was not
-// downloaded; a branch that needs one of them and gets null answers 'conflict' (never an
-// unchecked push or pull).
+// remoteHasItems / sameUpdatedAt are null when the remote catalog was not downloaded; a branch
+// that needs one of them and gets null answers 'conflict' (never an unchecked push or pull).
 // remoteIsOwnUpload: the remote catalog's updatedAt is one of this device's pending upload stamps
 // (an upload whose answer never arrived). Drive then holds this device's own earlier snapshot:
 // 'adopt-own-upload' records it as the baseline and the caller decides again, which pushes newer
-// local work instead of asking or pulling the older snapshot over it.
+// local work instead of asking or pulling the older snapshot over it. null (not downloaded) or
+// false only skips this adopt; it never leads to a conflict by itself.
 export function decideSyncAction({
   hasBaseline,
   localDirty,
@@ -70,22 +70,18 @@ export const MAX_PENDING_PUSH_STAMPS = 5;
 
 const stampList = (list) => (Array.isArray(list) ? list.filter((s) => typeof s === 'string') : []);
 
+export function isPendingStamp(list, stamp) {
+  return stampList(list).includes(stamp);
+}
+
 // Remembers a snapshot right before its upload. Drops the oldest beyond the cap.
 export function addPendingStamp(list, stamp) {
-  const next = stampList(list).filter((s) => s !== stamp);
-  next.push(stamp);
-  return next.slice(-MAX_PENDING_PUSH_STAMPS);
+  return [...dropPendingStamp(list, stamp), stamp].slice(-MAX_PENDING_PUSH_STAMPS);
 }
 
-// A confirmed upload: only its own stamp goes. Older ones stay, because a timed-out upload may
-// still land on Drive after this one.
+// Removes one stamp: its upload was confirmed, or the sync saw that snapshot on Drive. Only that
+// stamp goes; older ones stay until the cap or an epoch change, because seeing a newer snapshot
+// says nothing about whether an older timed-out upload is still on its way to Drive.
 export function dropPendingStamp(list, stamp) {
   return stampList(list).filter((s) => s !== stamp);
-}
-
-// The stamp was seen on Drive: it and every older one (sent before it) are settled.
-export function settlePendingStamps(list, stamp) {
-  const current = stampList(list);
-  const i = current.indexOf(stamp);
-  return i === -1 ? current : current.slice(i + 1);
 }
