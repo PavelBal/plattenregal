@@ -126,12 +126,42 @@ function setSyncIndicator(status, label) {
   pill.className = `sync-pill sync-${status}`;
   lbl.textContent = label;
   // The empty state's Drive button and hint show only while Drive is not connected (CSS on
-  // html.drive-connected). Sign-in, "Trennen" and a 401 pass through here; a token that just
-  // expires does not, until the next badge refresh (resume, edit, sync).
+  // html.drive-connected). Every token change made by the app (restored at startup, sign-in,
+  // "Trennen", account switch, 401) passes through here; armTokenExpiryTimer() covers a token
+  // that simply runs out.
   const connected = driveAdapter.isConnected();
   document.documentElement.classList.toggle('drive-connected', connected);
   if (connected && document.activeElement?.classList.contains('js-empty-drive')) {
     document.querySelector('#empty-add-btn')?.focus(); // the focused Drive button was hidden
+  }
+  armTokenExpiryTimer();
+}
+
+// One timer for the current token's expiry, re-armed on every badge change (so on every new
+// token) and cleared without a token. When it fires, the badge shows "Neu verbinden" and the
+// empty state its Drive button again, without a sign-in (that needs a tap). A running sync is
+// left to report its own end state; the check repeats until it is done.
+let tokenExpiryTimer = null;
+const TOKEN_EXPIRY_RECHECK_MS = 1000;
+
+function armTokenExpiryTimer() {
+  clearTimeout(tokenExpiryTimer);
+  tokenExpiryTimer = null;
+  const expiresAt = driveAdapter.tokenExpiresAtMs();
+  if (!expiresAt) return;
+  // + 50 ms: fire after isConnected() turned false; capped below the setTimeout maximum.
+  const delay = Math.min(Math.max(0, expiresAt - Date.now()) + 50, 2 ** 31 - 1);
+  tokenExpiryTimer = setTimeout(onTokenExpiryTimer, delay);
+}
+
+function onTokenExpiryTimer() {
+  tokenExpiryTimer = null;
+  if (driveAdapter.isConnected()) {
+    armTokenExpiryTimer(); // fired early (clock change)
+  } else if (state.syncStatus === 'busy') {
+    tokenExpiryTimer = setTimeout(onTokenExpiryTimer, TOKEN_EXPIRY_RECHECK_MS);
+  } else {
+    refreshSyncBadge();
   }
 }
 

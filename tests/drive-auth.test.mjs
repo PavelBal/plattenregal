@@ -98,6 +98,24 @@ test('token is stored in localStorage and restored by a new adapter (relaunch)',
   assert.equal(second.accessToken, 'tok-new');
 });
 
+test('tokenExpiresAtMs() is the expiry of a valid token, 0 without one', async () => {
+  const expiresAt = Date.now() + 3600 * 1000;
+  seedToken(localStorage, { expiresAt });
+  const restored = new GoogleDriveAdapter();
+  assert.equal(restored.tokenExpiresAtMs(), expiresAt);
+  restored.signOut();
+  assert.equal(restored.tokenExpiresAtMs(), 0);
+  const fresh = new GoogleDriveAdapter();
+  assert.equal(fresh.tokenExpiresAtMs(), 0);
+  fresh.init('client-1');
+  const before = Date.now();
+  await fresh.signIn();
+  assert.ok(fresh.tokenExpiresAtMs() > before + 3000 * 1000, `expiry of the granted token (${fresh.tokenExpiresAtMs()})`);
+  fresh.accessToken = 'tok-new';
+  fresh.tokenExpiresAt = Date.now() - 1;
+  assert.equal(fresh.tokenExpiresAtMs(), 0, 'an expired token counts as none');
+});
+
 test('an expired token in localStorage is dropped at startup', () => {
   seedToken(localStorage, { expiresAt: Date.now() - 1000 });
   const adapter = new GoogleDriveAdapter();

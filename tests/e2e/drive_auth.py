@@ -1107,6 +1107,22 @@ try:
         check(toast_texts(pg).count(PULL_TOAST) == 1, f'one pull toast ({toast_texts(pg)})')
         ctx.close()
 
+        print('33. the token expires while the empty state stays open: Drive button and "Neu verbinden" come back')
+        ctx, pg, log = open_page(b, clock=True, local={SETTINGS_KEY: CONNECTED_SETTINGS, TOKEN_KEY: valid_token(seconds=45)})
+        check(badge(pg)['label'] == 'Drive aktiv' and drive_controls(pg) == 0, f'connected, no Drive button ({badge(pg)})')
+        pg.clock.run_for(30000)
+        check(badge(pg)['label'] == 'Drive aktiv' and drive_controls(pg) == 0, f'unchanged before the expiry ({badge(pg)})')
+        pg.clock.run_for(20000)  # past the token's expiresAt
+        poll_label(pg, 'Neu verbinden')
+        check(is_reconnect(badge(pg)), f'badge reconnect/warn after the expiry ({badge(pg)})')
+        check(drive_controls(pg) == 2, f'Drive button and hint back ({drive_controls(pg)})')
+        check(not gis(pg)['requests'] and not log, f'no sign-in and no Drive request without a tap ({gis(pg)["requests"]})')
+        pg.click('#empty-drive-btn')
+        poll_label(pg, 'Synchronisiert')
+        check(gis(pg)['requests'] == [{'prompt': '', 'login_hint': HINT}], f'the tap reconnects with the hint ({gis(pg)["requests"]})')
+        check(pg.locator('.media-card').count() == 2, 'connected again, Drive catalog pulled')
+        ctx.close()
+
         b.close()
 except Exception as exc:
     failures.append(f'exception: {exc}')
