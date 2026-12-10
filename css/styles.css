@@ -747,11 +747,67 @@ dialog.modal-sm { max-width: 460px; }
   flex-direction: column;
   gap: 0.3rem;
 }
-.field > span {
+.field > span,
+.field-head > label {
   font-size: 0.78rem;
   font-weight: 600;
   color: var(--text-muted);
 }
+
+/* Field label with a "?" help button. The button's negative margin keeps the row as tall as a
+   plain label, so inputs in a .form-row stay aligned, while the tap target stays 26 px. */
+.field-head {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+.btn-help {
+  width: 26px;
+  height: 26px;
+  margin: -4px 0;
+  border-radius: 50%;
+  border-color: var(--border);
+  background: var(--surface-3);
+  color: var(--text);
+  font-size: 0.8rem;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+.btn-help:hover { border-color: var(--accent); color: var(--accent); }
+.btn-help:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Help guides (#help-modal) */
+.help-body { font-size: 0.9rem; }
+.help-body p { margin: 0 0 0.7rem; }
+.help-body h3 { margin: 1rem 0 0.4rem; font-size: 0.92rem; }
+.help-body ol,
+.help-body ul { margin: 0 0 0.8rem; padding-left: 1.3rem; }
+.help-body li { margin-bottom: 0.35rem; }
+.help-body .help-notes { color: var(--text-muted); font-size: 0.85rem; }
+.help-body .help-notes strong { color: var(--text); }
+/* --accent-hover: the light theme's --accent is below 4.5:1 on white. */
+.help-body a { color: var(--accent-hover); text-underline-offset: 2px; }
+.help-body code { overflow-wrap: anywhere; }
+.help-callout {
+  padding: 0.6rem 0.75rem;
+  border: 1px solid color-mix(in srgb, var(--success) 45%, transparent);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+}
+.help-details {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  padding: 0.6rem 0.75rem;
+}
+.help-details summary {
+  cursor: pointer;
+  font-weight: 600;
+  min-height: 24px;
+}
+.help-details summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
+.help-details[open] summary { margin-bottom: 0.6rem; }
+.help-details > :last-child { margin-bottom: 0; }
 
 .hint-text {
   margin: 0.25rem 0;

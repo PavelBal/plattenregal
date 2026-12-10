@@ -15,6 +15,7 @@ const CONFIG_SAVE_ERROR = 'Die Einstellungen ließen sich auf diesem Gerät nich
 
 const PRESET_CLIENT_ID_PLACEHOLDER = 'Voreingestellt – eigene Client-ID optional';
 const PRESET_CLIENT_ID_STATUS = 'Voreingestellte Client-ID aktiv, aktuell nicht verbunden.';
+const NO_CLIENT_ID_STATUS = 'Noch nicht eingerichtet. Anleitung: „?“ neben der Client-ID.';
 
 // What the Konfig-Code carries: only the Client ID entered on this device (never the preset),
 // the Gemini API key and model. No token, account email, Drive IDs or sync baseline.
@@ -144,7 +145,7 @@ export function setupSettingsModal({
     } else if (presetActive) {
       gdriveDetail.textContent = PRESET_CLIENT_ID_STATUS;
     } else {
-      gdriveDetail.textContent = 'Noch nicht eingerichtet (Anleitung in README.md).';
+      gdriveDetail.textContent = NO_CLIENT_ID_STATUS;
     }
   }
 
@@ -240,6 +241,8 @@ export function setupSettingsModal({
     notify(message, 'success');
   });
 
+  setupHelpGuides(getState);
+
   document.getElementById('btn-export-json').addEventListener('click', onExportJson);
   document.getElementById('btn-export-md').addEventListener('click', onExportMarkdown);
 
@@ -275,4 +278,47 @@ export function setupSettingsModal({
   }
 
   return { open, refreshView };
+}
+
+// Step-by-step guides behind the "?" buttons (#help-modal, static texts in index.html). Not an
+// editor dialog: it never blocks a pull, and opening it sends no request.
+function setupHelpGuides(getState) {
+  const dialog = document.getElementById('help-modal');
+  const presetNote = document.getElementById('help-client-id-preset');
+  const guides = {
+    gemini: { button: 'btn-help-gemini', section: 'help-gemini', title: 'help-title-gemini' },
+    'client-id': { button: 'btn-help-client-id', section: 'help-client-id', title: 'help-title-client-id' }
+  };
+  let opener = null;
+
+  // The website a Cloud Console key is restricted to: the origin this app runs on.
+  for (const el of dialog.querySelectorAll('.help-origin')) el.textContent = location.origin;
+
+  function show(topic) {
+    for (const [name, ids] of Object.entries(guides)) {
+      const active = name === topic;
+      document.getElementById(ids.section).hidden = !active;
+      document.getElementById(ids.title).hidden = !active;
+    }
+    dialog.setAttribute('aria-labelledby', guides[topic].title);
+    presetNote.hidden = !(topic === 'client-id' && getState().clientIdSource === 'preset');
+    for (const details of dialog.querySelectorAll('details')) details.open = false;
+  }
+
+  for (const [topic, ids] of Object.entries(guides)) {
+    const button = document.getElementById(ids.button);
+    button.addEventListener('click', () => {
+      if (dialog.open) return;
+      opener = button;
+      show(topic);
+      dialog.showModal();
+      dialog.querySelector('.modal-body').scrollTop = 0; // a closed dialog has no layout to reset
+    });
+  }
+
+  // Safari does not always return the focus to the opener of a closed dialog.
+  dialog.addEventListener('close', () => {
+    if (opener?.isConnected) opener.focus();
+    opener = null;
+  });
 }

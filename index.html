@@ -396,10 +396,13 @@
           <h3>Google Drive Synchronisation</h3>
           <p class="hint-text">Legt im eigenen Drive-Ordner <code>/Plattenregal/catalog.json</code> (plus <code>/covers/</code> für Eigenfotos) an. Die App sieht ausschließlich ihre eigenen Dateien (Scope <code>drive.file</code>).</p>
 
-          <label class="field">
-            <span>Google OAuth Client-ID (Webanwendung)</span>
+          <div class="field">
+            <div class="field-head">
+              <label for="setting-client-id">Google OAuth Client-ID (Webanwendung)</label>
+              <button type="button" id="btn-help-client-id" class="btn btn-icon btn-help" aria-label="Hilfe: Google Client-ID einrichten" aria-haspopup="dialog">?</button>
+            </div>
             <input type="text" id="setting-client-id" class="input" placeholder="123456789-xxxx.apps.googleusercontent.com" />
-          </label>
+          </div>
 
           <label class="checkbox-row">
             <input type="checkbox" id="setting-auto-sync" />
@@ -420,10 +423,13 @@
           <p class="hint-text">Der API-Key bleibt ausschließlich lokal im Browser dieses Geräts gespeichert und wird niemals auf Google Drive hochgeladen.</p>
 
           <div class="form-row">
-            <label class="field">
-              <span>Gemini API-Key</span>
+            <div class="field">
+              <div class="field-head">
+                <label for="setting-gemini-key">Gemini API-Key</label>
+                <button type="button" id="btn-help-gemini" class="btn btn-icon btn-help" aria-label="Hilfe: Gemini API-Key erstellen" aria-haspopup="dialog">?</button>
+              </div>
               <input type="password" id="setting-gemini-key" class="input" placeholder="AIzaSy…" autocomplete="off" />
-            </label>
+            </div>
             <label class="field">
               <span>Modell</span>
               <input type="text" id="setting-gemini-model" class="input" list="gemini-models" value="gemini-3.5-flash-lite" />
@@ -492,6 +498,71 @@
       <div class="modal-footer">
         <button type="button" id="btn-conflict-remote" class="btn btn-secondary">Drive-Version übernehmen</button>
         <button type="button" id="btn-conflict-local" class="btn btn-primary">Lokale Version hochladen</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 7. Help Modal (step-by-step guides opened by the "?" buttons in Settings; one section at a time) -->
+  <dialog id="help-modal" class="modal modal-sm" aria-labelledby="help-title-gemini">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="help-title-gemini">Gemini API-Key erstellen</h2>
+        <h2 id="help-title-client-id" hidden>Google Drive einrichten (Client-ID)</h2>
+        <button type="button" class="btn btn-icon modal-close" data-close-modal="help-modal" aria-label="Schließen">✕</button>
+      </div>
+
+      <div class="modal-body help-body">
+        <section id="help-gemini" aria-labelledby="help-title-gemini">
+          <p>Der Key schaltet die Foto-Erkennung und die KI-Sortierung frei. Alles andere funktioniert ohne ihn.</p>
+          <ol class="help-steps">
+            <li>Öffne <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a> und melde dich mit deinem eigenen Google-Konto an.</li>
+            <li>Tippe auf „Create API key“ und erstelle einen Key.</li>
+            <li>Kopiere den Key und füge ihn hier in das Feld „Gemini API-Key“ ein.</li>
+            <li>Tippe auf „Einstellungen speichern“ und danach auf „KI-Verbindung testen“.</li>
+          </ol>
+          <ul class="help-notes">
+            <li><strong>Kostenlose Stufe:</strong> Sie reicht für eine private Sammlung. Es gibt Limits pro Minute und pro Tag; ist das Tageslimit erreicht, geht es am nächsten Tag weiter.</li>
+            <li><strong>Datennutzung:</strong> In der kostenlosen Stufe darf Google die gesendeten Inhalte (deine Cover-Fotos und die Medienliste für die KI-Sortierung) und die Antworten nutzen, um seine Produkte zu verbessern; dabei können auch Menschen sie lesen. Für Nutzer im EWR, in der Schweiz und im Vereinigten Königreich gilt das laut den <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noopener noreferrer">Nutzungsbedingungen der Gemini API</a> nicht. Sende trotzdem nichts Vertrauliches.</li>
+            <li><strong>Nur auf diesem Gerät:</strong> Der Key wird nie auf Google Drive gespeichert. Er steckt aber im Konfig-Code: Gib den Code nur an deine eigenen Geräte weiter.</li>
+          </ul>
+          <details class="help-details">
+            <summary>Sicherer: Key nur für diese Website freigeben (Google Cloud Console)</summary>
+            <p>Neue Keys aus AI Studio sind seit dem 28. Mai 2026 an ein Dienstkonto gebunden und lassen sich nur auf IP-Adressen einschränken. Auf dem Smartphone hilft das nicht, weil sich seine IP-Adresse ständig ändert. Einen Standard-Key aus der Google Cloud Console kannst du dagegen auf diese Website beschränken: Andere Websites können ihn dann nicht nutzen (außerhalb eines Browsers lässt sich die Sperre allerdings umgehen).</p>
+            <ol class="help-steps">
+              <li>Öffne die <a href="https://console.cloud.google.com/" target="_blank" rel="noopener noreferrer">Google Cloud Console</a>, wähle dein Projekt (oder lege eines an) und aktiviere unter „APIs &amp; Dienste → Bibliothek“ die „Generative Language API“.</li>
+              <li>Erstelle unter „APIs &amp; Dienste → Anmeldedaten → Anmeldedaten erstellen → API-Schlüssel“ einen Key. Die Option, API-Aufrufe über ein Dienstkonto zu authentifizieren, nicht aktivieren.</li>
+              <li>„API-Einschränkungen“: nur „Generative Language API“.</li>
+              <li>„Anwendungseinschränkungen“: „Websites“ mit den beiden Einträgen <code><span class="help-origin">https://pavelbal.github.io</span></code> und <code><span class="help-origin">https://pavelbal.github.io</span>/*</code>.</li>
+              <li>Trage den Key hier ein und teste ihn wie oben. Bis die Einschränkungen greifen, kann es einige Minuten dauern.</li>
+            </ol>
+            <p class="hint-text">Für die kostenlose Stufe kann Google bei Projekten, die nicht in AI Studio angelegt wurden, eine Verifizierung per Smartphone verlangen. Alle Details: <a href="https://github.com/PavelBal/plattenregal#3-gemini-api-key-hinterlegen-f%C3%BCr-foto-erkennung--ki-sortierung" target="_blank" rel="noopener noreferrer">README, Abschnitt 3</a>.</p>
+          </details>
+        </section>
+
+        <section id="help-client-id" aria-labelledby="help-title-client-id" hidden>
+          <p>Die Client-ID sagt Google, welche App sich anmeldet. Sie ist kein Passwort und nur für die Synchronisation mit Google Drive nötig.</p>
+          <p id="help-client-id-preset" class="help-callout" hidden>Auf diesem Gerät ist bereits eine Client-ID voreingestellt. Du musst nichts eintragen: Tippe auf „Mit Google verbinden“.</p>
+          <h3>Du nutzt die App schon auf einem anderen Gerät</h3>
+          <ol class="help-steps">
+            <li>Öffne dort die Einstellungen und tippe auf „Konfig-Code kopieren“.</li>
+            <li>Schicke dir den Code auf dieses Gerät, zum Beispiel als Notiz an dich selbst.</li>
+            <li>Tippe hier auf „Konfig-Code einfügen“.</li>
+            <li>Tippe auf „Mit Google verbinden“ und wähle dasselbe Google-Konto.</li>
+          </ol>
+          <h3>Jemand hat dir die App empfohlen</h3>
+          <ol class="help-steps">
+            <li>Bitte die Person um ihre Client-ID (sie endet auf <code>.apps.googleusercontent.com</code>), nicht um ihren Konfig-Code, denn der enthält ihren API-Key.</li>
+            <li>Trage die Client-ID in das Feld „Google OAuth Client-ID“ ein und tippe auf „Mit Google verbinden“.</li>
+            <li>Lehnt Google die Anmeldung ab, muss die Person dein Google-Konto erst als Testnutzer freischalten (oder ihre App in Google Cloud auf „In Produktion“ stellen).</li>
+          </ol>
+          <p class="hint-text">Deine Sammlung liegt in deinem eigenen Google Drive. Die andere Person sieht sie nicht.</p>
+          <h3>Für Fortgeschrittene</h3>
+          <p>Lege in der Google Cloud Console eine eigene OAuth-Client-ID vom Typ „Webanwendung“ an. Schritt für Schritt: <a href="https://github.com/PavelBal/plattenregal#2-google-drive-sync-einrichten-oauth-20-client-id" target="_blank" rel="noopener noreferrer">README, Abschnitt 2</a>.</p>
+        </section>
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" data-close-modal="help-modal">Schließen</button>
       </div>
     </div>
   </dialog>
