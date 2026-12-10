@@ -21,6 +21,7 @@ import { setupMediaModal } from './ui/media-modal.js';
 import { setupShelfEditor } from './ui/shelf-editor.js';
 import { setupSortManager } from './ui/sort-manager.js';
 import { setupSettingsModal } from './ui/settings-modal.js';
+import { applyTranslations } from './i18n/i18n.js';
 
 const localStore = new LocalStorageAdapter();
 const driveAdapter = new GoogleDriveAdapter();
@@ -82,6 +83,8 @@ if (legacyActiveSortingId !== null && storedCatalog) {
 
 // Apply initial theme & view mode
 document.documentElement.dataset.theme = state.settings.theme || 'dark';
+// The static texts of index.html from the string catalog, before any module reads or wires them.
+applyTranslations(document);
 // The entered Client ID, else the optional preset (DEFAULT_GOOGLE_CLIENT_ID). The preset is used
 // here only and never copied into the settings.
 driveAdapter.init(effectiveGoogleClientId(state.settings));
