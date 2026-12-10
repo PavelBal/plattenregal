@@ -109,7 +109,7 @@ test('no grouping: one group without header, named after the sorting', () => {
     {
       id: 'all',
       title: 'Test',
-      subtitle: 'Beschreibung',
+      subtitle: 'Sortiert nach Interpret (↑)', // generated from the criteria; the stored text is not shown
       hideHeader: true,
       items: ['x2', 'x3', 'x1', 'demo-4', 'demo-6', 'demo-1', 'demo-5', 'x4', 'demo-3', 'demo-2']
     }

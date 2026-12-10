@@ -15,7 +15,6 @@ import {
   formatLabel,
   getLanguage,
   initLanguage,
-  onLanguageChange,
   ruleSortingDescription,
   setLanguage,
   sortFieldLabel,
@@ -26,6 +25,7 @@ import {
 } from '../js/i18n/i18n.js';
 import de from '../js/i18n/de.js';
 import en from '../js/i18n/en.js';
+import { SETTINGS_KEY } from '../js/storage/storage-interface.js';
 import { FORMAT_OPTIONS, SORT_FIELDS, getDefaultSortings } from '../js/schema.js';
 
 test('German is the language until another one is set', () => {
@@ -82,14 +82,9 @@ test('detectLanguage(): a stored choice wins, else English only for an English f
   for (const [stored, langs, want] of cases) assert.equal(detectLanguage(stored, langs), want, `${stored} ${langs}`);
 });
 
-test('setLanguage() accepts only languages with a catalog and tells the subscribers', () => {
-  const seen = [];
-  const stop = onLanguageChange((lang) => seen.push(lang));
+test('setLanguage() accepts only languages with a catalog', () => {
   setLanguage('xx');
-  setLanguage('de');
-  stop();
   assert.equal(getLanguage(), 'de');
-  assert.deepEqual(seen, []);
 });
 
 test('dates in the German locale', () => {
@@ -121,23 +116,15 @@ test('builtin sortings show their catalog texts, which equal the stored German o
   assert.equal(sortingDescription({ id: 'builtin-shelf', builtin: false, description: 'Eigene' }), 'Eigene');
 });
 
-// Stored rule descriptions are recognized by these exact texts (de.js: "do not reword").
-test('the German texts matched against stored rule descriptions stay as they are', () => {
-  assert.deepEqual(['artist', 'title', 'year', 'genre', 'format', 'addedAt', 'rating'].map(sortFieldLabel),
-    ['Interpret', 'Albumtitel', 'Erscheinungsjahr', 'Genre', 'Format', 'Hinzugefügt am', 'Bewertung']);
-  assert.equal(t('sorting.rules.description', { criteria: 'X' }), 'Sortiert nach X');
-});
-
-test('rule sorting descriptions: generated ones follow the language, others stay as stored', () => {
+test('rule sorting descriptions are always generated from the criteria; AI snapshots show their own', () => {
   const criteria = [{ field: 'artist', direction: 'asc' }, { field: 'year', direction: 'desc' }];
   const generated = 'Sortiert nach Interpret (↑) → Erscheinungsjahr (↓)';
   assert.equal(ruleSortingDescription(criteria), generated);
-  assert.equal(sortingDescription({ type: 'rules', criteria, description: generated }), generated);
-  assert.equal(sortingDescription({ type: 'rules', criteria, description: 'Meine Notiz' }), 'Meine Notiz');
-  // Stored '' (rule sortings saved since the English UI): generated in the app language.
-  assert.equal(sortingDescription({ type: 'rules', criteria, description: '' }), generated);
-  assert.equal(sortingDescription({ type: 'rules', criteria }), generated);
-  assert.equal(sortingDescription({ type: 'rules', criteria: [], description: '' }), '');
+  // Whatever is stored ('' since the English UI, the generated text before, anything else).
+  for (const description of ['', generated, 'Meine Notiz', 'Sorted by Year (↑)', undefined]) {
+    assert.equal(sortingDescription({ type: 'rules', criteria, description }), generated, String(description));
+  }
+  assert.equal(sortingDescription({ type: 'rules', criteria: [], description: 'Alt' }), 'Alt');
   assert.equal(sortingDescription({ type: 'ai', description: 'Von ruhig bis laut.' }), 'Von ruhig bis laut.');
   assert.equal(sortingDescription({ type: 'ai', description: '' }), '');
 });
@@ -150,7 +137,7 @@ function runBoot(storedSettings, languages, { storageThrows = false } = {}) {
     localStorage: {
       getItem(key) {
         if (storageThrows) throw new Error('blocked');
-        return key === 'plattenregal_settings_v1' ? storedSettings : null;
+        return key === SETTINGS_KEY ? storedSettings : null;
       }
     },
     navigator: { languages, language: languages?.[0] },
@@ -192,6 +179,8 @@ test('boot.js picks the language detectLanguage() picks and hides the page only 
     assert.equal(got.pending, want !== 'de', `${raw} ${langs}: page hidden`);
     assert.equal(got.timers.length, want !== 'de' ? 1 : 0);
   }
+  // boot.js reads the settings under the key storage-interface.js writes.
+  assert.ok(fs.readFileSync(new URL('../js/i18n/boot.js', import.meta.url), 'utf8').includes(`'${SETTINGS_KEY}'`));
   // Blocked storage: the browser language decides.
   assert.equal(runBoot(null, ['en-US'], { storageThrows: true }).lang, 'en');
   // The failsafe shows the page after 1.5 s even if main.js never runs.
@@ -203,12 +192,9 @@ test('boot.js picks the language detectLanguage() picks and hides the page only 
 
 test('English: catalog, plural forms, labels and dates', () => {
   assert.deepEqual(LANGUAGES, ['de', 'en']);
-  const seen = [];
-  const stop = onLanguageChange((lang) => seen.push(lang));
   try {
     setLanguage('en');
     assert.equal(getLanguage(), 'en');
-    assert.deepEqual(seen, ['en']);
     assert.equal(t('count.media', { count: 1 }), '1 item');
     assert.equal(t('count.media', { count: 4 }), '4 items');
     assert.equal(t('header.stats', { count: 1, vinyl: 1, cd: 0 }), '1 item (1 Vinyl · 0 CD)');
@@ -223,18 +209,13 @@ test('English: catalog, plural forms, labels and dates', () => {
     // A custom sorting named like a builtin one stays as stored.
     assert.equal(sortingName({ id: 'sort-1', name: 'Mein Regal', builtin: false }), 'Mein Regal');
     const criteria = [{ field: 'artist', direction: 'asc' }, { field: 'year', direction: 'desc' }];
-    const german = 'Sortiert nach Interpret (↑) → Erscheinungsjahr (↓)';
-    assert.equal(sortingDescription({ type: 'rules', criteria, description: german }), 'Sorted by Artist (↑) → Release year (↓)');
-    assert.equal(sortingDescription({ type: 'rules', criteria, description: '' }), 'Sorted by Artist (↑) → Release year (↓)');
-    assert.equal(sortingDescription({ type: 'rules', criteria, description: 'Meine Notiz' }), 'Meine Notiz');
-    // An English generated text is not recognized: it is never stored.
-    assert.equal(sortingDescription({ type: 'rules', criteria: criteria.slice(0, 1), description: 'Sorted by Year (↑)' }), 'Sorted by Year (↑)');
+    for (const description of ['', 'Sortiert nach Interpret (↑) → Erscheinungsjahr (↓)', 'Meine Notiz']) {
+      assert.equal(sortingDescription({ type: 'rules', criteria, description }), 'Sorted by Artist (↑) → Release year (↓)');
+    }
     assert.equal(tHtml('conflict.remoteChanged.html'), en['conflict.remoteChanged.html']);
   } finally {
     setLanguage('de');
-    stop();
   }
-  assert.deepEqual(seen, ['en', 'de']);
 });
 
 test('English dates use the browser\'s first English locale, German dates de-DE', () => {

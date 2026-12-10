@@ -4,7 +4,7 @@
 // html.i18n-pending; after 1.5 s it shows the page anyway. Same rule as detectLanguage() in
 // i18n.js: a stored choice wins, otherwise English for an English first browser language.
 (function () {
-  var stored = null;
+  var stored = null; // the settings key is SETTINGS_KEY in js/storage/storage-interface.js
   try {
     var settings = JSON.parse(localStorage.getItem('plattenregal_settings_v1') || 'null');
     stored = settings && settings.language;

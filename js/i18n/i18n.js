@@ -11,7 +11,6 @@ export const LANGUAGES = Object.keys(CATALOGS);
 const STRICT = typeof process !== 'undefined' && Boolean(process.env?.NODE_TEST_CONTEXT);
 
 let language = 'de';
-const listeners = new Set();
 
 export function getLanguage() {
   return language;
@@ -40,17 +39,10 @@ export function initLanguage(stored, navigatorLanguages = browserLanguages()) {
   return language;
 }
 
-// Switches the language (only to one with a catalog) and tells the subscribers.
+// Switches the language (only to one with a catalog). The caller renders the texts again
+// (switchLanguage() in main.js).
 export function setLanguage(lang) {
-  if (!CATALOGS[lang] || lang === language) return;
-  language = lang;
-  for (const cb of [...listeners]) cb(lang);
-}
-
-// Returns a function that ends the subscription.
-export function onLanguageChange(cb) {
-  listeners.add(cb);
-  return () => listeners.delete(cb);
+  if (CATALOGS[lang]) language = lang;
 }
 
 function lookup(lang, key) {
@@ -184,28 +176,20 @@ export function sortingName(sorting) {
   return keys ? t(keys[0]) : String(sorting?.name ?? '');
 }
 
-function criteriaText(lang, criteria) {
-  const parts = criteria.map((c) =>
-    `${SORT_FIELD_KEYS[c.field] ? translate(lang, SORT_FIELD_KEYS[c.field], null, (s) => s) : c.field} (${c.direction === 'asc' ? '↑' : '↓'})`);
-  return translate(lang, 'sorting.rules.description', { criteria: parts.join(' → ') }, (s) => s);
-}
-
 // A rule sorting's description generated from its criteria in the app language ("Sorted by …").
 export function ruleSortingDescription(criteria) {
-  return criteriaText(language, criteria);
+  const parts = criteria.map((c) => `${sortFieldLabel(c.field)} (${c.direction === 'asc' ? '↑' : '↓'})`);
+  return t('sorting.rules.description', { criteria: parts.join(' → ') });
 }
 
-// Rule sortings store '' as their description (since the English UI): it is generated from the
-// criteria in the app language when shown. Older ones stored the generated German text, which is
-// recognized and shown the same way. Any other stored description (AI sortings, other texts) is
-// shown as stored.
+// A custom rule sorting's description is always generated from its criteria in the app language:
+// new ones store '', older ones the generated text of their app language, which is not shown.
+// Other sortings (AI snapshots) show their stored description.
 export function sortingDescription(sorting) {
   const keys = sorting?.builtin ? BUILTIN_SORTING_KEYS[sorting.id] : null;
   if (keys) return t(keys[1]);
-  const stored = String(sorting?.description ?? '');
-  if (sorting?.type === 'rules' && Array.isArray(sorting.criteria) && sorting.criteria.length > 0 &&
-      (stored === '' || stored === criteriaText('de', sorting.criteria))) {
+  if (sorting?.type === 'rules' && Array.isArray(sorting.criteria) && sorting.criteria.length > 0) {
     return ruleSortingDescription(sorting.criteria);
   }
-  return stored;
+  return String(sorting?.description ?? '');
 }

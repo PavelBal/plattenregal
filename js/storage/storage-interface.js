@@ -2,7 +2,8 @@ import { migrateCatalog } from '../schema.js';
 import { DEFAULT_GEMINI_MODEL, migrateGeminiModel } from '../services/gemini-service.js';
 
 const CATALOG_KEY = 'plattenregal_catalog_v2';
-const SETTINGS_KEY = 'plattenregal_settings_v1';
+// Also read by js/i18n/boot.js (a classic script, it repeats the value; tests/i18n.test.mjs checks it).
+export const SETTINGS_KEY = 'plattenregal_settings_v1';
 const COVER_CACHE_NAME = 'plattenregal-covers-v1';
 const COVER_VERSION_HEADER = 'X-Cover-Version';
 
