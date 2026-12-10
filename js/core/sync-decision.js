@@ -30,8 +30,9 @@ export function decideSyncAction({
 }) {
   const unknown = (v) => v === null || v === undefined;
   if (!remoteExists) return 'init-push';
-  // Equal updatedAt keeps the plain adopt below (or the pull of an empty local catalog).
-  if (remoteIsOwnUpload === true && sameUpdatedAt !== true) return 'adopt-own-upload';
+  // Drive holds a snapshot this device sent. With equal updatedAt it is the local catalog itself
+  // (a late attempt of an upload that was retried and confirmed): adopt it, never pull it.
+  if (remoteIsOwnUpload === true) return sameUpdatedAt === true ? 'adopt-baseline' : 'adopt-own-upload';
 
   if (!hasBaseline) {
     // First connect, upgrade, or after "Trennen"/account switch: compare the catalogs themselves.
@@ -64,8 +65,10 @@ export function conflictReason({ hasBaseline, localHasItems, remoteHasItems }) {
   return 'remote-changed';
 }
 
-// Pending upload stamps: the updatedAt of every catalog snapshot this device sent to Drive whose
-// upload was not confirmed. Device-local (settings only), newest last.
+// Pending upload stamps: one entry per upload attempt whose answer has not arrived, holding the
+// snapshot's updatedAt. A retry of an unchanged snapshot adds a second entry, because the first
+// attempt may still land on Drive after the retry was confirmed. Device-local (settings only),
+// newest last; a multiset, so equal entries are kept.
 export const MAX_PENDING_PUSH_STAMPS = 5;
 
 const stampList = (list) => (Array.isArray(list) ? list.filter((s) => typeof s === 'string') : []);
@@ -74,14 +77,18 @@ export function isPendingStamp(list, stamp) {
   return stampList(list).includes(stamp);
 }
 
-// Remembers a snapshot right before its upload. Drops the oldest beyond the cap.
+// Remembers one upload attempt right before it starts. Drops the oldest entries beyond the cap.
 export function addPendingStamp(list, stamp) {
-  return [...dropPendingStamp(list, stamp), stamp].slice(-MAX_PENDING_PUSH_STAMPS);
+  return [...stampList(list), stamp].slice(-MAX_PENDING_PUSH_STAMPS);
 }
 
-// Removes one stamp: its upload was confirmed, or the sync saw that snapshot on Drive. Only that
-// stamp goes; older ones stay until the cap or an epoch change, because seeing a newer snapshot
-// says nothing about whether an older timed-out upload is still on its way to Drive.
+// Removes ONE entry of the stamp (the newest): an upload of it was confirmed, or the sync saw that
+// snapshot on Drive. Every other entry stays until the cap or an epoch change, because neither
+// says whether another attempt (an older snapshot, or an earlier attempt of the same one) is still
+// on its way to Drive.
 export function dropPendingStamp(list, stamp) {
-  return stampList(list).filter((s) => s !== stamp);
+  const next = stampList(list);
+  const i = next.lastIndexOf(stamp);
+  if (i !== -1) next.splice(i, 1);
+  return next;
 }

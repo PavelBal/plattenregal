@@ -163,9 +163,15 @@ test('remote is an own unconfirmed upload: adopt it, with or without a baseline,
   }
 });
 
-test('equal updatedAt keeps adopt-baseline even when the remote is an own upload', () => {
+test('an own upload with equal updatedAt adopts the baseline in every case', () => {
   assert.equal(decide({ localDirty: true, remoteChanged: true, sameUpdatedAt: true, remoteIsOwnUpload: true }), 'adopt-baseline');
   assert.equal(decide({ hasBaseline: false, sameUpdatedAt: true, remoteIsOwnUpload: true }), 'adopt-baseline');
+  // A late attempt of the snapshot this device still holds and already synced: adopt, not pull.
+  assert.equal(decide({ localDirty: false, remoteChanged: true, sameUpdatedAt: true, remoteIsOwnUpload: true }), 'adopt-baseline');
+  assert.equal(decide({ hasBaseline: false, localHasItems: false, remoteHasItems: false, sameUpdatedAt: true, remoteIsOwnUpload: true }), 'adopt-baseline');
+  // Without an own upload these stay as before.
+  assert.equal(decide({ localDirty: false, remoteChanged: true, sameUpdatedAt: true, remoteIsOwnUpload: false }), 'pull');
+  assert.equal(decide({ hasBaseline: false, localHasItems: false, sameUpdatedAt: true, remoteIsOwnUpload: false }), 'pull');
 });
 
 test('remoteIsOwnUpload false or unknown leaves the table unchanged', () => {
@@ -191,12 +197,15 @@ test('after adopting the own upload, the re-decision pushes a newer local catalo
   assert.equal(decide({ localDirty: true, remoteChanged: false, localHasItems: false, remoteIsOwnUpload: false }), 'conflict');
 });
 
-test('addPendingStamp(): newest last, no duplicates, at most MAX_PENDING_PUSH_STAMPS', () => {
+test('addPendingStamp(): one entry per upload attempt, newest last, at most MAX_PENDING_PUSH_STAMPS', () => {
   assert.equal(MAX_PENDING_PUSH_STAMPS, 5);
   assert.deepEqual(addPendingStamp([], 'a'), ['a']);
   assert.deepEqual(addPendingStamp(['a', 'b'], 'c'), ['a', 'b', 'c']);
-  assert.deepEqual(addPendingStamp(['a', 'b'], 'a'), ['b', 'a']);
+  // A retry of the same snapshot is another attempt: duplicates are kept.
+  assert.deepEqual(addPendingStamp(['a', 'b'], 'a'), ['a', 'b', 'a']);
+  assert.deepEqual(addPendingStamp(['a', 'a'], 'a'), ['a', 'a', 'a']);
   assert.deepEqual(addPendingStamp(['a', 'b', 'c', 'd', 'e'], 'f'), ['b', 'c', 'd', 'e', 'f']);
+  assert.deepEqual(addPendingStamp(['a', 'a', 'a', 'a', 'a'], 'a'), ['a', 'a', 'a', 'a', 'a']);
   // Not an array (settings from older versions, damaged storage) counts as empty.
   assert.deepEqual(addPendingStamp(undefined, 'a'), ['a']);
   assert.deepEqual(addPendingStamp('x', 'a'), ['a']);
@@ -212,6 +221,10 @@ test('dropPendingStamp(): a confirmed or observed upload removes only its own st
   assert.deepEqual(dropPendingStamp(['a', 'b', 'c'], 'c'), ['a', 'b']);
   assert.deepEqual(dropPendingStamp(['a'], 'z'), ['a']);
   assert.deepEqual(dropPendingStamp(null, 'a'), []);
+  // One entry per call: the newest occurrence goes, earlier attempts of the same snapshot stay.
+  assert.deepEqual(dropPendingStamp(['a', 'b', 'a'], 'a'), ['a', 'b']);
+  assert.deepEqual(dropPendingStamp(['a', 'a'], 'a'), ['a']);
+  assert.deepEqual(dropPendingStamp(dropPendingStamp(['a', 'a'], 'a'), 'a'), []);
   const list = ['a', 'b'];
   dropPendingStamp(list, 'a');
   assert.deepEqual(list, ['a', 'b']);
@@ -241,4 +254,19 @@ test('a stamp seen on Drive leaves older pending stamps listed; a late older one
   // T1 lands late: local clean, Drive changed. Without the stamp this would be a silent pull.
   assert.equal(decide({ localDirty: false, remoteChanged: true, remoteIsOwnUpload: isPendingStamp(list, 'T1') }), 'adopt-own-upload');
   assert.equal(decide({ localDirty: false, remoteChanged: true, remoteIsOwnUpload: false }), 'pull');
+});
+
+// Attempt 1 of T1 times out before it commits; a retry of the unchanged T1 is confirmed. Attempt 1
+// may still land after a newer T2, so one T1 entry must stay listed.
+test('a confirmed retry of the same snapshot keeps the entry of the earlier attempt', () => {
+  let list = addPendingStamp([], 'T1'); // attempt 1, timed out
+  list = addPendingStamp(list, 'T1'); // retry
+  list = dropPendingStamp(list, 'T1'); // retry confirmed
+  assert.deepEqual(list, ['T1']);
+  list = dropPendingStamp(addPendingStamp(list, 'T2'), 'T2'); // T2 pushed and confirmed
+  assert.deepEqual(list, ['T1']);
+  // Attempt 1 lands late over T2: adopted as an own upload, never pulled.
+  assert.equal(decide({ localDirty: false, remoteChanged: true, remoteIsOwnUpload: isPendingStamp(list, 'T1') }), 'adopt-own-upload');
+  // Each adopt removes one entry, so repeated adopts end.
+  assert.deepEqual(dropPendingStamp(list, 'T1'), []);
 });

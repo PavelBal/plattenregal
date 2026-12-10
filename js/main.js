@@ -149,8 +149,8 @@ function bumpSyncEpoch({ abortWrites }) {
   setPendingPushStamps([]);
 }
 
-// Pending upload stamps (settings.pendingPushStamps): the updatedAt of each snapshot sent to
-// Drive whose upload is not confirmed. A sync that finds one of them on Drive adopts it as the
+// Pending upload stamps (settings.pendingPushStamps): one entry per upload attempt whose answer
+// has not arrived, holding the snapshot's updatedAt. A sync that finds one of them on Drive adopts it as the
 // baseline instead of asking or pulling (see decideSyncAction()). A failed write (storage full
 // or blocked) keeps the list in memory and is only logged: it never stops an upload.
 function setPendingPushStamps(list) {
@@ -441,14 +441,16 @@ async function pushToDrive({ silent = false, expectedRemoteModifiedTime, decisio
     // Snapshot: an edit made during the upload keeps the catalog dirty for the next sync.
     const snapshot = JSON.parse(JSON.stringify(state.catalog));
     if (decisionStamp !== undefined && snapshot.updatedAt !== decisionStamp) return 'retry';
-    // Remembered before the upload starts: if its answer is lost (deadline), a later sync that
-    // finds this snapshot on Drive knows it is this device's own. Kept on failure; a stamp of an
-    // upload that never left is harmless.
+    // One entry per attempt, remembered before the upload starts: if its answer is lost
+    // (deadline), a later sync that finds this snapshot on Drive knows it is this device's own.
+    // A retry of the same snapshot adds another entry. Kept on failure; an entry for an upload
+    // that never left is harmless.
     setPendingPushStamps(addPendingStamp(state.settings.pendingPushStamps, snapshot.updatedAt));
     const cached = { ...state.settings, lastRemoteModifiedTime: expectedRemoteModifiedTime };
     const res = await driveAdapter.pushCatalog(snapshot, { cached });
     if (epoch !== syncEpoch) return null;
-    // Only this snapshot is confirmed; an older timed-out upload may still land later.
+    // Only this attempt is confirmed: one entry goes. An older timed-out upload, or an earlier
+    // attempt of this same snapshot, may still land later.
     updateSettings({
       driveFileId: res.fileId,
       driveFolderId: res.folderId,
@@ -573,7 +575,7 @@ function syncWithDrive({ interactive = false } = {}) {
       return;
     }
     // An adopted own upload is not an attempt: the pass after it must still push. Each adopt
-    // removes its stamp, and stamps are only added by the push that ends the loop, so there are
+    // removes one entry, and entries are only added by the push that ends the loop, so there are
     // at most MAX_PENDING_PUSH_STAMPS adopt passes.
     for (let attempt = 0; attempt < MAX_SYNC_ATTEMPTS; ) {
       const outcome = await runSync({ interactive: entry.interactive });
@@ -648,8 +650,8 @@ async function runSync({ interactive }) {
       case 'adopt-own-upload':
         // Drive holds a snapshot this device uploaded without getting the answer. Record it as
         // the baseline and decide again: newer local work is then pushed without a dialog, and
-        // the older snapshot is never pulled over it. Only this stamp goes: an older timed-out
-        // upload may still land later.
+        // the older snapshot is never pulled over it. One entry goes: another attempt may still
+        // land later.
         recordBaseline(remote.modifiedTime, remoteCatalog.updatedAt);
         setPendingPushStamps(dropPendingStamp(state.settings.pendingPushStamps, remoteCatalog.updatedAt));
         return 'adopted';
@@ -657,6 +659,7 @@ async function runSync({ interactive }) {
         // A local edit made during the download: decide again (no false "Synchronisiert").
         if (state.catalog.updatedAt !== localStamp) return 'retry';
         recordBaseline(remote.modifiedTime, localStamp);
+        // Also the late attempt of a snapshot this device still holds: one entry goes.
         setPendingPushStamps(dropPendingStamp(state.settings.pendingPushStamps, localStamp));
       // falls through
       case 'noop':
