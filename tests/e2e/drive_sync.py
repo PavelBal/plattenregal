@@ -2028,6 +2028,8 @@ try:
             cls = conflict_button_classes(pg)
             check(all('btn-primary' not in c and 'btn-secondary' in c for c in cls.values()),
                   f'neither button highlighted ({cls})')
+            focused = pg.evaluate('document.activeElement && document.activeElement.id')
+            check(focused == 'conflict-title', f'focus on the heading, not on a choice ({focused})')
             check(not d.uploaded, 'nothing uploaded before a choice')
             pg.click('#btn-conflict-remote')
             check(wait_cards(pg, 3), f'Drive version applied ({cards(pg)} cards)')
@@ -2041,6 +2043,8 @@ try:
             check(REASON_REMOTE in conflict_text(pg), f'reason: remote changed ({conflict_text(pg)})')
             check(primary_conflict_button(pg) == 'btn-conflict-local', 'upload is the primary button again')
             check('btn-secondary' in conflict_button_classes(pg)['btn-conflict-remote'], 'Drive version secondary')
+            focused = pg.evaluate('document.activeElement && document.activeElement.id')
+            check(focused != 'conflict-title', f'default focus for other reasons ({focused})')
 
         b.close()
 except Exception as exc:

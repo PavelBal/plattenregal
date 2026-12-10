@@ -863,7 +863,14 @@ function openConflictModal(remotePayload, reason, basis) {
     <div><strong>Lokal:</strong> ${formatMediaCount(state.catalog.items.length)} (Stand: ${escapeHtml(localDate)})</div>
     <div><strong>Google Drive:</strong> ${formatMediaCount(remoteCount)} (Stand: ${escapeHtml(remoteDate)})</div>
   `;
-  if (!dialog.open) dialog.showModal();
+  if (dialog.open) return;
+  // Without a highlighted choice, keyboard focus does not pick a side either: the heading takes it.
+  // Otherwise the heading is not focusable, and the dialog focuses its first button as before.
+  const title = document.getElementById('conflict-title');
+  if (preferred === null) title.setAttribute('tabindex', '-1');
+  else title.removeAttribute('tabindex');
+  dialog.showModal();
+  if (preferred === null) title.focus();
 }
 
 // Rule 3: a choice runs under the sync lock, after any running sync, and only on the basis the
