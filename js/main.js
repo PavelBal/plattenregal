@@ -1179,6 +1179,8 @@ document.getElementById('btn-conflict-remote').addEventListener('click', () => {
     if (commitPull(remote, basis, { interactive: true, conflict: true })) {
       setSyncIndicator('ok', 'Synchronisiert');
       notify('Google-Drive-Version übernommen.', 'success');
+      // Drive's photos whose earlier download failed (renders do not retry them).
+      refreshOutdatedCovers();
     }
   });
 });

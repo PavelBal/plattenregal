@@ -401,8 +401,10 @@ def put_cover(pg, item_id, name, version=None):
     }""", [item_id, base64.b64encode(photo(name)).decode('ascii'), version, base])
 
 
-# Reports a fixture photo by its name; other content (e.g. a JPEG from the photo input) as text.
-FIXTURE_NAME_JS = "(text) => { const m = /fixture:([^;]+);/.exec(text); return m ? m[1] : text; }"
+# Reports a fixture photo by its name; other short content as text, other images (e.g. a JPEG
+# from the photo input) as 'image without a fixture name'.
+FIXTURE_NAME_JS = ("(text) => { const m = /fixture:([^;]+);/.exec(text);"
+                   " return m ? m[1] : (text.length < 64 ? text : 'image without a fixture name'); }")
 
 
 def cached_cover(pg, item_id):
@@ -3056,6 +3058,26 @@ try:
             reload(pg)
             check(wait_py(pg, lambda: shown_cover(pg, 'l0') not in (None, 'broken image', 'revoked blob URL')),
                   'after a reload the photo comes from Drive')
+
+        with scenario('138. "Drive-Version übernehmen" retries a Drive photo whose earlier download failed'):
+            local = cover_catalog(U0, [own_photo(0, 'l', 'cov-l0', CV1), item(1, 'l')])
+            d = FakeDrive(remote=local, modified=M0, covers={'cov-l0': photo('drive-v1')})
+            d.cover_status = 503  # the startup download of V1 fails
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: MANUAL, TOKEN_KEY: valid_token(), CATALOG_KEY: local})
+            check(wait_py(pg, lambda: len(d.kinds('cover-download')) == 1), 'V1 failed to download')
+            d.cover_upload_errors.append(503)  # a new local photo (V2) stays pending
+            set_photo_and_save(pg, 'l0')
+            wait_js(pg, "!document.getElementById('media-modal').open")
+            check(wait_py(pg, lambda: shown_cover(pg, 'l0') not in (None, 'broken image', 'drive-v1')), 'V2 shown')
+            d.push_from_other_device(cover_catalog(U1, [own_photo(0, 'l', 'cov-l0', CV1),
+                                                        {**item(1, 'l'), 'notes': 'other'}]), M1)
+            d.cover_status = 200
+            pg.click('#btn-sync-status')
+            check(wait_conflict(pg), 'conflict dialog')
+            pg.click('#btn-conflict-remote')
+            check(wait_toast(pg, 'Google-Drive-Version übernommen.'), f'Drive version taken ({toasts(pg)})')
+            check(wait_shown(pg, 'l0', 'drive-v1'), f"Drive's photo is fetched and shown ({shown_cover(pg, 'l0')})")
+            check(cached_cover(pg, 'l0') == {'text': 'drive-v1', 'version': CV1}, 'and cached')
 
         b.close()
 except Exception as exc:
