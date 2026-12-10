@@ -885,6 +885,20 @@ try:
         def close_settings(pg):
             pg.click('[data-close-modal="settings-modal"]')
 
+        def export_json(pg):
+            open_settings(pg)
+            with pg.expect_download() as info:
+                pg.click('#btn-export-json')
+            with open(info.value.path(), encoding='utf-8') as fh:
+                return fh.read()
+
+        def drive_controls(pg):
+            # Visible empty-state Drive controls (button and hint).
+            return pg.evaluate("[...document.querySelectorAll('.empty-onboarding .js-empty-drive')]"
+                               ".filter((el) => el.offsetParent !== null).length")
+
+        NEXT_STEP = 'Konfig-Code übernommen. Als Nächstes „Mit Google verbinden“, um deine Sammlung zu laden.'
+
         print('26. empty state: texts, button order, "Lokal starten", "Einstellungen", demo; filter-empty unchanged')
         ctx, pg, log = open_page(b, local={SETTINGS_KEY: {'autoSync': False}})
         es = empty_state(pg)
@@ -981,6 +995,11 @@ try:
         check(pg.get_attribute('#setting-client-id', 'placeholder') == PRESET_PLACEHOLDER,
               f'placeholder ({pg.get_attribute("#setting-client-id", "placeholder")})')
         check(pg.text_content('#gdrive-status-detail') == PRESET_STATUS, f'status ({pg.text_content("#gdrive-status-detail")})')
+        import_code({'googleClientId': '', 'geminiApiKey': 'k-30', 'geminiModel': 'gemini-3.6-flash'})
+        check(pg.text_content('#config-code-result') == f'✓ {NEXT_STEP}',
+              f'import names the next step with a preset ({pg.text_content("#config-code-result")})')
+        check(ls(pg, SETTINGS_KEY).get('googleClientId', '') == '' and ls(pg, SETTINGS_KEY).get('geminiApiKey') == 'k-30',
+              'key imported, no Client ID stored')
         close_settings(pg)
         pg.click('#empty-drive-btn')
         wait_label(pg, 'Synchronisiert')
@@ -995,6 +1014,8 @@ try:
         check(pg.input_value('#setting-client-id') == '' and ls(pg, SETTINGS_KEY).get('googleClientId', '') == '',
               'copying the Konfig-Code stores no Client ID')
         check(FAKE_PRESET not in all_local_storage(pg), 'preset still not in localStorage')
+        exported = export_json(pg)
+        check('"items"' in exported and FAKE_PRESET not in exported, 'JSON export without the preset')
         ctx.close()
 
         print('30b. preset and an entered Client ID: the entered one is used')
@@ -1004,6 +1025,12 @@ try:
         check(pg.get_attribute('#setting-client-id', 'placeholder') != PRESET_PLACEHOLDER, 'normal placeholder')
         check(pg.text_content('#gdrive-status-detail') == 'Client-ID gespeichert, aktuell nicht verbunden.',
               f'status ({pg.text_content("#gdrive-status-detail")})')
+        import_code({'googleClientId': '', 'geminiApiKey': 'k-30b', 'geminiModel': 'gemini-3.6-flash'})
+        s30 = ls(pg, SETTINGS_KEY)
+        check(s30.get('googleClientId') == FAKE_ENTERED and s30.get('geminiApiKey') == 'k-30b',
+              f'a Konfig-Code without a Client ID keeps the entered one ({s30.get("googleClientId")})')
+        check(pg.input_value('#setting-client-id') == FAKE_ENTERED, 'field still shows the entered ID')
+        check(pg.text_content('#config-code-result') == f'✓ {NEXT_STEP}', f'next step named ({pg.text_content("#config-code-result")})')
         close_settings(pg)
         pg.click('#empty-drive-btn')
         wait_label(pg, 'Synchronisiert')

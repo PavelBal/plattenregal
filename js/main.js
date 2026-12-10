@@ -1,5 +1,5 @@
 import { createEmptyCatalog, createDemoCatalog } from './schema.js';
-import { LocalStorageAdapter, effectiveGoogleClientId } from './storage/storage-interface.js';
+import { LocalStorageAdapter, effectiveGoogleClientId, googleClientIdSource } from './storage/storage-interface.js';
 import { GoogleDriveAdapter, SyncConflictError } from './storage/google-drive-adapter.js';
 import { applySorting } from './core/sorting-engine.js';
 import {
@@ -1069,7 +1069,7 @@ const settingsModal = setupSettingsModal({
     settings: state.settings,
     driveConnected: driveAdapter.isConnected(),
     driveNeedsReconnect: needsDriveReconnect(),
-    effectiveClientId: effectiveGoogleClientId(state.settings)
+    clientIdSource: googleClientIdSource(state.settings)
   }),
   notify,
   onUpdateSettings: (patch) => {

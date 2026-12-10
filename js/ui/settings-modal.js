@@ -26,6 +26,14 @@ export function configCodePayload(settings) {
   };
 }
 
+// The settings an imported Konfig-Code changes. A code without a Client ID (copied on a device that
+// uses the preset or has none) keeps the Client ID entered here instead of clearing it.
+export function configImportPatch(config) {
+  const patch = { ...config };
+  if (!patch.googleClientId) delete patch.googleClientId;
+  return patch;
+}
+
 export function encodeConfigCode(payload) {
   let binary = '';
   for (const byte of new TextEncoder().encode(JSON.stringify(payload))) binary += String.fromCharCode(byte);
@@ -111,10 +119,11 @@ export function setupSettingsModal({
   const clientIdPlaceholder = clientIdInput.placeholder;
 
   function refreshView() {
-    const { settings, driveConnected, driveNeedsReconnect, effectiveClientId } = getState();
+    // clientIdSource: 'entered' | 'preset' | null (googleClientIdSource()).
+    const { settings, driveConnected, driveNeedsReconnect, clientIdSource } = getState();
     // The field shows only the Client ID entered here; a preset shows as placeholder.
     clientIdInput.value = settings.googleClientId || '';
-    const presetActive = !settings.googleClientId && Boolean(effectiveClientId);
+    const presetActive = clientIdSource === 'preset';
     clientIdInput.placeholder = presetActive ? PRESET_CLIENT_ID_PLACEHOLDER : clientIdPlaceholder;
     autoSyncCheck.checked = Boolean(settings.autoSync);
     geminiKeyInput.value = settings.geminiApiKey || '';
@@ -130,7 +139,7 @@ export function setupSettingsModal({
         ? new Date(settings.lastRemoteModifiedTime).toLocaleString('de-DE')
         : 'noch nicht synchronisiert';
       gdriveDetail.textContent = `Verbunden mit Google Drive. Letzter Stand: ${last}`;
-    } else if (settings.googleClientId) {
+    } else if (clientIdSource === 'entered') {
       gdriveDetail.textContent = 'Client-ID gespeichert, aktuell nicht verbunden.';
     } else if (presetActive) {
       gdriveDetail.textContent = PRESET_CLIENT_ID_STATUS;
@@ -215,15 +224,16 @@ export function setupSettingsModal({
       return;
     }
     try {
-      onUpdateSettings(result.config);
+      onUpdateSettings(configImportPatch(result.config));
     } catch {
       configCodeRes.textContent = `✕ ${CONFIG_SAVE_ERROR}`;
       notify(CONFIG_SAVE_ERROR, 'error');
       return;
     }
     refreshView();
-    const { driveConnected } = getState();
-    const message = result.config.googleClientId && !driveConnected
+    // The next step is the sign-in when a Client ID (entered, imported or preset) is available.
+    const { driveConnected, clientIdSource } = getState();
+    const message = clientIdSource && !driveConnected
       ? 'Konfig-Code übernommen. Als Nächstes „Mit Google verbinden“, um deine Sammlung zu laden.'
       : 'Konfig-Code übernommen.';
     configCodeRes.textContent = `✓ ${message}`;

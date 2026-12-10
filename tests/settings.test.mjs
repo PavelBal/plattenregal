@@ -5,10 +5,11 @@ import {
   LocalStorageAdapter,
   DEFAULT_SETTINGS,
   DEFAULT_GOOGLE_CLIENT_ID,
-  effectiveGoogleClientId
+  effectiveGoogleClientId,
+  googleClientIdSource
 } from '../js/storage/storage-interface.js';
 import { DEFAULT_GEMINI_MODEL } from '../js/services/gemini-service.js';
-import { configCodePayload } from '../js/ui/settings-modal.js';
+import { configCodePayload, configImportPatch, parseConfigCode, encodeConfigCode } from '../js/ui/settings-modal.js';
 
 const SETTINGS_KEY = 'plattenregal_settings_v1';
 
@@ -93,4 +94,28 @@ test('the Konfig-Code payload carries only the entered Client ID, never the pres
   const payload = configCodePayload({ ...DEFAULT_SETTINGS, geminiApiKey: 'k-1', theme: 'light', driveAccountHint: 'user@example.com' });
   assert.deepEqual(payload, { googleClientId: '', geminiApiKey: 'k-1', geminiModel: DEFAULT_GEMINI_MODEL });
   assert.equal(configCodePayload({ ...DEFAULT_SETTINGS, googleClientId: FAKE_ENTERED }).googleClientId, FAKE_ENTERED);
+});
+
+test('googleClientIdSource: entered, preset or none (whitespace counts as none)', () => {
+  assert.equal(googleClientIdSource({ googleClientId: FAKE_ENTERED }, FAKE_PRESET), 'entered');
+  assert.equal(googleClientIdSource({ googleClientId: FAKE_ENTERED }, ''), 'entered');
+  assert.equal(googleClientIdSource({ googleClientId: ' ' }, FAKE_PRESET), 'preset');
+  assert.equal(googleClientIdSource({}, ` ${FAKE_PRESET} `), 'preset');
+  assert.equal(googleClientIdSource({ googleClientId: ' ' }, '  '), null);
+  assert.equal(googleClientIdSource(null, ''), null);
+});
+
+test('a Konfig-Code without a Client ID keeps the Client ID entered on this device', () => {
+  const parsed = parseConfigCode(encodeConfigCode({ googleClientId: '', geminiApiKey: 'k-2', geminiModel: 'gemini-3.6-flash' }));
+  assert.equal(parsed.ok, true);
+  const patch = configImportPatch(parsed.config);
+  assert.ok(!('googleClientId' in patch), `no Client ID in the patch (${JSON.stringify(patch)})`);
+  assert.deepEqual(patch, { geminiApiKey: 'k-2', geminiModel: 'gemini-3.6-flash' });
+  const settings = { ...DEFAULT_SETTINGS, googleClientId: FAKE_ENTERED, ...patch };
+  assert.equal(settings.googleClientId, FAKE_ENTERED);
+});
+
+test('a Konfig-Code with a Client ID replaces the entered one', () => {
+  const patch = configImportPatch({ googleClientId: FAKE_ENTERED, geminiApiKey: '', geminiModel: DEFAULT_GEMINI_MODEL });
+  assert.equal(patch.googleClientId, FAKE_ENTERED);
 });

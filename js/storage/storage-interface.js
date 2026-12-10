@@ -13,10 +13,19 @@ const COVER_CACHE_NAME = 'plattenregal-covers-v1';
 // exports or the Konfig-Code.
 export const DEFAULT_GOOGLE_CLIENT_ID = '';
 
+const trimmed = (value) => (typeof value === 'string' ? value.trim() : '');
+
+// Where the sign-in Client ID comes from: 'entered' (settings), 'preset' or null (none).
+export function googleClientIdSource(settings, preset = DEFAULT_GOOGLE_CLIENT_ID) {
+  if (trimmed(settings?.googleClientId)) return 'entered';
+  return trimmed(preset) ? 'preset' : null;
+}
+
 // The Client ID used for sign-in: the one entered in the settings, otherwise the preset.
 export function effectiveGoogleClientId(settings, preset = DEFAULT_GOOGLE_CLIENT_ID) {
-  const entered = typeof settings?.googleClientId === 'string' ? settings.googleClientId.trim() : '';
-  return entered || (typeof preset === 'string' ? preset.trim() : '');
+  const source = googleClientIdSource(settings, preset);
+  if (source === 'entered') return trimmed(settings.googleClientId);
+  return source === 'preset' ? trimmed(preset) : '';
 }
 
 export const DEFAULT_SETTINGS = {
