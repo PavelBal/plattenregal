@@ -46,6 +46,14 @@ test('t() picks the plural form by count', () => {
   assert.equal(t('count.media', { count: 2 }), '2 Medien');
   assert.equal(t('conflict.localEmptied', { count: 1 }), 'Der Katalog auf diesem Gerät ist leer, auf Google Drive liegt 1 Medium.');
   assert.equal(t('conflict.localEmptied', { count: 3 }), 'Der Katalog auf diesem Gerät ist leer, auf Google Drive liegen 3 Medien.');
+  // Q58: one item is "1 Medium" everywhere a count has a noun.
+  assert.equal(t('header.stats', { count: 1, vinyl: 1, cd: 0 }), '1 Medium (1 Vinyl · 0 CD)');
+  assert.equal(t('header.stats', { count: 0, vinyl: 0, cd: 0 }), '0 Medien (0 Vinyl · 0 CD)');
+  assert.equal(t('import.confirm', { count: 1 }), '1 Medium importieren und den lokalen Katalog ersetzen?');
+  assert.equal(t('import.done', { count: 1 }), '1 Medium importiert.');
+  assert.equal(t('import.done', { count: 2 }), '2 Medien importiert.');
+  assert.equal(t('ai.status.done', { count: 1 }), '1 Gruppe vorgeschlagen.');
+  assert.equal(t('ai.status.done', { count: 3 }), '3 Gruppen vorgeschlagen.');
 });
 
 test('a missing key throws in tests', () => {
