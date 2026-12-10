@@ -3,13 +3,13 @@
 Eine leichtgewichtige, serverlose **Progressive Web App (PWA)** zum Katalogisieren von Schallplatten, CDs und Kassetten auf Smartphone, Tablet und PC.
 
 - **Foto-Erkennung (Auto-Fill):** Cover, Label oder Barcode fotografieren → Gemini liest Interpret, Album, Format, Jahr, Genre und Label automatisch aus.
-- **Cover-Management:** Entweder eigenes komprimiertes Foto nutzen (wird privat in Google Drive unter `/Plattenregal/covers/` gespeichert) oder per Klick ein offizielles Cover (iTunes / Cover Art Archive) übernehmen.
+- **Cover-Management:** Entweder eigenes komprimiertes Foto nutzen (wird privat in Google Drive unter `/Plattenregal/covers/` gespeichert) oder per Klick ein offizielles Cover (iTunes / Cover Art Archive) übernehmen. Ersetzt oder entfernt ein anderes Gerät ein eigenes Foto, übernimmt dieses Gerät das beim nächsten Abgleich; bis das neue Foto geladen ist, bleibt das alte sichtbar.
 - **Gespeicherte Sortierungen & „Mein Regal“:**
   - **Mein Regal:** Bildet deine exakte physische Fächer- und Reihenfolge ab (Drag & Drop am PC, Pfeil-Buttons & Fach-Dropdown mobil).
   - **Regel-Sortierungen:** Eigene Sortierkriterien (Gruppierung + bis zu 3 Sortierstufen) anlegen, speichern und umschalten.
   - **KI-Sortiervorschläge:** Gruppierungen von Gemini vorschlagen lassen, als Sortierung abspeichern oder direkt in „Mein Regal“ übernehmen.
   - Die aktive Sortierung gilt pro Gerät und wird nicht mit Google Drive synchronisiert.
-- **Google-Drive-Datenbank (JSON):** Speichert deine gesamte Datenbank als `catalog.json` (Schema v3) in `/Plattenregal/` auf deinem Google Drive mit Offline-Cache. Ist „Änderungen automatisch mit Google Drive synchronisieren“ an und die Google-Sitzung gültig, gleicht die App beim Start und bei der Rückkehr in die App (höchstens einmal pro Minute) automatisch ab: Änderungen eines anderen Geräts werden übernommen, eigene hochgeladen. Sie fragt nach, wenn beide Seiten geändert wurden, wenn der lokale Katalog geleert wurde, während auf Google Drive noch Medien liegen, und beim ersten Abgleich eines Geräts, wenn sich die Kataloge unterscheiden.
+- **Google-Drive-Datenbank (JSON):** Speichert deine gesamte Datenbank als `catalog.json` (Schema v4) in `/Plattenregal/` auf deinem Google Drive mit Offline-Cache. Ist „Änderungen automatisch mit Google Drive synchronisieren“ an und die Google-Sitzung gültig, gleicht die App beim Start und bei der Rückkehr in die App (höchstens einmal pro Minute) automatisch ab: Änderungen eines anderen Geräts werden übernommen, eigene hochgeladen. Sie fragt nach, wenn beide Seiten geändert wurden, wenn der lokale Katalog geleert wurde, während auf Google Drive noch Medien liegen, und beim ersten Abgleich eines Geräts, wenn sich die Kataloge unterscheiden.
 - **Zero-Build-Architektur:** Reines HTML, CSS und ES Modules – kein Node.js, kein Build-Step, direkt auf GitHub Pages lauffähig.
 
 ---
@@ -114,7 +114,7 @@ plattenregal/
 ├── icons/                          # SVG + 192px & 512px PNG App-Icons
 └── js/
     ├── main.js                     # App-State, Orchestrierung & Sync-Lifecycle
-    ├── schema.js                   # Schema v3, Validierung, Migration v1→v2→v3
+    ├── schema.js                   # Schema v4, Validierung, Migration v1→…→v4
     ├── core/
     │   ├── sorting-engine.js       # Mein Regal, Regel-Sortierungen & KI-Snapshots
     │   └── sync-decision.js        # Drive-Abgleich: Pull, Push oder Konflikt seit dem letzten Sync
