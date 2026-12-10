@@ -21,11 +21,12 @@ export function exportCatalogJson(catalog) {
   triggerDownload(`plattenregal-catalog-${todayStamp()}.json`, json, 'application/json;charset=utf-8');
 }
 
-export function exportActiveViewMarkdown(catalog, groups, sortingName) {
+// The Markdown text of the active view (pure; date: the "Stand" shown).
+export function buildMarkdown(catalog, groups, sortingName, date = new Date()) {
   const lines = [
     `# Plattenregal – Musiksammlung`,
     ``,
-    `- **Stand:** ${new Date().toLocaleDateString('de-DE')}`,
+    `- **Stand:** ${date.toLocaleDateString('de-DE')}`,
     `- **Medien gesamt:** ${catalog.items.length}`,
     `- **Aktive Sortierung:** ${sortingName}`,
     ``
@@ -49,7 +50,11 @@ export function exportActiveViewMarkdown(catalog, groups, sortingName) {
     lines.push('');
   }
 
-  triggerDownload(`plattenregal-${todayStamp()}.md`, lines.join('\n'), 'text/markdown;charset=utf-8');
+  return lines.join('\n');
+}
+
+export function exportActiveViewMarkdown(catalog, groups, sortingName) {
+  triggerDownload(`plattenregal-${todayStamp()}.md`, buildMarkdown(catalog, groups, sortingName), 'text/markdown;charset=utf-8');
 }
 
 export async function readImportedJsonFile(file) {
