@@ -355,21 +355,30 @@ async function readCachedCover(itemId) {
 // only while the catalog still has that photo and the editor is not saving another; otherwise
 // it is dropped. Without a usable Cache API it is shown from memory only. Returns the object URL
 // or null.
+// A download belongs to the sync epoch it started in: after "Trennen", an account switch or
+// "Leeren" it caches and shows nothing, and a new epoch does not reuse it (Rule 1).
 function downloadCurrentCover(item) {
   const version = item.coverUpdatedAt ?? null;
   const key = coverDownloadKey(item);
+  const epoch = syncEpoch;
   const running = coverDownloads.get(item.id);
-  if (running && running.key === key) return running.promise;
+  if (running && running.key === key && running.epoch === epoch) return running.promise;
   const stillWanted = () => {
     const now = currentItem(item.id);
     // Same Drive file: a removal clears it and an upload to a new file changes it.
-    return Boolean(now) && !coverWritesInFlight.has(item.id) &&
+    return epoch === syncEpoch && Boolean(now) && !coverWritesInFlight.has(item.id) &&
       now.coverDriveFileId === item.coverDriveFileId && isCoverCurrent(now, version);
   };
-  const entry = { key };
+  const entry = { key, epoch };
   entry.promise = (async () => {
     try {
       const blob = await driveAdapter.downloadCover(item.coverDriveFileId);
+      // Drive may answer 200 with something that is not an image: never cache or show it.
+      if (!(await isDisplayableImage(blob))) throw new Error('Das Cover von Google Drive ist kein lesbares Bild.');
+      if (epoch !== syncEpoch) {
+        coverDownloadFailures.add(key); // the new epoch's next sync fetches it again
+        return null;
+      }
       coverDownloadFailures.delete(key);
       const result = await localStore.saveCoverBlob(item.id, blob, version, { guard: stillWanted });
       // 'refused': no longer wanted. 'unavailable' (no or failing Cache API): shown from memory only.
@@ -380,6 +389,7 @@ function downloadCurrentCover(item) {
       return url;
     } catch (err) {
       coverDownloadFailures.add(key);
+      if (epoch !== syncEpoch) return null; // abandoned with its epoch: no badge, no log
       if (err.message === 'AUTH_EXPIRED') {
         refreshSyncBadge();
       } else if (err?.code !== 'ABORTED') {
@@ -392,6 +402,27 @@ function downloadCurrentCover(item) {
   })();
   coverDownloads.set(item.id, entry);
   return entry.promise;
+}
+
+// Decodes the blob (createImageBitmap, else an <img>): empty or undecodable answers are rejected.
+async function isDisplayableImage(blob) {
+  if (!(blob instanceof Blob) || blob.size === 0) return false;
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bitmap = await createImageBitmap(blob);
+      bitmap.close?.();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => { URL.revokeObjectURL(url); resolve(true); };
+    img.onerror = () => { URL.revokeObjectURL(url); resolve(false); };
+    img.src = url;
+  });
 }
 
 // Once per sync that reached Drive, after its decision and apply: fetches the current photo of

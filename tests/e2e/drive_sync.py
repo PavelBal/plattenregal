@@ -706,6 +706,17 @@ FAILING_CACHE_PUT = """
 })();
 """
 
+# Holds createImageBitmap() (the decode check of a downloaded photo) while window.__decodeGate is
+# a pending promise: the download has finished, but nothing is cached or shown yet.
+DECODE_GATE = """
+(() => {
+  const real = window.createImageBitmap.bind(window);
+  window.createImageBitmap = (...args) => (window.__decodeGate || Promise.resolve()).then(() => real(...args));
+})();
+"""
+HOLD_DECODES = "() => { window.__decodeGate = new Promise((r) => { window.__openDecodes = r; }); }"
+OPEN_DECODES = "() => { window.__openDecodes(); window.__decodeGate = null; }"
+
 # A browser whose Cache API refuses (e.g. private browsing): caches.open() rejects.
 NO_CACHE_API = """
 (() => {
@@ -2956,6 +2967,56 @@ try:
             up = pushed_item(d, 'l0') or {}
             check((up.get('coverDriveFileId'), up.get('notes')) == (d.cover_ids.get('l0', 'no upload'), 'edited after the upload'), f'with the Drive ID ({up})')
             check(len(d.cover_ok_bodies) == 1, 'the photo is not uploaded again')
+
+        with scenario('135. Drive answers with something that is not an image: the old photo stays, a later sync retries'):
+            local = cover_catalog(U0, [own_photo(0, 'l', 'cov-l0', CV1)])
+            remote = cover_catalog(U1, [own_photo(0, 'l', 'cov-l0', CV2, notes='x')])
+            for label_, body in (('invalid bytes', b'not an image'), ('empty body', b'')):
+                d = FakeDrive(remote=remote, modified=M1, covers={'cov-l0': body})
+                ctx, pg = open_page(b, d, {SETTINGS_KEY: MANUAL, TOKEN_KEY: valid_token(), CATALOG_KEY: local},
+                                    covers={'l0': ('old-jpeg', CV1)})
+                pg.click('#btn-sync-status')
+                check(wait_toast(pg, pull_toast(1)), f'{label_}: pulled ({toasts(pg)})')
+                check(wait_py(pg, lambda: len(d.kinds('cover-download')) == 1), f'{label_}: downloaded')
+                quiet(pg)
+                check(shown_cover(pg, 'l0') == 'old-jpeg', f'{label_}: the old photo stays ({shown_cover(pg, "l0")})')
+                check(cached_cover(pg, 'l0') == {'text': 'old-jpeg', 'version': CV1}, f'{label_}: cache unchanged ({cached_cover(pg, "l0")})')
+            d.covers['cov-l0'] = photo('new-jpeg')
+            pg.click('#btn-sync-status')
+            check(wait_shown(pg, 'l0', 'new-jpeg'), f'the next sync gets the valid photo ({shown_cover(pg, "l0")})')
+            check(cached_cover(pg, 'l0') == {'text': 'new-jpeg', 'version': CV2}, 'and caches it')
+
+        with scenario('136. a download whose epoch ended is not cached, shown or reused'):
+            local = cover_catalog(U0, [own_photo(0, 'l', 'cov-l0', CV1)])
+            remote = cover_catalog(U1, [own_photo(0, 'l', 'cov-l0', CV2, notes='x')])
+            d = FakeDrive(remote=remote, modified=M1, covers={'cov-l0': photo('new-jpeg')})
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: MANUAL, TOKEN_KEY: valid_token(), CATALOG_KEY: local},
+                                covers={'l0': ('old-jpeg', CV1)}, init=DECODE_GATE)
+            pg.evaluate(HOLD_DECODES)
+            pg.click('#btn-sync-status')
+            check(wait_toast(pg, pull_toast(1)), f'pulled ({toasts(pg)})')
+            check(wait_py(pg, lambda: len(d.kinds('cover-download')) == 1), 'downloaded; its decode check waits')
+            pg.click('#btn-open-settings')
+            pg.click('#btn-gdrive-disconnect')  # the request has finished: nothing left to abort
+            pg.click('#btn-gdrive-connect')     # a new epoch syncs and wants the same photo version
+            check(wait_py(pg, lambda: len(d.kinds('cover-download')) == 2), 'the new epoch downloads it again (no reuse)')
+            pg.evaluate(OPEN_DECODES)
+            check(wait_shown(pg, 'l0', 'new-jpeg'), f'the new epoch shows it ({shown_cover(pg, "l0")})')
+            check(cached_cover(pg, 'l0') == {'text': 'new-jpeg', 'version': CV2}, 'and caches it')
+
+            print('136b. "Trennen" while the decode check waits: the old pass caches and shows nothing')
+            d = FakeDrive(remote=remote, modified=M1, covers={'cov-l0': photo('new-jpeg')})
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: MANUAL, TOKEN_KEY: valid_token(), CATALOG_KEY: local},
+                                covers={'l0': ('old-jpeg', CV1)}, init=DECODE_GATE)
+            pg.evaluate(HOLD_DECODES)
+            pg.click('#btn-sync-status')
+            check(wait_py(pg, lambda: len(d.kinds('cover-download')) == 1), 'downloaded; its decode check waits')
+            pg.click('#btn-open-settings')
+            pg.click('#btn-gdrive-disconnect')
+            pg.evaluate(OPEN_DECODES)
+            quiet(pg)
+            check(shown_cover(pg, 'l0') == 'old-jpeg', f'nothing shown from the old epoch ({shown_cover(pg, "l0")})')
+            check(cached_cover(pg, 'l0') == {'text': 'old-jpeg', 'version': CV1}, f'nothing cached ({cached_cover(pg, "l0")})')
 
         b.close()
 except Exception as exc:
