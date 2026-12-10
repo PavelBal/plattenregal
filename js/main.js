@@ -61,7 +61,44 @@ document.documentElement.dataset.theme = state.settings.theme || 'dark';
 driveAdapter.init(state.settings.googleClientId);
 
 // --- Toast Notifications ---
+// Modal dialogs sit in the browser's top layer, above every z-index, so toasts in <body> would be
+// hidden behind an open dialog. The toast container therefore lives in the modal dialog opened
+// last, and in <body> while none is open.
+const openModals = [];
+
+function isModal(dialog) {
+  try {
+    return dialog.matches(':modal');
+  } catch {
+    return true; // no :modal support; the app opens every dialog with showModal()
+  }
+}
+
+function trackModals(records) {
+  for (const { target } of records) {
+    if (!(target instanceof HTMLDialogElement)) continue;
+    const i = openModals.indexOf(target);
+    if (i !== -1) openModals.splice(i, 1);
+    if (target.open && isModal(target)) openModals.push(target);
+  }
+}
+
+function placeToastContainer() {
+  const container = document.getElementById('toast-container');
+  const host = openModals[openModals.length - 1] || document.body;
+  if (container && container.parentElement !== host) host.appendChild(container);
+}
+
+const modalObserver = new MutationObserver((records) => {
+  trackModals(records);
+  placeToastContainer();
+});
+modalObserver.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['open'] });
+
 function notify(message, type = 'info') {
+  // A dialog opened or closed in this task is not reported to the observer yet.
+  trackModals(modalObserver.takeRecords());
+  placeToastContainer();
   const container = document.getElementById('toast-container');
   const el = document.createElement('div');
   el.className = `toast toast-${type}`;

@@ -1,5 +1,74 @@
 import { DEFAULT_GEMINI_MODEL, migrateGeminiModel, testGeminiConnection } from '../services/gemini-service.js';
 
+const CONFIG_CODE_PREFIX = 'PLATTENREGAL_CFG:';
+// Whitespace (including no-break spaces and line breaks) and invisible characters that messengers,
+// notes apps and keyboards insert into long strings. None of them occur in a Konfig-Code.
+const SPACE_OR_INVISIBLE = /[\s\u00AD\u180E\u200B-\u200D\u2060\uFEFF]/g;
+
+export const CONFIG_CODE_ERRORS = {
+  empty: 'Kein Konfig-Code eingefügt.',
+  'no-code': 'Das ist kein Konfig-Code. Er beginnt mit „PLATTENREGAL_CFG:“.',
+  damaged: 'Der Konfig-Code ist unvollständig oder beschädigt. Bitte auf dem anderen Gerät neu kopieren und vollständig einfügen.',
+  'no-data': 'Der Konfig-Code enthält weder Client-ID noch API-Key.'
+};
+const CONFIG_SAVE_ERROR = 'Die Einstellungen ließen sich auf diesem Gerät nicht speichern (Browser-Speicher voll oder gesperrt).';
+
+export function encodeConfigCode(payload) {
+  let binary = '';
+  for (const byte of new TextEncoder().encode(JSON.stringify(payload))) binary += String.fromCharCode(byte);
+  return CONFIG_CODE_PREFIX + btoa(binary);
+}
+
+// Decodes the Base64 run once and returns the first JSON object it starts with. Text stuck to the
+// end of an (unpadded) code decodes to bytes after the object's closing brace, so only the
+// positions of '}' need a parse attempt. A cut-off code has no complete object and yields null.
+function findConfigObject(run) {
+  let base64 = run.replace(/=+$/, '');
+  if (base64.length % 4 === 1) base64 = base64.slice(0, -1); // not decodable as a whole
+  let bytes;
+  try {
+    bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+  } catch {
+    return null;
+  }
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  for (let end = bytes.indexOf(0x7d); end !== -1; end = bytes.indexOf(0x7d, end + 1)) {
+    try {
+      const value = JSON.parse(decoder.decode(bytes.subarray(0, end + 1)));
+      if (value && typeof value === 'object' && !Array.isArray(value)) return value;
+    } catch {
+      // not the end of the object
+    }
+  }
+  return null;
+}
+
+// Reads a Konfig-Code as it arrives from another device: spaces, line breaks and invisible
+// characters anywhere, text before it and text right after it are ignored.
+// Returns { ok: true, config } or { ok: false, reason } with a key of CONFIG_CODE_ERRORS.
+export function parseConfigCode(raw) {
+  const text = String(raw ?? '').replace(SPACE_OR_INVISIBLE, '');
+  if (!text) return { ok: false, reason: 'empty' };
+  const prefix = text.match(/PLATTENREGAL_CFG:/i);
+  let rest;
+  if (prefix) rest = text.slice(prefix.index + prefix[0].length);
+  // Copied without its prefix: every code encodes a JSON object with string keys, {" = eyJ.
+  else if (/^eyJ[A-Za-z0-9+/]*={0,2}$/.test(text)) rest = text;
+  else return { ok: false, reason: 'no-code' };
+  // Text after the code (a word, now without the space before it) can stick to the run.
+  const run = rest.match(/^[A-Za-z0-9+/]*={0,2}/)[0];
+  const parsed = findConfigObject(run);
+  if (!parsed) return { ok: false, reason: 'damaged' };
+  const field = (v) => (typeof v === 'string' ? v.trim() : '');
+  const config = {
+    googleClientId: field(parsed.googleClientId),
+    geminiApiKey: field(parsed.geminiApiKey),
+    geminiModel: migrateGeminiModel(parsed.geminiModel)
+  };
+  if (!config.googleClientId && !config.geminiApiKey) return { ok: false, reason: 'no-data' };
+  return { ok: true, config };
+}
+
 export function setupSettingsModal({
   getState,
   onUpdateSettings,
@@ -21,6 +90,7 @@ export function setupSettingsModal({
   const geminiModelInput = document.getElementById('setting-gemini-model');
   const gdriveDetail = document.getElementById('gdrive-status-detail');
   const geminiTestRes = document.getElementById('gemini-test-result');
+  const configCodeRes = document.getElementById('config-code-result');
 
   const btnConnect = document.getElementById('btn-gdrive-connect');
   const btnSyncNow = document.getElementById('btn-gdrive-sync-now');
@@ -103,36 +173,46 @@ export function setupSettingsModal({
   document.getElementById('btn-copy-config-code').addEventListener('click', async () => {
     saveFormSettings();
     const { settings } = getState();
-    const payload = {
+    const code = encodeConfigCode({
       googleClientId: settings.googleClientId,
       geminiApiKey: settings.geminiApiKey,
       geminiModel: settings.geminiModel
-    };
-    const encoded = btoa(unescape(encodeURIComponent(JSON.stringify(payload))));
+    });
+    configCodeRes.textContent = '';
     try {
-      await navigator.clipboard.writeText(`PLATTENREGAL_CFG:${encoded}`);
-      notify('Konfig-Code in die Zwischenablage kopiert (enthält deinen API-Key – vertraulich behandeln).', 'success');
+      await navigator.clipboard.writeText(code);
+      const message = 'Konfig-Code in die Zwischenablage kopiert (enthält deinen API-Key – vertraulich behandeln).';
+      configCodeRes.textContent = `✓ ${message}`;
+      notify(message, 'success');
     } catch {
-      prompt('Konfig-Code manuell kopieren:', `PLATTENREGAL_CFG:${encoded}`);
+      prompt('Konfig-Code manuell kopieren:', code);
     }
   });
 
   document.getElementById('btn-import-config-code').addEventListener('click', () => {
     const raw = prompt('Konfig-Code vom anderen Gerät einfügen:');
-    if (!raw) return;
-    try {
-      const clean = raw.trim().replace(/^PLATTENREGAL_CFG:/, '');
-      const parsed = JSON.parse(decodeURIComponent(escape(atob(clean))));
-      onUpdateSettings({
-        googleClientId: parsed.googleClientId || '',
-        geminiApiKey: parsed.geminiApiKey || '',
-        geminiModel: migrateGeminiModel(parsed.geminiModel)
-      });
-      refreshView();
-      notify('Geräte-Konfiguration übernommen.', 'success');
-    } catch {
-      notify('Ungültiger Konfig-Code.', 'error');
+    if (raw === null) return; // cancelled
+    const result = parseConfigCode(raw);
+    if (!result.ok) {
+      const message = CONFIG_CODE_ERRORS[result.reason];
+      configCodeRes.textContent = `✕ ${message}`;
+      notify(message, 'error');
+      return;
     }
+    try {
+      onUpdateSettings(result.config);
+    } catch {
+      configCodeRes.textContent = `✕ ${CONFIG_SAVE_ERROR}`;
+      notify(CONFIG_SAVE_ERROR, 'error');
+      return;
+    }
+    refreshView();
+    const { driveConnected } = getState();
+    const message = result.config.googleClientId && !driveConnected
+      ? 'Konfig-Code übernommen. Als Nächstes „Mit Google verbinden“, um deine Sammlung zu laden.'
+      : 'Konfig-Code übernommen.';
+    configCodeRes.textContent = `✓ ${message}`;
+    notify(message, 'success');
   });
 
   document.getElementById('btn-export-json').addEventListener('click', onExportJson);
@@ -159,6 +239,7 @@ export function setupSettingsModal({
 
   function open() {
     geminiTestRes.textContent = '';
+    configCodeRes.textContent = '';
     refreshView();
     dialog.showModal();
   }
