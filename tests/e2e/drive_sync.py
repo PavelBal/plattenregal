@@ -147,6 +147,8 @@ class FakeDrive:
         self.covers = dict(covers or {})
         self.cover_status = 200
         self.cover_bodies = []        # request bodies of own photo uploads
+        self.cover_ok_bodies = []     # ... of those that succeeded
+        self.cover_upload_errors = [] # HTTP statuses for the next photo uploads, one per attempt
 
     def push_from_other_device(self, cat, modified):
         self.remote, self.modified, self.trashed = cat, modified, False
@@ -225,8 +227,16 @@ class FakeDrive:
                 return logged('meta', lambda: reply({'error': {'code': 404}}, 404))
             return logged('meta', lambda: reply({'id': fid, 'name': 'catalog.json', 'modifiedTime': self.modified, 'trashed': self.trashed}))
         if u.path.startswith('/upload/drive/v3/files') and 'modifiedTime' not in qs.get('fields', [''])[0]:
-            self.cover_bodies.append(req.post_data_buffer or b'')
-            return logged('cover', lambda: reply({'id': 'cover-file-1'}))  # own cover photo upload
+            body_bytes = req.post_data_buffer or b''
+            self.cover_bodies.append(body_bytes)
+
+            def answer_cover():  # own cover photo upload; cover_upload_errors fail the next ones
+                if self.cover_upload_errors:
+                    status = self.cover_upload_errors.pop(0)
+                    return reply({'error': {'code': status}}, status)
+                self.cover_ok_bodies.append(body_bytes)
+                reply({'id': 'cover-file-1'})
+            return logged('cover', answer_cover)
         if u.path.startswith('/upload/drive/v3/files'):
             target = u.path.rsplit('/', 1)[1] if req.method == 'PATCH' else None
 
@@ -655,6 +665,42 @@ NO_CACHE_API = """
   };
 })();
 """
+
+
+PUSHED = 'Katalog auf Google Drive gespeichert.'
+
+
+def session_only_photo(b, d, local):
+    """A page without a usable Cache API where l0 gets a new photo whose upload fails (503):
+    the photo exists only in memory. Returns (page, its coverUpdatedAt)."""
+    ctx, pg = open_page(b, d, {SETTINGS_KEY: MANUAL, TOKEN_KEY: valid_token(), CATALOG_KEY: local}, init=NO_CACHE_API)
+    d.cover_upload_errors.append(503)
+    set_photo_and_save(pg, 'l0')
+    check(wait_toast(pg, SESSION_ONLY), f'session-only photo ({toasts(pg)})')
+    return pg, (local_item(pg, 'l0') or {}).get('coverUpdatedAt')
+
+
+def mark_toasts(pg):
+    pg.evaluate("document.querySelectorAll('.toast').forEach((t) => { t.dataset.seen = '1'; })")
+
+
+def new_toasts(pg):
+    """Toasts shown since the last mark_toasts()."""
+    return pg.evaluate("[...document.querySelectorAll('.toast:not([data-seen])')].map((t) => t.textContent)")
+
+
+def pushed_item(d, item_id):
+    return next((i for i in (d.uploaded[-1] if d.uploaded else {}).get('items', []) if i['id'] == item_id), None)
+
+
+def import_catalog(pg, cat):
+    pg.click('#btn-open-settings')
+    pg.set_input_files('#import-json-input', files=[{
+        'name': 'backup.json', 'mimeType': 'application/json', 'buffer': json.dumps(cat).encode('utf-8')}])
+    check(wait_js(pg, f"JSON.parse(localStorage.getItem({json.dumps(CATALOG_KEY)})).items.length === {len(cat['items'])}"),
+          'imported')
+    pg.keyboard.press('Escape')
+    wait_js(pg, "!document.getElementById('settings-modal').open")
 
 
 def tiny_png():
@@ -1931,6 +1977,10 @@ try:
             check(cached_cover(pg, 'l0') == {'text': 'pending-jpeg', 'version': CV1},
                   f'pending photo kept ({cached_cover(pg, "l0")})')
             check(wait_shown(pg, 'l0', 'pending-jpeg'), f'pending photo still shown ({shown_cover(pg, "l0")})')
+            check(wait_py(pg, lambda: len(d.cover_ok_bodies) == 1 and b'pending-jpeg' in d.cover_ok_bodies[0]),
+                  'after the pull the pending photo is uploaded')
+            check(wait_py(pg, lambda: (pushed_item(d, 'l0') or {}).get('coverDriveFileId') == 'cover-file-1'),
+                  'and its Drive ID pushed')
             reload(pg)  # read from the cache again, now against the pulled (stripped) version
             check(wait_shown(pg, 'l0', 'pending-jpeg'), f'shown after a reload ({shown_cover(pg, "l0")})')
             check(cached_cover(pg, 'l0') == {'text': 'pending-jpeg', 'version': CV1}, 'still cached after the reload')
@@ -2258,6 +2308,50 @@ try:
                   f'the new photo was uploaded, not the old cached one ({d.kinds("cover")})')
             up = next(i for i in d.uploaded[-1]['items'] if i['id'] == 'l0')
             check((up.get('coverDriveFileId'), up.get('coverUpdatedAt')) == ('cover-file-1', mine), f'pushed item is on Drive ({up})')
+
+            print('132f. an upload skipped by a Drive error: the warning again, the next sync retries it')
+            local = cover_catalog(U0, [item(0, 'l'), item(1, 'l')])
+            d = FakeDrive(remote=local, modified=M0)
+            pg, mine = session_only_photo(b, d, local)
+            d.cover_upload_errors.append(503)  # the sync's upload fails too
+            mark_toasts(pg)
+            pg.click('#btn-sync-status')
+            check(wait_py(pg, lambda: len(d.uploaded) == 1), 'catalog pushed, photo still pending')
+            check(wait_py(pg, lambda: SESSION_ONLY in new_toasts(pg)), f'the warning again ({new_toasts(pg)})')
+            check(PUSHED not in new_toasts(pg), f'instead of the plain success ({new_toasts(pg)})')
+            check((pushed_item(d, 'l0') or {}).get('coverDriveFileId') is None, 'pushed as pending')
+            mark_toasts(pg)
+            pg.click('#btn-sync-status')  # no local edit
+            check(wait_py(pg, lambda: len(d.uploaded) == 2), f'the next sync pushes again ({len(d.uploaded)})')
+            check(len(d.cover_ok_bodies) == 1 and b'JFIF' in d.cover_ok_bodies[0], 'the photo is uploaded from memory')
+            up = pushed_item(d, 'l0') or {}
+            check((up.get('coverDriveFileId'), up.get('coverUpdatedAt')) == ('cover-file-1', mine), f'with its Drive ID ({up})')
+            check(wait_py(pg, lambda: PUSHED in new_toasts(pg)) and SESSION_ONLY not in new_toasts(pg),
+                  f'plain success now ({new_toasts(pg)})')
+            pg.click('#btn-sync-status')
+            check(wait_toast(pg, UP_TO_DATE), 'then nothing left to do')
+            check(len(d.uploaded) == 2 and len(d.cover_ok_bodies) == 1, 'no further upload')
+
+            print('132g. a cached pending photo skipped by a 404 (covers folder gone): the next sync retries it')
+            local = cover_catalog(U0, [own_photo(0, 'l', None, CV1), item(1, 'l')])
+            d = FakeDrive(remote=local, modified=M0)
+            d.cover_upload_errors.append(404)
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: MANUAL, TOKEN_KEY: valid_token(), CATALOG_KEY: local},
+                                covers={'l0': ('pending-jpeg', CV1)})
+            pg.click('#btn-sync-status')
+            check(wait_py(pg, lambda: len(d.kinds('cover')) == 1), 'the sync tries the pending photo')
+            check(wait_toast(pg, UP_TO_DATE), f'nothing else to do ({toasts(pg)})')
+            check(not d.uploaded, 'no catalog push without a new Drive ID')
+            check(setting(pg, 'driveCoversFolderId') is None, 'the cached covers folder is dropped after the 404')
+            lookups = len([u for k, m, u in d.log if k == 'list' and 'google-apps.folder' in u])
+            mark_toasts(pg)
+            pg.click('#btn-sync-status')
+            check(wait_py(pg, lambda: len(d.uploaded) == 1), 'the next sync uploads and pushes')
+            check(len([u for k, m, u in d.log if k == 'list' and 'google-apps.folder' in u]) > lookups, 'covers folder looked up again')
+            check(setting(pg, 'driveCoversFolderId') == 'covers-1', f'and cached ({setting(pg, "driveCoversFolderId")})')
+            check(len(d.cover_ok_bodies) == 1 and b'pending-jpeg' in d.cover_ok_bodies[0], 'the cached photo is uploaded')
+            check((pushed_item(d, 'l0') or {}).get('coverDriveFileId') == 'cover-file-1', 'pushed with its Drive ID')
+            check(SESSION_ONLY not in toasts(pg), 'no session-only warning for a cached photo')
 
         b.close()
 except Exception as exc:
