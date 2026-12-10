@@ -1,4 +1,5 @@
-import { generateId, normalizeItem } from '../schema.js';
+import { FORMAT_OPTIONS, generateId, normalizeItem } from '../schema.js';
+import { t } from '../i18n/i18n.js';
 import { compressImageFile, searchOfficialCovers } from '../services/cover-service.js';
 import { analyzeCoverImage } from '../services/gemini-service.js';
 import { escapeHtml } from './catalog-view.js';
@@ -34,10 +35,10 @@ export function setupMediaModal({
 
   function renderPreview(src) {
     if (src) {
-      previewBox.innerHTML = `<img src="${escapeHtml(src)}" alt="Cover-Vorschau" />`;
+      previewBox.innerHTML = `<img src="${escapeHtml(src)}" alt="${escapeHtml(t('media.coverPreview'))}" />`;
       btnRemoveCover.hidden = false;
     } else {
-      previewBox.innerHTML = `<div class="cover-placeholder">Kein Cover</div>`;
+      previewBox.innerHTML = `<div class="cover-placeholder">${escapeHtml(t('media.noCover'))}</div>`;
       btnRemoveCover.hidden = true;
     }
   }
@@ -52,7 +53,7 @@ export function setupMediaModal({
     }
 
     shelfSelect.innerHTML =
-      `<option value="">– Nicht im Regal einsortiert –</option>` +
+      `<option value="">${escapeHtml(t('media.notInShelf'))}</option>` +
       catalog.shelf.sections
         .map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)}</option>`)
         .join('');
@@ -78,7 +79,7 @@ export function setupMediaModal({
     btnAiAnalyze.disabled = true;
 
     if (existing) {
-      titleEl.textContent = 'Medium bearbeiten';
+      titleEl.textContent = t('media.titleEdit');
       document.getElementById('field-id').value = existing.id;
       document.getElementById('field-artist').value = existing.artist;
       document.getElementById('field-title').value = existing.title;
@@ -97,7 +98,7 @@ export function setupMediaModal({
       const resolved = await resolveCoverUrl(existing);
       renderPreview(resolved);
     } else {
-      titleEl.textContent = 'Neues Medium hinzufügen';
+      titleEl.textContent = t('media.titleNew');
       document.getElementById('field-id').value = '';
       document.getElementById('field-format').value = 'Vinyl';
       document.getElementById('field-rating').value = '0';
@@ -113,11 +114,11 @@ export function setupMediaModal({
     const file = photoInput.files?.[0];
     if (!file) return;
     try {
-      aiStatus.textContent = 'Bild wird komprimiert…';
+      aiStatus.textContent = t('media.status.compressing');
       const compressed = await compressImageFile(file, 640, 0.8);
       // Without a usable photo nothing changes: the previous cover and intent stay.
       if (!(compressed?.blob instanceof Blob) || compressed.blob.size === 0) {
-        throw new Error('Foto konnte nicht verarbeitet werden. Bitte ein anderes Bild wählen.');
+        throw new Error(t('media.error.photoUnusable'));
       }
       draftCoverState.pendingPhoto = compressed;
       draftCoverState.coverUrl = '';
@@ -125,7 +126,7 @@ export function setupMediaModal({
       draftCoverState.officialChosen = false;
       renderPreview(compressed.dataUrl);
       btnAiAnalyze.disabled = false;
-      aiStatus.textContent = `Foto bereit (${Math.round(compressed.blob.size / 1024)} KB). Jetzt KI-Erkennung starten oder manuell ausfüllen.`;
+      aiStatus.textContent = t('media.status.photoReady', { size: Math.round(compressed.blob.size / 1024) });
     } catch (err) {
       aiStatus.textContent = err.message;
     }
@@ -135,12 +136,12 @@ export function setupMediaModal({
     if (!draftCoverState.pendingPhoto) return;
     const { settings } = getState();
     if (!settings.geminiApiKey) {
-      notify('Bitte zuerst deinen Gemini API-Key in den Einstellungen hinterlegen.', 'error');
+      notify(t('common.needGeminiKey'), 'error');
       return;
     }
 
     btnAiAnalyze.disabled = true;
-    aiStatus.textContent = 'Analysiere Cover mit Gemini…';
+    aiStatus.textContent = t('media.status.analyzing');
     try {
       const info = await analyzeCoverImage({
         apiKey: settings.geminiApiKey,
@@ -151,7 +152,7 @@ export function setupMediaModal({
 
       if (info.artist) document.getElementById('field-artist').value = info.artist;
       if (info.title) document.getElementById('field-title').value = info.title;
-      if (info.format && ['Vinyl', 'CD', 'Kassette', 'Sonstiges'].includes(info.format)) {
+      if (info.format && FORMAT_OPTIONS.includes(info.format)) {
         document.getElementById('field-format').value = info.format;
       }
       if (info.year) document.getElementById('field-year').value = info.year;
@@ -165,8 +166,8 @@ export function setupMediaModal({
         document.getElementById('field-notes').value = info.notes;
       }
 
-      aiStatus.textContent = `Erkannt (Sicherheit: ${info.confidence || 'mittel'}). Du kannst dein Foto behalten oder unten ein offizielles Cover wählen.`;
-      notify('Metadaten per Foto erkannt.', 'success');
+      aiStatus.textContent = t('media.status.recognized', { confidence: info.confidence || t('media.confidenceDefault') });
+      notify(t('media.recognizedToast'), 'success');
     } catch (err) {
       aiStatus.textContent = err.message;
       notify(err.message, 'error');
@@ -179,18 +180,18 @@ export function setupMediaModal({
     const artist = document.getElementById('field-artist').value.trim();
     const title = document.getElementById('field-title').value.trim();
     if (!artist && !title) {
-      notify('Bitte zuerst Interpret oder Albumtitel eingeben.', 'error');
+      notify(t('media.error.searchNeedsText'), 'error');
       return;
     }
 
     btnSearchCover.disabled = true;
     coverResults.hidden = false;
-    coverResults.innerHTML = `<p class="hint-text" style="grid-column:1/-1;">Suche offizielle Cover…</p>`;
+    coverResults.innerHTML = `<p class="hint-text" style="grid-column:1/-1;">${escapeHtml(t('media.status.searchingCovers'))}</p>`;
 
     try {
       const hits = await searchOfficialCovers(artist, title);
       if (!hits.length) {
-        coverResults.innerHTML = `<p class="hint-text" style="grid-column:1/-1;">Keine Cover gefunden.</p>`;
+        coverResults.innerHTML = `<p class="hint-text" style="grid-column:1/-1;">${escapeHtml(t('media.status.noCovers'))}</p>`;
       } else {
         coverResults.innerHTML = hits
           .map(
@@ -217,7 +218,7 @@ export function setupMediaModal({
               document.getElementById('field-genre').value = hit.genre;
             }
             coverResults.hidden = true;
-            aiStatus.textContent = `Offizielles Cover (${hit.source}) übernommen.`;
+            aiStatus.textContent = t('media.status.officialChosen', { source: hit.source });
           });
         });
       }
@@ -238,7 +239,7 @@ export function setupMediaModal({
   btnDelete.addEventListener('click', async () => {
     const id = document.getElementById('field-id').value;
     if (!id) return;
-    if (!confirm('Dieses Medium wirklich aus dem Katalog löschen?')) return;
+    if (!confirm(t('media.confirmDelete'))) return;
     await onDeleteItem(id);
     dialog.close();
   });

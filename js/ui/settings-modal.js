@@ -1,21 +1,18 @@
 import { DEFAULT_GEMINI_MODEL, migrateGeminiModel, testGeminiConnection } from '../services/gemini-service.js';
+import { t, formatDateTime } from '../i18n/i18n.js';
 
 const CONFIG_CODE_PREFIX = 'PLATTENREGAL_CFG:';
 // Whitespace (including no-break spaces and line breaks) and invisible characters that messengers,
 // notes apps and keyboards insert into long strings. None of them occur in a Konfig-Code.
 const SPACE_OR_INVISIBLE = /[\s\u00AD\u180E\u200B-\u200D\u2060\uFEFF]/g;
 
+// The message (string catalog key) for each reason parseConfigCode() reports.
 export const CONFIG_CODE_ERRORS = {
-  empty: 'Kein Konfig-Code eingefügt.',
-  'no-code': 'Das ist kein Konfig-Code. Er beginnt mit „PLATTENREGAL_CFG:“.',
-  damaged: 'Der Konfig-Code ist unvollständig oder beschädigt. Bitte auf dem anderen Gerät neu kopieren und vollständig einfügen.',
-  'no-data': 'Der Konfig-Code enthält weder Client-ID noch API-Key.'
+  empty: 'config.error.empty',
+  'no-code': 'config.error.noCode',
+  damaged: 'config.error.damaged',
+  'no-data': 'config.error.noData'
 };
-const CONFIG_SAVE_ERROR = 'Die Einstellungen ließen sich auf diesem Gerät nicht speichern (Browser-Speicher voll oder gesperrt).';
-
-const PRESET_CLIENT_ID_PLACEHOLDER = 'Voreingestellt – eigene Client-ID optional';
-const PRESET_CLIENT_ID_STATUS = 'Voreingestellte Client-ID aktiv, aktuell nicht verbunden.';
-const NO_CLIENT_ID_STATUS = 'Noch nicht eingerichtet. Anleitung: „?“ neben der Client-ID.';
 
 // What the Konfig-Code carries: only the Client ID entered on this device (never the preset),
 // the Gemini API key and model. No token, account email, Drive IDs or sync baseline.
@@ -125,27 +122,27 @@ export function setupSettingsModal({
     // The field shows only the Client ID entered here; a preset shows as placeholder.
     clientIdInput.value = settings.googleClientId || '';
     const presetActive = clientIdSource === 'preset';
-    clientIdInput.placeholder = presetActive ? PRESET_CLIENT_ID_PLACEHOLDER : clientIdPlaceholder;
+    clientIdInput.placeholder = presetActive ? t('settings.drive.presetPlaceholder') : clientIdPlaceholder;
     autoSyncCheck.checked = Boolean(settings.autoSync);
     geminiKeyInput.value = settings.geminiApiKey || '';
     geminiModelInput.value = settings.geminiModel || DEFAULT_GEMINI_MODEL;
 
-    btnConnect.textContent = driveConnected ? 'Neu anmelden' : 'Mit Google verbinden';
+    btnConnect.textContent = t(driveConnected ? 'settings.drive.reconnect' : 'settings.drive.connect');
     btnSyncNow.hidden = !driveConnected;
     // "Trennen" also in the reconnect state, so a device can be unlinked without signing in again.
     btnDisconnect.hidden = !(driveConnected || driveNeedsReconnect);
 
     if (driveConnected) {
       const last = settings.lastRemoteModifiedTime
-        ? new Date(settings.lastRemoteModifiedTime).toLocaleString('de-DE')
-        : 'noch nicht synchronisiert';
-      gdriveDetail.textContent = `Verbunden mit Google Drive. Letzter Stand: ${last}`;
+        ? formatDateTime(settings.lastRemoteModifiedTime)
+        : t('settings.drive.status.neverSynced');
+      gdriveDetail.textContent = t('settings.drive.status.connected', { last });
     } else if (clientIdSource === 'entered') {
-      gdriveDetail.textContent = 'Client-ID gespeichert, aktuell nicht verbunden.';
+      gdriveDetail.textContent = t('settings.drive.status.entered');
     } else if (presetActive) {
-      gdriveDetail.textContent = PRESET_CLIENT_ID_STATUS;
+      gdriveDetail.textContent = t('settings.drive.status.preset');
     } else {
-      gdriveDetail.textContent = NO_CLIENT_ID_STATUS;
+      gdriveDetail.textContent = t('settings.drive.status.none');
     }
   }
 
@@ -161,7 +158,7 @@ export function setupSettingsModal({
   document.getElementById('btn-save-settings').addEventListener('click', () => {
     saveFormSettings();
     refreshView();
-    notify('Einstellungen lokal gespeichert.', 'success');
+    notify(t('settings.savedToast'), 'success');
   });
 
   btnConnect.addEventListener('click', async () => {
@@ -186,13 +183,13 @@ export function setupSettingsModal({
   document.getElementById('btn-test-gemini').addEventListener('click', async () => {
     saveFormSettings();
     const { settings } = getState();
-    geminiTestRes.textContent = 'Prüfe…';
+    geminiTestRes.textContent = t('settings.gemini.testing');
     try {
       const ok = await testGeminiConnection({
         apiKey: settings.geminiApiKey,
         model: settings.geminiModel
       });
-      geminiTestRes.textContent = ok ? '✓ Verbindung erfolgreich' : 'Unerwartete Antwort';
+      geminiTestRes.textContent = ok ? `✓ ${t('settings.gemini.testOk')}` : t('settings.gemini.testUnexpected');
     } catch (err) {
       geminiTestRes.textContent = `✕ ${err.message}`;
     }
@@ -206,20 +203,20 @@ export function setupSettingsModal({
     configCodeRes.textContent = '';
     try {
       await navigator.clipboard.writeText(code);
-      const message = 'Konfig-Code in die Zwischenablage kopiert (enthält deinen API-Key – vertraulich behandeln).';
+      const message = t('config.copied');
       configCodeRes.textContent = `✓ ${message}`;
       notify(message, 'success');
     } catch {
-      prompt('Konfig-Code manuell kopieren:', code);
+      prompt(t('config.copyManually'), code);
     }
   });
 
   document.getElementById('btn-import-config-code').addEventListener('click', () => {
-    const raw = prompt('Konfig-Code vom anderen Gerät einfügen:');
+    const raw = prompt(t('config.pastePrompt'));
     if (raw === null) return; // cancelled
     const result = parseConfigCode(raw);
     if (!result.ok) {
-      const message = CONFIG_CODE_ERRORS[result.reason];
+      const message = t(CONFIG_CODE_ERRORS[result.reason]);
       configCodeRes.textContent = `✕ ${message}`;
       notify(message, 'error');
       return;
@@ -227,16 +224,15 @@ export function setupSettingsModal({
     try {
       onUpdateSettings(configImportPatch(result.config));
     } catch {
-      configCodeRes.textContent = `✕ ${CONFIG_SAVE_ERROR}`;
-      notify(CONFIG_SAVE_ERROR, 'error');
+      const message = t('config.error.save');
+      configCodeRes.textContent = `✕ ${message}`;
+      notify(message, 'error');
       return;
     }
     refreshView();
     // The next step is the sign-in when a Client ID (entered, imported or preset) is available.
     const { driveConnected, clientIdSource } = getState();
-    const message = clientIdSource && !driveConnected
-      ? 'Konfig-Code übernommen. Als Nächstes „Mit Google verbinden“, um deine Sammlung zu laden.'
-      : 'Konfig-Code übernommen.';
+    const message = t(clientIdSource && !driveConnected ? 'config.importedConnectNext' : 'config.imported');
     configCodeRes.textContent = `✓ ${message}`;
     notify(message, 'success');
   });
@@ -260,7 +256,7 @@ export function setupSettingsModal({
     dialog.close();
   });
   document.getElementById('btn-clear-local').addEventListener('click', () => {
-    if (!confirm('Lokalen Katalog wirklich vollständig leeren? (Deine Google-Drive-Datei bleibt bis zum nächsten Sync unberührt.)')) return;
+    if (!confirm(t('settings.data.confirmClear'))) return;
     onClearLocal();
     dialog.close();
   });
