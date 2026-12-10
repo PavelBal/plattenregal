@@ -8,7 +8,8 @@ import {
   conflictReason,
   addPendingStamp,
   dropPendingStamp,
-  isPendingStamp
+  isPendingStamp,
+  isUnaccountedRemote
 } from './core/sync-decision.js';
 import { exportCatalogJson, exportActiveViewMarkdown, readImportedJsonFile } from './services/export-service.js';
 import { renderSortingsBar, renderGenreFilterOptions, renderCatalog, escapeHtml } from './ui/catalog-view.js';
@@ -582,8 +583,9 @@ function syncWithDrive({ interactive = false } = {}) {
       return;
     }
     // An adopted own upload is not an attempt: the pass after it must still push. Each adopt
-    // removes one entry, and entries are only added by the push that ends the loop, so there are
-    // at most MAX_PENDING_PUSH_STAMPS adopt passes.
+    // removes one entry and records the Drive version as the baseline (so the same version never
+    // counts again), and entries are only added by the push that ends the loop, so there are at
+    // most MAX_PENDING_PUSH_STAMPS adopt passes.
     for (let attempt = 0; attempt < MAX_SYNC_ATTEMPTS; ) {
       const outcome = await runSync({ interactive: entry.interactive });
       if (outcome === 'adopted') continue;
@@ -655,7 +657,8 @@ async function runSync({ interactive }) {
 
     switch (action) {
       case 'adopt-own-upload':
-        // Drive holds a snapshot this device uploaded without getting the answer. Record it as
+        // Drive holds a snapshot this device uploaded without getting the answer, in a version
+        // not accounted for yet (decideSyncAction() checks isUnaccountedRemote()). Record it as
         // the baseline and decide again: newer local work is then pushed without a dialog, and
         // the older snapshot is never pulled over it. One entry goes: another attempt may still
         // land later.
@@ -666,8 +669,11 @@ async function runSync({ interactive }) {
         // A local edit made during the download: decide again (no false "Synchronisiert").
         if (state.catalog.updatedAt !== localStamp) return 'retry';
         recordBaseline(remote.modifiedTime, localStamp);
-        // Also the late attempt of a snapshot this device still holds: one entry goes.
-        setPendingPushStamps(dropPendingStamp(state.settings.pendingPushStamps, localStamp));
+        // Also the late attempt of a snapshot this device still holds: one entry goes, but only
+        // for a Drive version not accounted for yet (never for the baseline's own version).
+        if (isUnaccountedRemote(input)) {
+          setPendingPushStamps(dropPendingStamp(state.settings.pendingPushStamps, localStamp));
+        }
       // falls through
       case 'noop':
         setSyncIndicator('ok', 'Synchronisiert');

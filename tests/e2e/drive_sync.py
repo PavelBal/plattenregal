@@ -1735,6 +1735,61 @@ try:
             check(baseline(pg) == (d.modified, U2), f'baseline adopted ({baseline(pg)})')
             check(setting(pg, 'pendingPushStamps') == [], f'its entry removed ({setting(pg, "pendingPushStamps")})')
 
+        with scenario('113d. re-reading the confirmed retry does not settle the timed-out attempt; it lands later: no pull'):
+            d = FakeDrive(remote=catalog(U0, 1, 'l'), modified=M0, hold={'upload': [1]})
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: BASELINE, TOKEN_KEY: valid_token(), CATALOG_KEY: catalog(U2, 1, 'l')},
+                                settle=False, clock=True)
+            check(wait_py(pg, lambda: len(d.held) == 1), 'attempt A of U2 held')
+            pg.clock.run_for(30100)
+            check(wait_label(pg, 'Offline'), f'badge after the deadline ({label(pg)})')
+            pg.click('#btn-sync-status')  # retry B of the unchanged U2
+            check(wait_py(pg, lambda: len(d.uploaded) == 1), f'retry B uploaded ({len(d.uploaded)})')
+            wait_idle(pg)
+            m_b = d.modified
+            check(baseline(pg) == (m_b, U2), f'retry B confirmed ({baseline(pg)})')
+            check(setting(pg, 'pendingPushStamps') == [U2], f'attempt A still listed ({setting(pg, "pendingPushStamps")})')
+            pg.click('.media-card')
+            wait_js(pg, "document.getElementById('media-modal').open")
+            pg.click('#btn-delete-media')  # confirm() is accepted; its sync downloads B's unchanged U2
+            wait_cards(pg, 0)
+            check(wait_conflict(pg), 'conflict dialog')
+            wait_idle(pg)
+            check(len(d.kinds('download')) >= 1, f'Drive catalog downloaded ({len(d.kinds("download"))})')
+            check(conflict_text(pg) == 'Der Katalog auf diesem Gerät ist leer, auf Google Drive liegt 1 Medium.',
+                  f'reason: emptied ({conflict_text(pg)})')
+            check(baseline(pg) == (m_b, U2), f'baseline unchanged ({baseline(pg)})')
+            check(setting(pg, 'pendingPushStamps') == [U2],
+                  f'the already accounted version does not settle attempt A ({setting(pg, "pendingPushStamps")})')
+            pg.click('#btn-conflict-remote')  # "Drive-Version übernehmen"
+            check(wait_cards(pg, 1), f'Drive version applied ({cards(pg)} cards)')
+            wait_idle(pg)
+            check(local_stamp(pg) == U2 and baseline(pg) == (m_b, U2), f'pulled U2 ({baseline(pg)})')
+            stamp = edit_locally(pg)
+            check(wait_py(pg, lambda: len(d.uploaded) == 2), f'the edit is uploaded ({len(d.uploaded)})')
+            wait_idle(pg)
+            check(baseline(pg) == (d.modified, stamp) and setting(pg, 'pendingPushStamps') == [U2],
+                  f'edit confirmed, attempt A still listed ({setting(pg, "pendingPushStamps")})')
+            d.release()  # attempt A lands late, over the edit
+            check(d.remote.get('updatedAt') == U2 and len(d.uploaded) == 3, 'Drive now holds the older U2')
+            pg.evaluate("""() => {
+              window.__toastLog = [];
+              new MutationObserver((records) => {
+                for (const r of records) for (const n of r.addedNodes) {
+                  if (n.classList?.contains('toast')) window.__toastLog.push(n.textContent);
+                }
+              }).observe(document.body, { subtree: true, childList: true });
+            }""")
+            pg.click('#btn-sync-status')
+            check(wait_py(pg, lambda: len(d.uploaded) == 4), f'the edit uploaded again ({len(d.uploaded)})')
+            wait_idle(pg)
+            log = pg.evaluate('window.__toastLog')
+            check(not any(t.startswith('Katalog von Google Drive aktualisiert') for t in log), f'no pull toast ({log})')
+            check(not conflict_open(pg), 'no conflict dialog')
+            check(local_stamp(pg) == stamp and cards(pg) == 1, f'no pull of the older U2 ({local_stamp(pg)})')
+            check(d.remote.get('updatedAt') == stamp, f'Drive holds the edit ({d.remote.get("updatedAt")})')
+            check(baseline(pg) == (d.modified, stamp), f'baseline recorded ({baseline(pg)})')
+            check(setting(pg, 'pendingPushStamps') == [], f'no pending stamps ({setting(pg, "pendingPushStamps")})')
+
         with scenario('114. pending stamps stay in the settings and are cleared by "Trennen" and "Leeren"'):
             d, pg = lost_upload_answer()
             check('pendingPushStamps' not in json.dumps(d.remote), 'not in catalog.json')

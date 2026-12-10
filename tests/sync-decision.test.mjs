@@ -9,6 +9,7 @@ import {
   addPendingStamp,
   dropPendingStamp,
   isPendingStamp,
+  isUnaccountedRemote,
   MAX_PENDING_PUSH_STAMPS
 } from '../js/core/sync-decision.js';
 
@@ -147,10 +148,12 @@ test('with a baseline, both changed and equal updatedAt: adopt the baseline inst
 });
 
 // --- issue #15: Drive holds one of this device's unconfirmed uploads ---
-test('remote is an own unconfirmed upload: adopt it, with or without a baseline, dirty or clean', () => {
+test('remote is an own unconfirmed upload not yet accounted for: adopt it, with or without a baseline, dirty or clean', () => {
   for (const hasBaseline of [true, false]) {
     for (const localDirty of [true, false]) {
       for (const remoteChanged of [true, false]) {
+        // With a baseline, only a Drive version changed since it is new to this device.
+        if (hasBaseline && !remoteChanged) continue;
         for (const localHasItems of [true, false]) {
           assert.equal(
             decide({ hasBaseline, localDirty, remoteChanged, localHasItems, remoteIsOwnUpload: true }),
@@ -161,6 +164,55 @@ test('remote is an own unconfirmed upload: adopt it, with or without a baseline,
       }
     }
   }
+});
+
+test('isUnaccountedRemote(): a Drive version counts unless it is the one recorded in the baseline', () => {
+  assert.equal(isUnaccountedRemote({ hasBaseline: true, remoteChanged: true }), true);
+  assert.equal(isUnaccountedRemote({ hasBaseline: true, remoteChanged: false }), false);
+  // Without a baseline every observed version counts.
+  assert.equal(isUnaccountedRemote({ hasBaseline: false, remoteChanged: true }), true);
+  assert.equal(isUnaccountedRemote({ hasBaseline: false, remoteChanged: false }), true);
+});
+
+// The baseline already accounts for this Drive version (e.g. a confirmed retry of the stamp): it
+// says nothing about an earlier attempt that may still land, so the ordinary table decides.
+test('remote is an own stamp but Drive unchanged since the baseline: the ordinary table decides', () => {
+  const own = { remoteChanged: false, remoteIsOwnUpload: true };
+  assert.equal(decide({ ...own, localDirty: true, localHasItems: false }), 'conflict');
+  assert.equal(conflictReason({ hasBaseline: true, localHasItems: false, remoteHasItems: true }), 'local-emptied');
+  assert.equal(decide({ ...own, localDirty: true }), 'push');
+  assert.equal(decide({ ...own, localDirty: false }), 'noop');
+  assert.equal(decide({ ...own, localDirty: false, sameUpdatedAt: true }), 'noop');
+  assert.equal(decide({ ...own, localDirty: true, localHasItems: false, remoteHasItems: false }), 'push');
+});
+
+// Review finding on PR #20: attempt A of T1 times out, retry B confirms T1 (baseline M_B/T1). The
+// user empties the catalog; the download of B's unchanged T1 must not settle A's entry.
+test('re-reading an already accounted Drive version does not settle a pending attempt', () => {
+  let list = addPendingStamp([], 'T1'); // attempt A, timed out
+  list = dropPendingStamp(addPendingStamp(list, 'T1'), 'T1'); // retry B confirmed
+  assert.deepEqual(list, ['T1']);
+  // Catalog emptied: Drive still holds B's T1 at the baseline's modifiedTime.
+  const emptied = { localDirty: true, remoteChanged: false, localHasItems: false };
+  assert.equal(isUnaccountedRemote({ hasBaseline: true, ...emptied }), false);
+  assert.equal(decide({ ...emptied, remoteIsOwnUpload: isPendingStamp(list, 'T1') }), 'conflict');
+  // Nothing dropped: "Drive-Version übernehmen" pulls T1, then T2 is pushed and confirmed.
+  list = dropPendingStamp(addPendingStamp(list, 'T2'), 'T2');
+  assert.deepEqual(list, ['T1']);
+  // A lands late over T2: a new Drive version holding an own stamp, adopted and never pulled.
+  assert.equal(decide({ localDirty: false, remoteChanged: true, remoteIsOwnUpload: isPendingStamp(list, 'T1') }), 'adopt-own-upload');
+});
+
+test('duplicate entries are not drained by repeated passes over the same Drive version', () => {
+  let list = ['T1', 'T1'];
+  // First pass: a new Drive version holding T1 is adopted, one entry goes, its modifiedTime
+  // becomes the baseline.
+  assert.equal(decide({ localDirty: true, remoteChanged: true, remoteIsOwnUpload: isPendingStamp(list, 'T1') }), 'adopt-own-upload');
+  list = dropPendingStamp(list, 'T1');
+  // The next pass reads the same version: no longer new, so no adopt and no drop.
+  assert.equal(isUnaccountedRemote({ hasBaseline: true, remoteChanged: false }), false);
+  assert.equal(decide({ localDirty: true, remoteChanged: false, remoteIsOwnUpload: isPendingStamp(list, 'T1') }), 'push');
+  assert.deepEqual(list, ['T1']);
 });
 
 test('an own upload with equal updatedAt adopts the baseline in every case', () => {
