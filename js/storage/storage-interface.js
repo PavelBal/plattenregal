@@ -4,6 +4,7 @@ import { DEFAULT_GEMINI_MODEL, migrateGeminiModel } from '../services/gemini-ser
 const CATALOG_KEY = 'plattenregal_catalog_v2';
 const SETTINGS_KEY = 'plattenregal_settings_v1';
 const COVER_CACHE_NAME = 'plattenregal-covers-v1';
+const COVER_VERSION_HEADER = 'X-Cover-Version';
 
 export const DEFAULT_SETTINGS = {
   googleClientId: '',
@@ -76,32 +77,63 @@ export class LocalStorageAdapter {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
   }
 
-  // Local binary cover storage using Browser Cache API (avoids 5MB localStorage limit)
+  // Local binary cover storage using Browser Cache API (avoids 5MB localStorage limit).
+  // Each entry carries the item's coverUpdatedAt in the X-Cover-Version header (URI-encoded);
+  // entries from before schema v4 have none and read as version null.
   _coverCacheUrl(itemId) {
     return new URL(`./_local_covers/${encodeURIComponent(itemId)}.jpg`, window.location.href).href;
   }
 
-  async saveCoverBlob(itemId, blob) {
+  // guard: optional check, run right before the write with no await in between; false skips it.
+  async saveCoverBlob(itemId, blob, version = null, { guard } = {}) {
     if (!('caches' in window)) return false;
     const cache = await caches.open(COVER_CACHE_NAME);
-    const resp = new Response(blob, {
-      headers: { 'Content-Type': blob.type || 'image/jpeg' }
-    });
-    await cache.put(this._coverCacheUrl(itemId), resp);
+    const headers = { 'Content-Type': blob.type || 'image/jpeg' };
+    if (version) headers[COVER_VERSION_HEADER] = encodeURIComponent(version);
+    if (guard && !guard()) return false;
+    await cache.put(this._coverCacheUrl(itemId), new Response(blob, { headers }));
     return true;
   }
 
+  // Returns { blob, version } or null.
   async getCoverBlob(itemId) {
     if (!('caches' in window)) return null;
     const cache = await caches.open(COVER_CACHE_NAME);
     const resp = await cache.match(this._coverCacheUrl(itemId));
     if (!resp) return null;
-    return await resp.blob();
+    const header = resp.headers.get(COVER_VERSION_HEADER);
+    let version = null;
+    try {
+      version = header ? decodeURIComponent(header) : null;
+    } catch {
+      version = null; // malformed header: treated like a legacy entry
+    }
+    return { blob: await resp.blob(), version };
   }
 
-  async deleteCoverBlob(itemId) {
-    if (!('caches' in window)) return;
+  // guard: as in saveCoverBlob(). Returns true when the delete ran.
+  async deleteCoverBlob(itemId, { guard } = {}) {
+    if (!('caches' in window)) return false;
     const cache = await caches.open(COVER_CACHE_NAME);
+    if (guard && !guard()) return false;
     await cache.delete(this._coverCacheUrl(itemId));
+    return true;
+  }
+
+  // Item IDs of all cached own photos (for the prune after a pull).
+  async listCoverIds() {
+    if (!('caches' in window)) return [];
+    const cache = await caches.open(COVER_CACHE_NAME);
+    const prefix = new URL('./_local_covers/', window.location.href).href;
+    const ids = [];
+    for (const req of await cache.keys()) {
+      if (!req.url.startsWith(prefix) || !req.url.endsWith('.jpg')) continue;
+      try {
+        ids.push(decodeURIComponent(req.url.slice(prefix.length, -'.jpg'.length)));
+      } catch {
+        // not one of ours
+      }
+    }
+    return ids;
   }
 }
