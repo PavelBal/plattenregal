@@ -973,6 +973,8 @@ try:
         check(es is not None and es['title'] == EMPTY_TITLE, 'empty state stays')
         check(es and [x['id'] for x in es['buttons']] == ['empty-add-btn', 'empty-demo-btn'] and es['hint'] is None,
               f'no Drive button or hint while connected ({es and es["buttons"]}, {es and es["hint"]})')
+        focused = pg.evaluate('document.activeElement && document.activeElement.id')
+        check(focused == 'empty-add-btn', f'focus moves from the hidden Drive button to "Lokal starten" ({focused})')
         pg.reload(wait_until='load')
         pg.wait_for_function("document.getElementById('sync-status-label').textContent !== ''")
         pg.wait_for_timeout(200)
