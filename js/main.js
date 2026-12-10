@@ -581,10 +581,6 @@ function updateSettings(patch) {
   driveAdapter.init(effectiveGoogleClientId(state.settings));
 }
 
-function formatMediaCount(n) {
-  return t('count.media', { count: n });
-}
-
 // Offline, DNS or blocked requests: fetch() rejects with a TypeError ("Failed to fetch",
 // "NetworkError when attempting to fetch resource.", "Load failed"). A Drive request that missed
 // its deadline (code TIMEOUT) counts as one too.
@@ -812,7 +808,7 @@ function flushPendingSync() {
 // Final success states of a sync or a conflict choice.
 function reportPulled() {
   setSyncIndicator('ok', 'sync.synced');
-  notify(t('sync.toast.pulled', { items: formatMediaCount(state.catalog.items.length) }), 'success');
+  notify(t('sync.toast.pulled', { items: t('count.media', { count: state.catalog.items.length }) }), 'success');
 }
 
 function reportPushed({ created = false, toast = true } = {}) {
@@ -1142,7 +1138,7 @@ function renderConflictTexts() {
   }
   const side = (labelKey, catalog) =>
     `<div><strong>${escapeHtml(t(labelKey))}</strong> ${escapeHtml(t('conflict.summary', {
-      items: formatMediaCount(catalog.items.length),
+      items: t('count.media', { count: catalog.items.length }),
       date: formatDateTime(catalog.updatedAt)
     }))}</div>`;
   document.getElementById('conflict-summary').innerHTML = `

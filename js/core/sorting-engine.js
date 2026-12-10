@@ -92,10 +92,6 @@ function compareGroupKeys(a, b, groupBy) {
   return collator.compare(a, b);
 }
 
-function mediaCount(n) {
-  return t('count.media', { count: n });
-}
-
 export function applySorting(catalog, sorting, filteredItems) {
   const itemMap = new Map(filteredItems.map((i) => [i.id, i]));
   const active = sorting || catalog.sortings[0];
@@ -118,7 +114,7 @@ export function applySorting(catalog, sorting, filteredItems) {
       groups.push({
         id: sec.id,
         title: sec.name,
-        subtitle: mediaCount(secItems.length),
+        subtitle: t('count.media', { count: secItems.length }),
         isShelfSection: true,
         items: secItems
       });
@@ -202,7 +198,7 @@ export function applySorting(catalog, sorting, filteredItems) {
   return sortedKeys.map((key) => ({
     id: `grp-${key}`,
     title: groupTitle(key, groupBy),
-    subtitle: mediaCount(buckets.get(key).length),
+    subtitle: t('count.media', { count: buckets.get(key).length }),
     items: sortItemsByCriteria(buckets.get(key), criteria)
   }));
 }

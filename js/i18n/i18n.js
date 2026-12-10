@@ -47,9 +47,12 @@ function lookup(lang, key) {
 }
 
 // A value is a string or plural forms { one, other, ... } picked by params.count.
+const pluralRules = new Map(); // language → Intl.PluralRules
+
 function pick(lang, value, params) {
   if (typeof value === 'string') return value;
-  const form = new Intl.PluralRules(lang).select(Number(params?.count));
+  if (!pluralRules.has(lang)) pluralRules.set(lang, new Intl.PluralRules(lang));
+  const form = pluralRules.get(lang).select(Number(params?.count));
   return value[form] ?? value.other;
 }
 
