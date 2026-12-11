@@ -186,7 +186,10 @@ test('migrateCatalog() ignores groupings and sort fields named like object proto
 
 // --- Language (issue #24): loading and migrating never depend on it ---
 
-test('migrateCatalog() and normalizeItem() give the same result in German and English', () => {
+test('migrateCatalog() and normalizeItem() give the same result in German and English', (ctx) => {
+  // A fixed clock: the fallback timestamps (items without addedAt/updatedAt, a catalog without
+  // updatedAt) must not differ between the two calls. Restored when the test ends.
+  ctx.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-01T09:30:00.000Z') });
   const t0 = '2026-11-01T10:00:00.000Z';
   const inputs = [
     V2_CATALOG,
@@ -218,9 +221,9 @@ test('migrateCatalog() and normalizeItem() give the same result in German and En
     setLanguage('en');
     assert.deepEqual(normalizeItem(raw), german);
     assert.deepEqual([german.artist, german.title, german.genre], ['Unbekannter Interpret', 'Unbekanntes Album', 'Sonstiges']);
-    const { updatedAt: _a, ...emptyEn } = migrateCatalog(null);
+    const emptyEn = migrateCatalog(null);
     setLanguage('de');
-    const { updatedAt: _b, ...emptyDe } = migrateCatalog(null);
+    const emptyDe = migrateCatalog(null);
     assert.deepEqual(emptyEn, emptyDe);
     assert.deepEqual(emptyDe.shelf.sections.map((s) => s.name), ['Fach 1 – Vinyl', 'Fach 2 – CDs']);
     assert.deepEqual(createEmptyCatalog().shelf.sections.map((s) => s.name), ['Fach 1 – Vinyl', 'Fach 2 – CDs']);
