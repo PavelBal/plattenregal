@@ -1494,8 +1494,10 @@ function switchLanguage(lang) {
   if (lang === getLanguage()) return;
   setLanguage(lang);
   // A catalog this device never saved nor synced is still the untouched new one: its default
-  // sections follow the language. A saved catalog, or one a sync has uploaded, is never changed.
-  const synced = state.settings.driveFileId || state.settings.lastSyncedLocalUpdatedAt || state.settings.lastRemoteModifiedTime;
+  // sections follow the language. A saved catalog, or one an upload has sent (confirmed, in
+  // flight or with its answer lost: pendingPushStamps), is never changed.
+  const { driveFileId, lastSyncedLocalUpdatedAt, lastRemoteModifiedTime, pendingPushStamps } = state.settings;
+  const synced = driveFileId || lastSyncedLocalUpdatedAt || lastRemoteModifiedTime || pendingPushStamps?.length > 0;
   if (!localStore.hasStoredCatalog() && !synced && state.catalog.items.length === 0) {
     state.catalog.shelf.sections = newEmptyCatalog().shelf.sections;
   }

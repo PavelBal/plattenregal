@@ -223,6 +223,14 @@ class FakeDrive:
         self.folders = folders
         self.fail = None  # None | 'abort' | 500
         self.uploads = 0
+        self.hold_uploads = False  # hold catalog uploads until release()
+        self.held = []  # answers of held uploads
+
+    def release(self, lose_answer=False):
+        """Lands the held uploads on Drive and answers them, or (lose_answer) drops the answer."""
+        held, self.held = self.held, []
+        for answer in held:
+            answer(lose_answer)
 
     def handle(self, route):
         req = route.request
@@ -265,10 +273,18 @@ class FakeDrive:
         if path.startswith('/upload/drive/v3/files'):
             body = req.post_data or ''
             parts = body.split('\r\n')
-            self.catalog = json.loads(parts[parts.index('Content-Type: application/json') + 2])
-            self.modified = M2
-            self.uploads += 1
-            return reply({'id': 'file-1', 'modifiedTime': self.modified})
+
+            def land(lose_answer=False):
+                self.catalog = json.loads(parts[parts.index('Content-Type: application/json') + 2])
+                self.modified = M2
+                self.uploads += 1
+                if lose_answer:
+                    return route.abort()
+                return reply({'id': 'file-1', 'modifiedTime': self.modified})
+
+            if self.hold_uploads:
+                return self.held.append(land)
+            return land()
         return reply({'error': {'code': 400, 'message': 'unexpected'}}, 400)
 
 
@@ -1128,6 +1144,37 @@ def scenario_switch_after_init_push(b):
     r.close()
 
 
+def scenario_switch_during_init_push(b):
+    print('12. a switch while the first upload is in flight (answered or its answer lost) renames nothing')
+    for lose in (False, True):
+        variant = 'answer lost' if lose else 'answered'
+        d = FakeDrive(None, folders=False)
+        d.hold_uploads = True
+        r = Run(b, {SETTINGS_KEY: {'googleClientId': CLIENT_ID, 'autoSync': False}}, d, locale='de-DE')
+        pg = r.pg
+        pg.click('#empty-drive-btn')
+        for _ in range(100):
+            if d.held:
+                break
+            pg.wait_for_timeout(25)
+        check(len(d.held) == 1, f'{variant}: the first upload is held')
+        pg.click('#btn-open-settings')
+        r.requests.clear()
+        switch_language(r, 'en')
+        check(r.requests == [], f'{variant}: the switch sends no request')
+        r.close_dialog('settings-modal')
+        d.hold_uploads = False
+        d.release(lose_answer=lose)
+        pg.wait_for_function("!['Syncing…', 'Checking Drive…'].includes(document.getElementById('sync-status-label').textContent)")
+        pg.click('#btn-sync-status')  # the next sync: adopts or confirms, never uploads again
+        pg.wait_for_function("window.__rec.toasts.some((t) => t.includes('Already up to date'))")
+        sections = ['Fach 1 – Vinyl', 'Fach 2 – CDs']
+        check(shelf_section_names(pg) == sections, f'{variant}: the local sections keep their names')
+        check([s['name'] for s in d.catalog['shelf']['sections']] == sections and d.uploads == 1,
+              f'{variant}: Drive holds the same sections, no second upload ({d.uploads})')
+        r.close()
+
+
 def scenario_phone_width(b):
     print('11. 360 px: header (every badge label) and the shelf editor fit in both languages')
     labels = {'de': ['Lokal', 'Drive aktiv', 'Drive getrennt', 'Neu verbinden', 'Prüfe Drive…', 'Synchronisiere…',
@@ -1209,6 +1256,7 @@ try:
         scenario_dialogs_after_switch(b)
         scenario_help_after_switch(b)
         scenario_switch_after_init_push(b)
+        scenario_switch_during_init_push(b)
         scenario_phone_width(b)
         b.close()
 except Exception as exc:
