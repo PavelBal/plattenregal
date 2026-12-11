@@ -5,24 +5,10 @@ export const SCHEMA_VERSION = 4;
 export const FORMAT_OPTIONS = ['Vinyl', 'CD', 'Kassette', 'Sonstiges'];
 export const CONDITION_OPTIONS = ['', 'M (Mint)', 'NM (Near Mint)', 'VG+ (Very Good+)', 'VG (Very Good)', 'G (Good)'];
 
-export const SORT_FIELD_LABELS = {
-  artist: 'Interpret',
-  title: 'Albumtitel',
-  year: 'Erscheinungsjahr',
-  genre: 'Genre',
-  format: 'Format',
-  addedAt: 'Hinzugefügt am',
-  rating: 'Bewertung'
-};
-
-export const GROUP_BY_LABELS = {
-  none: 'Keine Gruppierung',
-  genre: 'Nach Genre',
-  format: 'Nach Format (Vinyl/CD)',
-  decade: 'Nach Jahrzehnt',
-  artistLetter: 'Nach Anfangsbuchstabe (Interpret)',
-  rating: 'Nach Bewertung'
-};
+// Stored values; their display labels come from the string catalog (sortFieldLabel(),
+// formatLabel() in js/i18n/i18n.js).
+export const SORT_FIELDS = ['artist', 'title', 'year', 'genre', 'format', 'addedAt', 'rating'];
+export const GROUP_BY_OPTIONS = ['none', 'genre', 'format', 'decade', 'artistLetter', 'rating'];
 
 export function generateId(prefix = 'id') {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -31,6 +17,8 @@ export function generateId(prefix = 'id') {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
 }
 
+// Names and descriptions are the stored German canonical values; the app shows builtin sortings
+// in its language (sortingName(), sortingDescription()).
 export function getDefaultSortings() {
   return [
     {
@@ -226,10 +214,10 @@ export function migrateCatalog(raw) {
             type: 'rules',
             builtin: false,
             description: String(s.description || '').trim(),
-            groupBy: GROUP_BY_LABELS[s.groupBy] ? s.groupBy : 'none',
+            groupBy: GROUP_BY_OPTIONS.includes(s.groupBy) ? s.groupBy : 'none',
             criteria: Array.isArray(s.criteria) && s.criteria.length > 0
               ? s.criteria
-                  .filter((c) => c && SORT_FIELD_LABELS[c.field])
+                  .filter((c) => c && SORT_FIELDS.includes(c.field))
                   .slice(0, 3)
                   .map((c) => ({
                     field: c.field,

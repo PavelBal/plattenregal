@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>Plattenregal – CD &amp; Vinyl Katalog</title>
+  <title data-i18n="app.title">Plattenregal – CD &amp; Vinyl Katalog</title>
   <meta name="theme-color" content="#18181b" />
-  <meta name="description" content="Persönlicher Musik-Katalog für CDs und Schallplatten mit Foto-Erkennung, KI-Sortierung und Google-Drive-Sync." />
+  <meta name="description" data-i18n-content="app.description" content="Persönlicher Musik-Katalog für CDs und Schallplatten mit Foto-Erkennung, KI-Sortierung und Google-Drive-Sync." />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <link rel="manifest" href="./manifest.webmanifest" />
@@ -26,14 +26,14 @@
       </div>
 
       <div class="header-actions">
-        <button type="button" id="btn-sync-status" class="sync-pill sync-local" title="Synchronisierungsstatus">
+        <button type="button" id="btn-sync-status" class="sync-pill sync-local" title="Synchronisierungsstatus" data-i18n-title="sync.badgeTitle">
           <span class="sync-dot"></span>
           <span id="sync-status-label">Lokal</span>
         </button>
         <button type="button" id="btn-add-media" class="btn btn-primary">
-          <span aria-hidden="true">+</span> Medium
+          <span aria-hidden="true">+</span> <span data-i18n="header.addMedia">Medium</span>
         </button>
-        <button type="button" id="btn-open-settings" class="btn btn-icon" title="Einstellungen &amp; Google Drive" aria-label="Einstellungen">
+        <button type="button" id="btn-open-settings" class="btn btn-icon" title="Einstellungen &amp; Google Drive" aria-label="Einstellungen" data-i18n-title="header.settingsTitle" data-i18n-aria-label="header.settings">
           ⚙
         </button>
       </div>
@@ -42,37 +42,37 @@
 
   <main class="app-main">
     <!-- Sortings Bar -->
-    <section class="toolbar-section" aria-label="Sortierungen">
+    <section class="toolbar-section" aria-label="Sortierungen" data-i18n-aria-label="toolbar.label">
       <div class="sortings-row">
         <div id="sortings-pills" class="pills-scroll"></div>
         <div class="sortings-actions">
-          <button type="button" id="btn-edit-shelf" class="btn btn-secondary btn-sm">Regal bearbeiten</button>
-          <button type="button" id="btn-manage-sortings" class="btn btn-secondary btn-sm">+ Sortierung</button>
-          <button type="button" id="btn-ai-sort" class="btn btn-accent btn-sm">✦ KI-Sortierung</button>
+          <button type="button" id="btn-edit-shelf" class="btn btn-secondary btn-sm" data-i18n="toolbar.editShelf">Regal bearbeiten</button>
+          <button type="button" id="btn-manage-sortings" class="btn btn-secondary btn-sm" data-i18n="toolbar.addSorting">+ Sortierung</button>
+          <button type="button" id="btn-ai-sort" class="btn btn-accent btn-sm" data-i18n="toolbar.aiSorting">✦ KI-Sortierung</button>
         </div>
       </div>
       <p id="active-sorting-desc" class="sorting-desc"></p>
     </section>
 
     <!-- Search & Filter Bar -->
-    <section class="filter-bar" aria-label="Suche und Filter">
+    <section class="filter-bar" aria-label="Suche und Filter" data-i18n-aria-label="filter.label">
       <div class="search-wrap">
-        <input type="search" id="search-input" class="input" placeholder="Suche nach Interpret, Album, Genre, Label, Notizen…" autocomplete="off" />
+        <input type="search" id="search-input" class="input" placeholder="Suche nach Interpret, Album, Genre, Label, Notizen…" data-i18n-placeholder="filter.searchPlaceholder" autocomplete="off" />
       </div>
       <div class="filter-controls">
         <div class="format-chips" id="format-chips">
-          <button type="button" class="chip active" data-format="all">Alle</button>
-          <button type="button" class="chip" data-format="Vinyl">Vinyl</button>
-          <button type="button" class="chip" data-format="CD">CD</button>
-          <button type="button" class="chip" data-format="Kassette">Kassette</button>
-          <button type="button" class="chip" data-format="Sonstiges">Sonstiges</button>
+          <button type="button" class="chip active" data-format="all" data-i18n="filter.all">Alle</button>
+          <button type="button" class="chip" data-format="Vinyl" data-i18n="format.vinyl">Vinyl</button>
+          <button type="button" class="chip" data-format="CD" data-i18n="format.cd">CD</button>
+          <button type="button" class="chip" data-format="Kassette" data-i18n="format.cassette">Kassette</button>
+          <button type="button" class="chip" data-format="Sonstiges" data-i18n="format.other">Sonstiges</button>
         </div>
-        <select id="genre-filter" class="select select-sm" aria-label="Nach Genre filtern">
+        <select id="genre-filter" class="select select-sm" aria-label="Nach Genre filtern" data-i18n-aria-label="filter.genreLabel">
           <option value="all">Alle Genres</option>
         </select>
-        <div class="view-toggle" role="group" aria-label="Ansicht wechseln">
-          <button type="button" id="btn-view-grid" class="btn btn-sm active" title="Kachelansicht">▦</button>
-          <button type="button" id="btn-view-list" class="btn btn-sm" title="Listenansicht">☰</button>
+        <div class="view-toggle" role="group" aria-label="Ansicht wechseln" data-i18n-aria-label="view.label">
+          <button type="button" id="btn-view-grid" class="btn btn-sm active" title="Kachelansicht" data-i18n-title="view.grid">▦</button>
+          <button type="button" id="btn-view-list" class="btn btn-sm" title="Listenansicht" data-i18n-title="view.list">☰</button>
         </div>
       </div>
     </section>
@@ -86,7 +86,7 @@
     <form id="media-form" method="dialog" class="modal-card">
       <div class="modal-header">
         <h2 id="media-modal-title">Neues Medium hinzufügen</h2>
-        <button type="button" class="btn btn-icon modal-close" data-close-modal="media-modal" aria-label="Schließen">✕</button>
+        <button type="button" class="btn btn-icon modal-close" data-close-modal="media-modal" aria-label="Schließen" data-i18n-aria-label="common.close">✕</button>
       </div>
 
       <div class="modal-body media-modal-grid">
@@ -98,16 +98,16 @@
 
           <div class="cover-buttons">
             <label class="btn btn-secondary btn-block file-btn">
-              📷 Foto aufnehmen / wählen
+              <span data-i18n="media.takePhoto">📷 Foto aufnehmen / wählen</span>
               <input type="file" id="media-photo-input" accept="image/*" capture="environment" hidden />
             </label>
-            <button type="button" id="btn-ai-analyze" class="btn btn-accent btn-block" disabled>
+            <button type="button" id="btn-ai-analyze" class="btn btn-accent btn-block" disabled data-i18n="media.aiAnalyze">
               ✦ Mit KI aus Foto erkennen
             </button>
-            <button type="button" id="btn-search-cover" class="btn btn-secondary btn-block">
+            <button type="button" id="btn-search-cover" class="btn btn-secondary btn-block" data-i18n="media.searchCover">
               🔎 Offizielles Cover suchen
             </button>
-            <button type="button" id="btn-remove-cover" class="btn btn-ghost btn-sm btn-block" hidden>
+            <button type="button" id="btn-remove-cover" class="btn btn-ghost btn-sm btn-block" hidden data-i18n="media.removeCover">
               Cover entfernen
             </button>
           </div>
@@ -121,33 +121,33 @@
 
           <div class="form-row">
             <label class="field">
-              <span>Interpret *</span>
-              <input type="text" id="field-artist" class="input" required placeholder="z. B. Kendrick Lamar" />
+              <span data-i18n="media.artist">Interpret *</span>
+              <input type="text" id="field-artist" class="input" required placeholder="z. B. Kendrick Lamar" data-i18n-placeholder="media.artistPlaceholder" />
             </label>
             <label class="field">
-              <span>Albumtitel *</span>
-              <input type="text" id="field-title" class="input" required placeholder="z. B. To Pimp a Butterfly" />
+              <span data-i18n="media.title">Albumtitel *</span>
+              <input type="text" id="field-title" class="input" required placeholder="z. B. To Pimp a Butterfly" data-i18n-placeholder="media.titlePlaceholder" />
             </label>
           </div>
 
           <div class="form-row form-row-3">
             <label class="field">
-              <span>Format</span>
+              <span data-i18n="media.format">Format</span>
               <select id="field-format" class="select">
-                <option value="Vinyl">Vinyl</option>
-                <option value="CD">CD</option>
-                <option value="Kassette">Kassette</option>
-                <option value="Sonstiges">Sonstiges</option>
+                <option value="Vinyl" data-i18n="format.vinyl">Vinyl</option>
+                <option value="CD" data-i18n="format.cd">CD</option>
+                <option value="Kassette" data-i18n="format.cassette">Kassette</option>
+                <option value="Sonstiges" data-i18n="format.other">Sonstiges</option>
               </select>
             </label>
             <label class="field">
-              <span>Jahr</span>
+              <span data-i18n="media.year">Jahr</span>
               <input type="number" id="field-year" class="input" min="1900" max="2099" placeholder="2015" />
             </label>
             <label class="field">
-              <span>Bewertung</span>
+              <span data-i18n="media.rating">Bewertung</span>
               <select id="field-rating" class="select">
-                <option value="0">Keine</option>
+                <option value="0" data-i18n="media.ratingNone">Keine</option>
                 <option value="5">★★★★★ (5)</option>
                 <option value="4">★★★★☆ (4)</option>
                 <option value="3">★★★☆☆ (3)</option>
@@ -159,31 +159,31 @@
 
           <div class="form-row">
             <label class="field">
-              <span>Hauptgenre</span>
-              <input type="text" id="field-genre" class="input" placeholder="z. B. Hip-Hop, Jazz, Electronic" />
+              <span data-i18n="media.genre">Hauptgenre</span>
+              <input type="text" id="field-genre" class="input" placeholder="z. B. Hip-Hop, Jazz, Electronic" data-i18n-placeholder="media.genrePlaceholder" />
             </label>
             <label class="field">
-              <span>Subgenres (kommagetrennt)</span>
-              <input type="text" id="field-subgenres" class="input" placeholder="z. B. Jazz Rap, Conscious" />
-            </label>
-          </div>
-
-          <div class="form-row">
-            <label class="field">
-              <span>Plattenlabel</span>
-              <input type="text" id="field-label" class="input" placeholder="z. B. Columbia" />
-            </label>
-            <label class="field">
-              <span>Katalognummer</span>
-              <input type="text" id="field-catalog-number" class="input" placeholder="z. B. MOVLP123" />
+              <span data-i18n="media.subgenres">Subgenres (kommagetrennt)</span>
+              <input type="text" id="field-subgenres" class="input" placeholder="z. B. Jazz Rap, Conscious" data-i18n-placeholder="media.subgenresPlaceholder" />
             </label>
           </div>
 
           <div class="form-row">
             <label class="field">
-              <span>Zustand</span>
+              <span data-i18n="media.label">Plattenlabel</span>
+              <input type="text" id="field-label" class="input" placeholder="z. B. Columbia" data-i18n-placeholder="media.labelPlaceholder" />
+            </label>
+            <label class="field">
+              <span data-i18n="media.catalogNumber">Katalognummer</span>
+              <input type="text" id="field-catalog-number" class="input" placeholder="z. B. MOVLP123" data-i18n-placeholder="media.catalogNumberPlaceholder" />
+            </label>
+          </div>
+
+          <div class="form-row">
+            <label class="field">
+              <span data-i18n="media.condition">Zustand</span>
               <select id="field-condition" class="select">
-                <option value="">– Keine Angabe –</option>
+                <option value="" data-i18n="media.conditionNone">– Keine Angabe –</option>
                 <option value="M (Mint)">M (Mint)</option>
                 <option value="NM (Near Mint)">NM (Near Mint)</option>
                 <option value="VG+ (Very Good+)">VG+ (Very Good+)</option>
@@ -192,28 +192,28 @@
               </select>
             </label>
             <label class="field">
-              <span>Regalfach („Mein Regal“)</span>
+              <span data-i18n="media.shelfSection">Regalfach („Mein Regal“)</span>
               <select id="field-shelf-section" class="select"></select>
             </label>
           </div>
 
           <label class="field">
-            <span>Tags (kommagetrennt)</span>
-            <input type="text" id="field-tags" class="input" placeholder="z. B. Favorit, Abend, 180g" />
+            <span data-i18n="media.tags">Tags (kommagetrennt)</span>
+            <input type="text" id="field-tags" class="input" placeholder="z. B. Favorit, Abend, 180g" data-i18n-placeholder="media.tagsPlaceholder" />
           </label>
 
           <label class="field">
-            <span>Notizen</span>
-            <textarea id="field-notes" class="textarea" rows="3" placeholder="Pressung, Besonderheiten, Erinnerungen…"></textarea>
+            <span data-i18n="media.notes">Notizen</span>
+            <textarea id="field-notes" class="textarea" rows="3" placeholder="Pressung, Besonderheiten, Erinnerungen…" data-i18n-placeholder="media.notesPlaceholder"></textarea>
           </label>
         </div>
       </div>
 
       <div class="modal-footer">
-        <button type="button" id="btn-delete-media" class="btn btn-danger" hidden>Löschen</button>
+        <button type="button" id="btn-delete-media" class="btn btn-danger" hidden data-i18n="media.delete">Löschen</button>
         <div class="spacer"></div>
-        <button type="button" class="btn btn-ghost" data-close-modal="media-modal">Abbrechen</button>
-        <button type="submit" id="btn-save-media" class="btn btn-primary">Speichern</button>
+        <button type="button" class="btn btn-ghost" data-close-modal="media-modal" data-i18n="common.cancel">Abbrechen</button>
+        <button type="submit" id="btn-save-media" class="btn btn-primary" data-i18n="common.save">Speichern</button>
       </div>
     </form>
   </dialog>
@@ -222,30 +222,30 @@
   <dialog id="shelf-modal" class="modal modal-lg">
     <div class="modal-card">
       <div class="modal-header">
-        <h2>Mein Regal bearbeiten</h2>
-        <button type="button" class="btn btn-icon modal-close" data-close-modal="shelf-modal" aria-label="Schließen">✕</button>
+        <h2 data-i18n="shelf.title">Mein Regal bearbeiten</h2>
+        <button type="button" class="btn btn-icon modal-close" data-close-modal="shelf-modal" aria-label="Schließen" data-i18n-aria-label="common.close">✕</button>
       </div>
 
       <div class="modal-body">
         <div class="shelf-toolbar">
           <div class="shelf-add-section">
-            <input type="text" id="new-section-name" class="input" placeholder="Neues Fach (z. B. Fach 3 – Jazz &amp; Soul)" />
-            <button type="button" id="btn-add-section" class="btn btn-secondary">+ Fach anlegen</button>
+            <input type="text" id="new-section-name" class="input" placeholder="Neues Fach (z. B. Fach 3 – Jazz &amp; Soul)" data-i18n-placeholder="shelf.newSectionPlaceholder" />
+            <button type="button" id="btn-add-section" class="btn btn-secondary" data-i18n="shelf.addSection">+ Fach anlegen</button>
           </div>
 
           <div class="shelf-adopt-box">
-            <select id="adopt-sorting-select" class="select select-sm" aria-label="Sortierung ins Regal übernehmen"></select>
-            <button type="button" id="btn-adopt-sorting" class="btn btn-secondary btn-sm">Ins Regal übernehmen</button>
+            <select id="adopt-sorting-select" class="select select-sm" aria-label="Sortierung ins Regal übernehmen" data-i18n-aria-label="shelf.adoptLabel"></select>
+            <button type="button" id="btn-adopt-sorting" class="btn btn-secondary btn-sm" data-i18n="shelf.adopt">Ins Regal übernehmen</button>
           </div>
         </div>
 
-        <p class="hint-text">Ziehe Medien per Drag &amp; Drop an die gewünschte Position oder nutze auf Smartphone/Tablet die Pfeile und das Fach-Menü.</p>
+        <p class="hint-text" data-i18n="shelf.hint">Ziehe Medien per Drag &amp; Drop an die gewünschte Position oder nutze auf Smartphone/Tablet die Pfeile und das Fach-Menü.</p>
 
         <div id="shelf-editor-sections" class="shelf-editor-list"></div>
       </div>
 
       <div class="modal-footer">
-        <button type="button" class="btn btn-primary" data-close-modal="shelf-modal">Fertig</button>
+        <button type="button" class="btn btn-primary" data-close-modal="shelf-modal" data-i18n="shelf.done">Fertig</button>
       </div>
     </div>
   </dialog>
@@ -254,8 +254,8 @@
   <dialog id="sort-modal" class="modal modal-md">
     <div class="modal-card">
       <div class="modal-header">
-        <h2>Sortierungen verwalten</h2>
-        <button type="button" class="btn btn-icon modal-close" data-close-modal="sort-modal" aria-label="Schließen">✕</button>
+        <h2 data-i18n="sortManager.title">Sortierungen verwalten</h2>
+        <button type="button" class="btn btn-icon modal-close" data-close-modal="sort-modal" aria-label="Schließen" data-i18n-aria-label="common.close">✕</button>
       </div>
 
       <div class="modal-body">
@@ -265,69 +265,69 @@
 
           <div class="form-row">
             <label class="field">
-              <span>Name *</span>
-              <input type="text" id="sort-name" class="input" required placeholder="z. B. Chronologisch nach Format" />
+              <span data-i18n="sortManager.name">Name *</span>
+              <input type="text" id="sort-name" class="input" required placeholder="z. B. Chronologisch nach Format" data-i18n-placeholder="sortManager.namePlaceholder" />
             </label>
             <label class="field">
-              <span>Gruppierung</span>
+              <span data-i18n="sortManager.groupBy">Gruppierung</span>
               <select id="sort-group-by" class="select">
-                <option value="none">Keine Gruppierung</option>
-                <option value="genre">Nach Genre</option>
-                <option value="format">Nach Format (Vinyl/CD)</option>
-                <option value="decade">Nach Jahrzehnt</option>
-                <option value="artistLetter">Nach Anfangsbuchstabe</option>
-                <option value="rating">Nach Bewertung</option>
+                <option value="none" data-i18n="groupBy.none">Keine Gruppierung</option>
+                <option value="genre" data-i18n="groupBy.genre">Nach Genre</option>
+                <option value="format" data-i18n="groupBy.format">Nach Format (Vinyl/CD)</option>
+                <option value="decade" data-i18n="groupBy.decade">Nach Jahrzehnt</option>
+                <option value="artistLetter" data-i18n="groupBy.artistLetter">Nach Anfangsbuchstabe</option>
+                <option value="rating" data-i18n="groupBy.rating">Nach Bewertung</option>
               </select>
             </label>
           </div>
 
           <div class="criteria-grid">
             <label class="field">
-              <span>1. Sortieren nach</span>
+              <span data-i18n="sortManager.criterion1">1. Sortieren nach</span>
               <div class="inline-pair">
                 <select id="sort-c1-field" class="select"></select>
                 <select id="sort-c1-dir" class="select select-dir">
-                  <option value="asc">Aufsteigend (A–Z / Alt→Neu)</option>
-                  <option value="desc">Absteigend (Z–A / Neu→Alt)</option>
+                  <option value="asc" data-i18n="sortManager.ascLong">Aufsteigend (A–Z / Alt→Neu)</option>
+                  <option value="desc" data-i18n="sortManager.descLong">Absteigend (Z–A / Neu→Alt)</option>
                 </select>
               </div>
             </label>
 
             <label class="field">
-              <span>2. Dann nach (optional)</span>
+              <span data-i18n="sortManager.criterion2">2. Dann nach (optional)</span>
               <div class="inline-pair">
                 <select id="sort-c2-field" class="select"></select>
                 <select id="sort-c2-dir" class="select select-dir">
-                  <option value="asc">Aufsteigend</option>
-                  <option value="desc">Absteigend</option>
+                  <option value="asc" data-i18n="sortManager.asc">Aufsteigend</option>
+                  <option value="desc" data-i18n="sortManager.desc">Absteigend</option>
                 </select>
               </div>
             </label>
 
             <label class="field">
-              <span>3. Dann nach (optional)</span>
+              <span data-i18n="sortManager.criterion3">3. Dann nach (optional)</span>
               <div class="inline-pair">
                 <select id="sort-c3-field" class="select"></select>
                 <select id="sort-c3-dir" class="select select-dir">
-                  <option value="asc">Aufsteigend</option>
-                  <option value="desc">Absteigend</option>
+                  <option value="asc" data-i18n="sortManager.asc">Aufsteigend</option>
+                  <option value="desc" data-i18n="sortManager.desc">Absteigend</option>
                 </select>
               </div>
             </label>
           </div>
 
           <div class="form-actions-inline">
-            <button type="submit" class="btn btn-primary btn-sm">Sortierung speichern</button>
-            <button type="button" id="btn-sort-reset" class="btn btn-ghost btn-sm" hidden>Bearbeitung abbrechen</button>
+            <button type="submit" class="btn btn-primary btn-sm" data-i18n="sortManager.save">Sortierung speichern</button>
+            <button type="button" id="btn-sort-reset" class="btn btn-ghost btn-sm" hidden data-i18n="sortManager.cancelEdit">Bearbeitung abbrechen</button>
           </div>
         </form>
 
-        <h3 class="section-subhead">Gespeicherte eigene &amp; KI-Sortierungen</h3>
+        <h3 class="section-subhead" data-i18n="sortManager.savedHeading">Gespeicherte eigene &amp; KI-Sortierungen</h3>
         <div id="saved-sortings-list" class="saved-sortings-list"></div>
       </div>
 
       <div class="modal-footer">
-        <button type="button" class="btn btn-ghost" data-close-modal="sort-modal">Schließen</button>
+        <button type="button" class="btn btn-ghost" data-close-modal="sort-modal" data-i18n="common.close">Schließen</button>
       </div>
     </div>
   </dialog>
@@ -336,48 +336,48 @@
   <dialog id="ai-sort-modal" class="modal modal-md">
     <div class="modal-card">
       <div class="modal-header">
-        <h2>✦ KI-Sortiervorschlag</h2>
-        <button type="button" class="btn btn-icon modal-close" data-close-modal="ai-sort-modal" aria-label="Schließen">✕</button>
+        <h2 data-i18n="ai.title">✦ KI-Sortiervorschlag</h2>
+        <button type="button" class="btn btn-icon modal-close" data-close-modal="ai-sort-modal" aria-label="Schließen" data-i18n-aria-label="common.close">✕</button>
       </div>
 
       <div class="modal-body">
-        <p class="hint-text">Lass Gemini eine neue Gruppierung für deine Sammlung vorschlagen. Du kannst den Vorschlag als eigene Sortierung abspeichern oder direkt in „Mein Regal“ übernehmen.</p>
+        <p class="hint-text" data-i18n="ai.intro">Lass Gemini eine neue Gruppierung für deine Sammlung vorschlagen. Du kannst den Vorschlag als eigene Sortierung abspeichern oder direkt in „Mein Regal“ übernehmen.</p>
 
         <div class="preset-chips" id="ai-presets">
-          <button type="button" class="chip" data-prompt="Gruppiere nach Stimmung und Tageszeit (z. B. Fokus, entspannter Abend, Energie)">Stimmung &amp; Tageszeit</button>
-          <button type="button" class="chip" data-prompt="Strukturiere die Sammlung für 4 physische Regalfächer nach klanglicher Verwandtschaft">4 Regalfächer (Klangwelt)</button>
-          <button type="button" class="chip" data-prompt="Trenne Vinyl und CDs und gruppiere innerhalb sinnvoll nach Stilrichtungen und Epochen">Vinyl/CD + Epochen</button>
-          <button type="button" class="chip" data-prompt="Erstelle eine musikgeschichtliche Reise von ältesten Einflüssen zu modernen Sounds">Musikgeschichte</button>
+          <button type="button" class="chip" data-prompt="Gruppiere nach Stimmung und Tageszeit (z. B. Fokus, entspannter Abend, Energie)" data-i18n-data-prompt="ai.preset.moodPrompt" data-i18n="ai.preset.mood">Stimmung &amp; Tageszeit</button>
+          <button type="button" class="chip" data-prompt="Strukturiere die Sammlung für 4 physische Regalfächer nach klanglicher Verwandtschaft" data-i18n-data-prompt="ai.preset.shelvesPrompt" data-i18n="ai.preset.shelves">4 Regalfächer (Klangwelt)</button>
+          <button type="button" class="chip" data-prompt="Trenne Vinyl und CDs und gruppiere innerhalb sinnvoll nach Stilrichtungen und Epochen" data-i18n-data-prompt="ai.preset.vinylCdPrompt" data-i18n="ai.preset.vinylCd">Vinyl/CD + Epochen</button>
+          <button type="button" class="chip" data-prompt="Erstelle eine musikgeschichtliche Reise von ältesten Einflüssen zu modernen Sounds" data-i18n-data-prompt="ai.preset.historyPrompt" data-i18n="ai.preset.history">Musikgeschichte</button>
         </div>
 
         <label class="field">
-          <span>Dein Sortierwunsch</span>
-          <textarea id="ai-sort-prompt" class="textarea" rows="3" placeholder="z. B. Sortiere für 3 Regalfächer nach Stimmung…"></textarea>
+          <span data-i18n="ai.goal">Dein Sortierwunsch</span>
+          <textarea id="ai-sort-prompt" class="textarea" rows="3" placeholder="z. B. Sortiere für 3 Regalfächer nach Stimmung…" data-i18n-placeholder="ai.goalPlaceholder"></textarea>
         </label>
 
         <div class="form-actions-inline">
-          <button type="button" id="btn-run-ai-sort" class="btn btn-accent">✦ Vorschlag generieren</button>
+          <button type="button" id="btn-run-ai-sort" class="btn btn-accent" data-i18n="ai.run">✦ Vorschlag generieren</button>
           <span id="ai-sort-status" class="hint-text"></span>
         </div>
 
         <div id="ai-sort-preview" class="ai-preview" hidden>
           <div class="ai-preview-header">
             <label class="field">
-              <span>Name zum Speichern</span>
+              <span data-i18n="ai.resultName">Name zum Speichern</span>
               <input type="text" id="ai-result-name" class="input" />
             </label>
             <p id="ai-result-desc" class="hint-text"></p>
           </div>
           <div id="ai-result-groups" class="ai-groups-list"></div>
           <div class="form-actions-inline">
-            <button type="button" id="btn-save-ai-sort" class="btn btn-primary">Als Sortierung speichern</button>
-            <button type="button" id="btn-apply-ai-to-shelf" class="btn btn-secondary">Direkt in „Mein Regal“ übernehmen</button>
+            <button type="button" id="btn-save-ai-sort" class="btn btn-primary" data-i18n="ai.save">Als Sortierung speichern</button>
+            <button type="button" id="btn-apply-ai-to-shelf" class="btn btn-secondary" data-i18n="ai.applyToShelf">Direkt in „Mein Regal“ übernehmen</button>
           </div>
         </div>
       </div>
 
       <div class="modal-footer">
-        <button type="button" class="btn btn-ghost" data-close-modal="ai-sort-modal">Schließen</button>
+        <button type="button" class="btn btn-ghost" data-close-modal="ai-sort-modal" data-i18n="common.close">Schließen</button>
       </div>
     </div>
   </dialog>
@@ -386,52 +386,52 @@
   <dialog id="settings-modal" class="modal modal-md">
     <div class="modal-card">
       <div class="modal-header">
-        <h2>Einstellungen &amp; Datenbank</h2>
-        <button type="button" class="btn btn-icon modal-close" data-close-modal="settings-modal" aria-label="Schließen">✕</button>
+        <h2 data-i18n="settings.title">Einstellungen &amp; Datenbank</h2>
+        <button type="button" class="btn btn-icon modal-close" data-close-modal="settings-modal" aria-label="Schließen" data-i18n-aria-label="common.close">✕</button>
       </div>
 
       <div class="modal-body settings-stack">
         <!-- Google Drive -->
         <section class="card-inset">
-          <h3>Google Drive Synchronisation</h3>
-          <p class="hint-text">Legt im eigenen Drive-Ordner <code>/Plattenregal/catalog.json</code> (plus <code>/covers/</code> für Eigenfotos) an. Die App sieht ausschließlich ihre eigenen Dateien (Scope <code>drive.file</code>).</p>
+          <h3 data-i18n="settings.drive.heading">Google Drive Synchronisation</h3>
+          <p class="hint-text" data-i18n-html="settings.drive.intro.html">Legt im eigenen Drive-Ordner <code>/Plattenregal/catalog.json</code> (plus <code>/covers/</code> für Eigenfotos) an. Die App sieht ausschließlich ihre eigenen Dateien (Scope <code>drive.file</code>).</p>
 
           <div class="field">
             <div class="field-head">
-              <label for="setting-client-id">Google OAuth Client-ID (Webanwendung)</label>
-              <button type="button" id="btn-help-client-id" class="btn btn-icon btn-help" aria-label="Hilfe: Google Client-ID einrichten" aria-haspopup="dialog">?</button>
+              <label for="setting-client-id" data-i18n="settings.drive.clientId">Google OAuth Client-ID (Webanwendung)</label>
+              <button type="button" id="btn-help-client-id" class="btn btn-icon btn-help" aria-label="Hilfe: Google Client-ID einrichten" data-i18n-aria-label="settings.drive.help" aria-haspopup="dialog">?</button>
             </div>
             <input type="text" id="setting-client-id" class="input" placeholder="123456789-xxxx.apps.googleusercontent.com" />
           </div>
 
           <label class="checkbox-row">
             <input type="checkbox" id="setting-auto-sync" />
-            <span>Änderungen automatisch mit Google Drive synchronisieren</span>
+            <span data-i18n="settings.drive.autoSync">Änderungen automatisch mit Google Drive synchronisieren</span>
           </label>
 
           <div class="form-actions-inline">
             <button type="button" id="btn-gdrive-connect" class="btn btn-primary btn-sm">Mit Google verbinden</button>
-            <button type="button" id="btn-gdrive-sync-now" class="btn btn-secondary btn-sm" hidden>Jetzt synchronisieren</button>
-            <button type="button" id="btn-gdrive-disconnect" class="btn btn-ghost btn-sm" hidden>Trennen</button>
+            <button type="button" id="btn-gdrive-sync-now" class="btn btn-secondary btn-sm" hidden data-i18n="settings.drive.syncNow">Jetzt synchronisieren</button>
+            <button type="button" id="btn-gdrive-disconnect" class="btn btn-ghost btn-sm" hidden data-i18n="settings.drive.disconnect">Trennen</button>
           </div>
           <p id="gdrive-status-detail" class="hint-text"></p>
         </section>
 
         <!-- Gemini API -->
         <section class="card-inset">
-          <h3>Gemini KI (Foto-Erkennung &amp; Sortiervorschläge)</h3>
-          <p class="hint-text">Der API-Key bleibt ausschließlich lokal im Browser dieses Geräts gespeichert und wird niemals auf Google Drive hochgeladen.</p>
+          <h3 data-i18n="settings.gemini.heading">Gemini KI (Foto-Erkennung &amp; Sortiervorschläge)</h3>
+          <p class="hint-text" data-i18n="settings.gemini.intro">Der API-Key bleibt ausschließlich lokal im Browser dieses Geräts gespeichert und wird niemals auf Google Drive hochgeladen.</p>
 
           <div class="form-row">
             <div class="field">
               <div class="field-head">
-                <label for="setting-gemini-key">Gemini API-Key</label>
-                <button type="button" id="btn-help-gemini" class="btn btn-icon btn-help" aria-label="Hilfe: Gemini API-Key erstellen" aria-haspopup="dialog">?</button>
+                <label for="setting-gemini-key" data-i18n="settings.gemini.key">Gemini API-Key</label>
+                <button type="button" id="btn-help-gemini" class="btn btn-icon btn-help" aria-label="Hilfe: Gemini API-Key erstellen" data-i18n-aria-label="settings.gemini.help" aria-haspopup="dialog">?</button>
               </div>
               <input type="password" id="setting-gemini-key" class="input" placeholder="AIzaSy…" autocomplete="off" />
             </div>
             <label class="field">
-              <span>Modell</span>
+              <span data-i18n="settings.gemini.model">Modell</span>
               <input type="text" id="setting-gemini-model" class="input" list="gemini-models" value="gemini-3.5-flash-lite" />
               <datalist id="gemini-models">
                 <option value="gemini-3.5-flash-lite"></option>
@@ -442,44 +442,44 @@
           </div>
 
           <div class="form-actions-inline">
-            <button type="button" id="btn-save-settings" class="btn btn-primary btn-sm">Einstellungen speichern</button>
-            <button type="button" id="btn-test-gemini" class="btn btn-secondary btn-sm">KI-Verbindung testen</button>
+            <button type="button" id="btn-save-settings" class="btn btn-primary btn-sm" data-i18n="settings.save">Einstellungen speichern</button>
+            <button type="button" id="btn-test-gemini" class="btn btn-secondary btn-sm" data-i18n="settings.gemini.test">KI-Verbindung testen</button>
             <span id="gemini-test-result" class="hint-text"></span>
           </div>
         </section>
 
         <!-- Device Setup Transfer -->
         <section class="card-inset">
-          <h3>Geräte-Setup übertragen (Smartphone / Tablet / PC)</h3>
-          <p class="hint-text">Kopiert Client-ID, API-Key und Modell als kompakten Konfig-Code, damit du sie auf einem anderen Gerät nicht abtippen musst.</p>
+          <h3 data-i18n="settings.config.heading">Geräte-Setup übertragen (Smartphone / Tablet / PC)</h3>
+          <p class="hint-text" data-i18n="settings.config.intro">Kopiert Client-ID, API-Key und Modell als kompakten Konfig-Code, damit du sie auf einem anderen Gerät nicht abtippen musst.</p>
           <div class="form-actions-inline">
-            <button type="button" id="btn-copy-config-code" class="btn btn-secondary btn-sm">Konfig-Code kopieren</button>
-            <button type="button" id="btn-import-config-code" class="btn btn-secondary btn-sm">Konfig-Code einfügen</button>
+            <button type="button" id="btn-copy-config-code" class="btn btn-secondary btn-sm" data-i18n="settings.config.copy">Konfig-Code kopieren</button>
+            <button type="button" id="btn-import-config-code" class="btn btn-secondary btn-sm" data-i18n="settings.config.paste">Konfig-Code einfügen</button>
           </div>
           <p id="config-code-result" class="hint-text"></p>
         </section>
 
         <!-- Import / Export / Theme -->
         <section class="card-inset">
-          <h3>Datenbank Export / Import &amp; Darstellung</h3>
+          <h3 data-i18n="settings.data.heading">Datenbank Export / Import &amp; Darstellung</h3>
           <div class="form-actions-inline">
-            <button type="button" id="btn-export-json" class="btn btn-secondary btn-sm">JSON exportieren</button>
-            <button type="button" id="btn-export-md" class="btn btn-secondary btn-sm">Markdown exportieren</button>
+            <button type="button" id="btn-export-json" class="btn btn-secondary btn-sm" data-i18n="settings.data.exportJson">JSON exportieren</button>
+            <button type="button" id="btn-export-md" class="btn btn-secondary btn-sm" data-i18n="settings.data.exportMarkdown">Markdown exportieren</button>
             <label class="btn btn-secondary btn-sm file-btn">
-              JSON importieren
+              <span data-i18n="settings.data.importJson">JSON importieren</span>
               <input type="file" id="import-json-input" accept=".json,application/json" hidden />
             </label>
-            <button type="button" id="btn-toggle-theme" class="btn btn-ghost btn-sm">Hell / Dunkel</button>
+            <button type="button" id="btn-toggle-theme" class="btn btn-ghost btn-sm" data-i18n="settings.data.theme">Hell / Dunkel</button>
           </div>
           <div class="form-actions-inline" style="margin-top: 0.75rem;">
-            <button type="button" id="btn-load-demo" class="btn btn-ghost btn-sm">Demo-Sammlung laden</button>
-            <button type="button" id="btn-clear-local" class="btn btn-danger btn-sm">Lokalen Katalog leeren</button>
+            <button type="button" id="btn-load-demo" class="btn btn-ghost btn-sm" data-i18n="common.loadDemo">Demo-Sammlung laden</button>
+            <button type="button" id="btn-clear-local" class="btn btn-danger btn-sm" data-i18n="settings.data.clear">Lokalen Katalog leeren</button>
           </div>
         </section>
       </div>
 
       <div class="modal-footer">
-        <button type="button" class="btn btn-ghost" data-close-modal="settings-modal">Schließen</button>
+        <button type="button" class="btn btn-ghost" data-close-modal="settings-modal" data-i18n="common.close">Schließen</button>
       </div>
     </div>
   </dialog>
@@ -488,16 +488,16 @@
   <dialog id="conflict-modal" class="modal modal-sm">
     <div class="modal-card">
       <div class="modal-header">
-        <h2 id="conflict-title">Synchronisations-Konflikt</h2>
+        <h2 id="conflict-title" data-i18n="conflict.title">Synchronisations-Konflikt</h2>
       </div>
       <div class="modal-body">
         <p id="conflict-reason">Die Datei <code>catalog.json</code> auf Google Drive wurde seit dem letzten Abgleich auf einem anderen Gerät verändert.</p>
         <div id="conflict-summary" class="card-inset"></div>
-        <p class="hint-text">Wie möchtest du fortfahren?</p>
+        <p class="hint-text" data-i18n="conflict.question">Wie möchtest du fortfahren?</p>
       </div>
       <div class="modal-footer">
-        <button type="button" id="btn-conflict-remote" class="btn btn-secondary">Drive-Version übernehmen</button>
-        <button type="button" id="btn-conflict-local" class="btn btn-primary">Lokale Version hochladen</button>
+        <button type="button" id="btn-conflict-remote" class="btn btn-secondary" data-i18n="conflict.takeRemote">Drive-Version übernehmen</button>
+        <button type="button" id="btn-conflict-local" class="btn btn-primary" data-i18n="conflict.uploadLocal">Lokale Version hochladen</button>
       </div>
     </div>
   </dialog>
@@ -506,63 +506,63 @@
   <dialog id="help-modal" class="modal modal-sm" aria-labelledby="help-title-gemini">
     <div class="modal-card">
       <div class="modal-header">
-        <h2 id="help-title-gemini">Gemini API-Key erstellen</h2>
-        <h2 id="help-title-client-id" hidden>Google Drive einrichten (Client-ID)</h2>
-        <button type="button" class="btn btn-icon modal-close" data-close-modal="help-modal" aria-label="Schließen">✕</button>
+        <h2 id="help-title-gemini" data-i18n="help.gemini.title">Gemini API-Key erstellen</h2>
+        <h2 id="help-title-client-id" hidden data-i18n="help.clientId.title">Google Drive einrichten (Client-ID)</h2>
+        <button type="button" class="btn btn-icon modal-close" data-close-modal="help-modal" aria-label="Schließen" data-i18n-aria-label="common.close">✕</button>
       </div>
 
       <div class="modal-body help-body">
         <section id="help-gemini" aria-labelledby="help-title-gemini">
-          <p>Der Key schaltet die Foto-Erkennung und die KI-Sortierung frei. Alles andere funktioniert ohne ihn.</p>
+          <p data-i18n="help.gemini.intro">Der Key schaltet die Foto-Erkennung und die KI-Sortierung frei. Alles andere funktioniert ohne ihn.</p>
           <ol class="help-steps">
-            <li>Öffne <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a> und melde dich mit deinem eigenen Google-Konto an.</li>
-            <li>Tippe auf „Create API key“ und erstelle einen Key.</li>
-            <li>Kopiere den Key und füge ihn hier in das Feld „Gemini API-Key“ ein.</li>
-            <li>Tippe auf „Einstellungen speichern“ und danach auf „KI-Verbindung testen“.</li>
+            <li data-i18n-html="help.gemini.step1.html">Öffne <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a> und melde dich mit deinem eigenen Google-Konto an.</li>
+            <li data-i18n="help.gemini.step2">Tippe auf „Create API key“ und erstelle einen Key.</li>
+            <li data-i18n="help.gemini.step3">Kopiere den Key und füge ihn hier in das Feld „Gemini API-Key“ ein.</li>
+            <li data-i18n="help.gemini.step4">Tippe auf „Einstellungen speichern“ und danach auf „KI-Verbindung testen“.</li>
           </ol>
           <ul class="help-notes">
-            <li><strong>Kostenlose Stufe:</strong> Sie reicht für eine private Sammlung. Es gibt Limits pro Minute und pro Tag; ist das Tageslimit erreicht, geht es am nächsten Tag weiter.</li>
-            <li><strong>Datennutzung:</strong> In der kostenlosen Stufe darf Google die gesendeten Inhalte (deine Cover-Fotos und die Medienliste für die KI-Sortierung) und die Antworten nutzen, um seine Produkte zu verbessern; dabei können auch Menschen sie lesen. Für Nutzer im EWR, in der Schweiz und im Vereinigten Königreich gelten laut den <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noopener noreferrer">Nutzungsbedingungen der Gemini API</a> auch in der kostenlosen Stufe die Datenregeln der bezahlten Stufe: Google nutzt die Inhalte dann nicht, um seine Produkte zu verbessern, speichert sie aber für begrenzte Zeit, um Missbrauch zu erkennen. Sende trotzdem nichts Vertrauliches.</li>
-            <li><strong>Nur auf diesem Gerät:</strong> Der Key wird nie auf Google Drive gespeichert. Er steckt aber im Konfig-Code: Gib den Code nur an deine eigenen Geräte weiter.</li>
+            <li data-i18n-html="help.gemini.noteFreeTier.html"><strong>Kostenlose Stufe:</strong> Sie reicht für eine private Sammlung. Es gibt Limits pro Minute und pro Tag; ist das Tageslimit erreicht, geht es am nächsten Tag weiter.</li>
+            <li data-i18n-html="help.gemini.noteDataUse.html"><strong>Datennutzung:</strong> In der kostenlosen Stufe darf Google die gesendeten Inhalte (deine Cover-Fotos und die Medienliste für die KI-Sortierung) und die Antworten nutzen, um seine Produkte zu verbessern; dabei können auch Menschen sie lesen. Für Nutzer im EWR, in der Schweiz und im Vereinigten Königreich gelten laut den <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noopener noreferrer">Nutzungsbedingungen der Gemini API</a> auch in der kostenlosen Stufe die Datenregeln der bezahlten Stufe: Google nutzt die Inhalte dann nicht, um seine Produkte zu verbessern, speichert sie aber für begrenzte Zeit, um Missbrauch zu erkennen. Sende trotzdem nichts Vertrauliches.</li>
+            <li data-i18n-html="help.gemini.noteDeviceOnly.html"><strong>Nur auf diesem Gerät:</strong> Der Key wird nie auf Google Drive gespeichert. Er steckt aber im Konfig-Code: Gib den Code nur an deine eigenen Geräte weiter.</li>
           </ul>
           <details class="help-details">
-            <summary>Sicherer: Key nur für diese Website freigeben (Google Cloud Console)</summary>
-            <p>Neue Keys aus AI Studio sind seit dem 28. Mai 2026 an ein Dienstkonto gebunden und lassen sich nur auf IP-Adressen einschränken. Auf dem Smartphone hilft das nicht, weil sich seine IP-Adresse ständig ändert. Einen Standard-Key aus der Google Cloud Console kannst du dagegen auf diese Website beschränken: Andere Websites können ihn dann nicht nutzen (außerhalb eines Browsers lässt sich die Sperre allerdings umgehen).</p>
+            <summary data-i18n="help.gemini.restrict.summary">Sicherer: Key nur für diese Website freigeben (Google Cloud Console)</summary>
+            <p data-i18n="help.gemini.restrict.intro">Neue Keys aus AI Studio sind seit dem 28. Mai 2026 an ein Dienstkonto gebunden und lassen sich nur auf IP-Adressen einschränken. Auf dem Smartphone hilft das nicht, weil sich seine IP-Adresse ständig ändert. Einen Standard-Key aus der Google Cloud Console kannst du dagegen auf diese Website beschränken: Andere Websites können ihn dann nicht nutzen (außerhalb eines Browsers lässt sich die Sperre allerdings umgehen).</p>
             <ol class="help-steps">
-              <li>Öffne die <a href="https://console.cloud.google.com/" target="_blank" rel="noopener noreferrer">Google Cloud Console</a>, wähle dein Projekt (oder lege eines an) und aktiviere unter „APIs &amp; Dienste → Bibliothek“ die „Generative Language API“.</li>
-              <li>Erstelle unter „APIs &amp; Dienste → Anmeldedaten → Anmeldedaten erstellen → API-Schlüssel“ einen Key. Die Option, API-Aufrufe über ein Dienstkonto zu authentifizieren, nicht aktivieren.</li>
-              <li>„API-Einschränkungen“: nur „Generative Language API“.</li>
-              <li>„Anwendungseinschränkungen“: „Websites“ mit den beiden Einträgen <code><span class="help-origin">https://pavelbal.github.io</span></code> und <code><span class="help-origin">https://pavelbal.github.io</span>/*</code>.</li>
-              <li>Trage den Key hier ein und teste ihn wie oben. Bis die Einschränkungen greifen, kann es einige Minuten dauern.</li>
+              <li data-i18n-html="help.gemini.restrict.step1.html">Öffne die <a href="https://console.cloud.google.com/" target="_blank" rel="noopener noreferrer">Google Cloud Console</a>, wähle dein Projekt (oder lege eines an) und aktiviere unter „APIs &amp; Dienste → Bibliothek“ die „Generative Language API“.</li>
+              <li data-i18n-html="help.gemini.restrict.step2.html">Erstelle unter „APIs &amp; Dienste → Anmeldedaten → Anmeldedaten erstellen → API-Schlüssel“ einen Key. Die Option, API-Aufrufe über ein Dienstkonto zu authentifizieren, nicht aktivieren.</li>
+              <li data-i18n="help.gemini.restrict.step3">„API-Einschränkungen“: nur „Generative Language API“.</li>
+              <li data-i18n-html="help.gemini.restrict.step4.html">„Anwendungseinschränkungen“: „Websites“ mit den beiden Einträgen <code><span class="help-origin">https://pavelbal.github.io</span></code> und <code><span class="help-origin">https://pavelbal.github.io</span>/*</code>.</li>
+              <li data-i18n="help.gemini.restrict.step5">Trage den Key hier ein und teste ihn wie oben. Bis die Einschränkungen greifen, kann es einige Minuten dauern.</li>
             </ol>
-            <p class="hint-text">Für die kostenlose Stufe verlangt Google bei Projekten, die nicht in AI Studio angelegt wurden, eine Verifizierung per Smartphone; ohne sie scheitert „KI-Verbindung testen“ mit HTTP 403 (<code>FREE_TIER_VERIFICATION_REQUIRED</code>). Hast du schon einen Key in AI Studio erstellt, wähle in Schritt 1 einfacher das Projekt, das AI Studio dafür angelegt hat. Alle Details: <a href="https://github.com/PavelBal/plattenregal#3-gemini-api-key-hinterlegen-f%C3%BCr-foto-erkennung--ki-sortierung" target="_blank" rel="noopener noreferrer">README, Abschnitt 3</a>.</p>
+            <p class="hint-text" data-i18n-html="help.gemini.restrict.verification.html">Für die kostenlose Stufe verlangt Google bei Projekten, die nicht in AI Studio angelegt wurden, eine Verifizierung per Smartphone; ohne sie scheitert „KI-Verbindung testen“ mit HTTP 403 (<code>FREE_TIER_VERIFICATION_REQUIRED</code>). Hast du schon einen Key in AI Studio erstellt, wähle in Schritt 1 einfacher das Projekt, das AI Studio dafür angelegt hat. Alle Details: <a href="https://github.com/PavelBal/plattenregal#3-gemini-api-key-hinterlegen-f%C3%BCr-foto-erkennung--ki-sortierung" target="_blank" rel="noopener noreferrer">README, Abschnitt 3</a>.</p>
           </details>
         </section>
 
         <section id="help-client-id" aria-labelledby="help-title-client-id" hidden>
-          <p>Die Client-ID sagt Google, welche App sich anmeldet. Sie ist kein Passwort und nur für die Synchronisation mit Google Drive nötig.</p>
-          <p id="help-client-id-preset" class="help-callout" hidden>Auf diesem Gerät ist bereits eine Client-ID voreingestellt. Du musst nichts eintragen.<span id="help-client-id-preset-connect"> Tippe auf „Mit Google verbinden“.</span></p>
-          <h3>Du nutzt die App schon auf einem anderen Gerät</h3>
+          <p data-i18n="help.clientId.intro">Die Client-ID sagt Google, welche App sich anmeldet. Sie ist kein Passwort und nur für die Synchronisation mit Google Drive nötig.</p>
+          <p id="help-client-id-preset" class="help-callout" hidden><span data-i18n="help.clientId.preset">Auf diesem Gerät ist bereits eine Client-ID voreingestellt. Du musst nichts eintragen.</span><span id="help-client-id-preset-connect" data-i18n="help.clientId.presetConnect"> Tippe auf „Mit Google verbinden“.</span></p>
+          <h3 data-i18n="help.clientId.otherDevice.heading">Du nutzt die App schon auf einem anderen Gerät</h3>
           <ol class="help-steps">
-            <li>Öffne dort die Einstellungen und tippe auf „Konfig-Code kopieren“.</li>
-            <li>Schicke dir den Code auf dieses Gerät, zum Beispiel als Notiz an dich selbst.</li>
-            <li>Tippe hier auf „Konfig-Code einfügen“ und füge den Code in das Feld ein, das sich öffnet.</li>
-            <li>Tippe auf „Mit Google verbinden“ und wähle dasselbe Google-Konto.</li>
+            <li data-i18n="help.clientId.otherDevice.step1">Öffne dort die Einstellungen und tippe auf „Konfig-Code kopieren“.</li>
+            <li data-i18n="help.clientId.otherDevice.step2">Schicke dir den Code auf dieses Gerät, zum Beispiel als Notiz an dich selbst.</li>
+            <li data-i18n="help.clientId.otherDevice.step3">Tippe hier auf „Konfig-Code einfügen“ und füge den Code in das Feld ein, das sich öffnet.</li>
+            <li data-i18n="help.clientId.otherDevice.step4">Tippe auf „Mit Google verbinden“ und wähle dasselbe Google-Konto.</li>
           </ol>
-          <h3>Jemand hat dir die App empfohlen</h3>
+          <h3 data-i18n="help.clientId.recommended.heading">Jemand hat dir die App empfohlen</h3>
           <ol class="help-steps">
-            <li>Bitte die Person um ihre Client-ID (sie endet auf <code>.apps.googleusercontent.com</code>), nicht um ihren Konfig-Code, denn der enthält ihren API-Key.</li>
-            <li>Trage die Client-ID in das Feld „Google OAuth Client-ID“ ein und tippe auf „Mit Google verbinden“.</li>
-            <li>Lehnt Google die Anmeldung ab, muss die Person dein Google-Konto erst als Testnutzer freischalten (oder ihre App in Google Cloud auf „In Produktion“ stellen).</li>
+            <li data-i18n-html="help.clientId.recommended.step1.html">Bitte die Person um ihre Client-ID (sie endet auf <code>.apps.googleusercontent.com</code>), nicht um ihren Konfig-Code, denn der enthält ihren API-Key.</li>
+            <li data-i18n="help.clientId.recommended.step2">Trage die Client-ID in das Feld „Google OAuth Client-ID“ ein und tippe auf „Mit Google verbinden“.</li>
+            <li data-i18n="help.clientId.recommended.step3">Lehnt Google die Anmeldung ab, muss die Person dein Google-Konto erst als Testnutzer freischalten (oder ihre App in Google Cloud auf „In Produktion“ stellen).</li>
           </ol>
-          <p class="hint-text">Deine Sammlung liegt in deinem eigenen Google Drive. Die andere Person sieht sie nicht.</p>
-          <h3>Für Fortgeschrittene</h3>
-          <p>Lege in der Google Cloud Console eine eigene OAuth-Client-ID vom Typ „Webanwendung“ an. Als autorisierten JavaScript-Ursprung trägst du <code><span class="help-origin">https://pavelbal.github.io</span></code> ein (ohne Pfad und ohne Schrägstrich am Ende). Schritt für Schritt: <a href="https://github.com/PavelBal/plattenregal#2-google-drive-sync-einrichten-oauth-20-client-id" target="_blank" rel="noopener noreferrer">README, Abschnitt 2</a>.</p>
+          <p class="hint-text" data-i18n="help.clientId.recommended.note">Deine Sammlung liegt in deinem eigenen Google Drive. Die andere Person sieht sie nicht.</p>
+          <h3 data-i18n="help.clientId.advanced.heading">Für Fortgeschrittene</h3>
+          <p data-i18n-html="help.clientId.advanced.text.html">Lege in der Google Cloud Console eine eigene OAuth-Client-ID vom Typ „Webanwendung“ an. Als autorisierten JavaScript-Ursprung trägst du <code><span class="help-origin">https://pavelbal.github.io</span></code> ein (ohne Pfad und ohne Schrägstrich am Ende). Schritt für Schritt: <a href="https://github.com/PavelBal/plattenregal#2-google-drive-sync-einrichten-oauth-20-client-id" target="_blank" rel="noopener noreferrer">README, Abschnitt 2</a>.</p>
         </section>
       </div>
 
       <div class="modal-footer">
-        <button type="button" class="btn btn-ghost" data-close-modal="help-modal">Schließen</button>
+        <button type="button" class="btn btn-ghost" data-close-modal="help-modal" data-i18n="common.close">Schließen</button>
       </div>
     </div>
   </dialog>

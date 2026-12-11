@@ -152,3 +152,102 @@ for (const model of [undefined, '', '   ']) {
     assert.equal(new URL(calls[0].url).pathname, `/v1beta/models/${DEFAULT_GEMINI_MODEL}:generateContent`);
   });
 }
+
+// --- Exact request texts (issue #24): the prompts move into the string catalog unchanged. ---
+
+const COVER_PROMPT = `Du bist ein Musik-Archivar. Analysiere das Foto einer CD, Schallplatte (Vinyl), eines Covers, eines Labels oder Barcodes.
+Identifiziere das Album so präzise wie möglich. Antworte ausschließlich mit einem JSON-Objekt mit exakt diesen Feldern:
+{
+  "artist": "Name des Interpreten / der Band",
+  "title": "Titel des Albums",
+  "format": "Vinyl" | "CD" | "Kassette" | "Sonstiges",
+  "year": 2015,
+  "genre": "Hauptgenre (z. B. Rock, Hip-Hop, Jazz, Electronic, Pop, Klassik, Neoklassik / Ambient, Metal, Indie, Soul / Funk)",
+  "subgenres": ["Subgenre 1", "Subgenre 2"],
+  "label": "Plattenlabel falls bekannt oder sichtbar, sonst leerer String",
+  "catalogNumber": "Katalognummer falls sichtbar, sonst leerer String",
+  "notes": "Kurze sachliche Info (z. B. Edition, Besonderheit, Live-Album) oder leerer String",
+  "confidence": "hoch" | "mittel" | "niedrig"
+}
+Wenn etwas unklar ist, schätze plausibel oder lasse es leer (year: null). Keine Erklärtexte außerhalb des JSON.`;
+
+const SORT_PROMPT_HEAD = `Du bist ein Musik-Kurator und Regal-Architekt.
+Aufgabe: Erstelle eine Sortierung/Gruppierung für alle unten aufgelisteten Medien.
+`;
+const SORT_PROMPT_RULES = `
+
+Regeln:
+1. Jede Medium-ID aus der Liste muss genau EINMAL in genau einer Gruppe vorkommen.
+2. Erfinde keine IDs und lasse keine ID weg.
+3. Sortiere die IDs auch innerhalb jeder Gruppe sinnvoll.
+4. Antworte ausschließlich mit diesem JSON-Schema:
+{
+  "name": "Kurzer prägnanter Name der Sortierung (max. 35 Zeichen)",
+  "description": "1 Satz Beschreibung der Sortierlogik",
+  "groups": [
+    {
+      "title": "Gruppen- bzw. Fachname",
+      "rationale": "Kurze Begründung (max. 1 Satz)",
+      "itemIds": ["id-1", "id-2"]
+    }
+  ]
+}
+
+Medien-Katalog:
+`;
+const DEFAULT_SORT_GOAL = 'Schlage eine sinnvolle, musikalisch stimmige Gruppierung für mein physisches Plattenregal vor (z. B. nach Stimmung, Klangwelt oder Epochen).';
+
+function sortPrompt(goal, list) {
+  return `${SORT_PROMPT_HEAD}Wunsch des Nutzers: "${goal}"${SORT_PROMPT_RULES}${JSON.stringify(list)}`;
+}
+
+const compact = items.map(({ id, artist, title, format, year, genre, subgenres, tags }) => ({ id, artist, title, format, year, genre, subgenres, tags }));
+
+test('analyzeCoverImage sends the exact recognition prompt and the photo', async () => {
+  const calls = stubFetch(okResponse('{"artist":"A","title":"X"}'));
+  await analyzeCoverImage({ apiKey: RAW_KEY, model: MODEL, base64: 'AAAA', mimeType: 'image/png' });
+  const body = JSON.parse(calls[0].options.body);
+  assert.deepEqual(body.contents, [{ role: 'user', parts: [{ text: COVER_PROMPT }, { inlineData: { mimeType: 'image/png', data: 'AAAA' } }] }]);
+});
+
+test('suggestSorting sends the exact sorting prompt, with the default or the typed goal', async () => {
+  for (const [promptText, goal] of [['', DEFAULT_SORT_GOAL], ['   ', DEFAULT_SORT_GOAL], ['  Nach Farbe  ', 'Nach Farbe']]) {
+    const calls = stubFetch(okResponse('{"name":"S","groups":[{"title":"G","itemIds":["a","b"]}]}'));
+    const result = await suggestSorting({ apiKey: RAW_KEY, model: MODEL, items, promptText });
+    const body = JSON.parse(calls[0].options.body);
+    assert.deepEqual(body.contents, [{ role: 'user', parts: [{ text: sortPrompt(goal, compact) }] }]);
+    assert.equal(result.prompt, goal);
+  }
+});
+
+test('testGeminiConnection sends the exact test prompt', async () => {
+  const calls = stubFetch(okResponse('{"ok":true}'));
+  await testGeminiConnection({ apiKey: RAW_KEY, model: MODEL });
+  assert.deepEqual(JSON.parse(calls[0].options.body).contents, [{ role: 'user', parts: [{ text: 'Antworte mit {"ok": true}' }] }]);
+});
+
+test('suggestSorting fills a missing name, group title and the rest group with fixed texts', async () => {
+  stubFetch(okResponse('{"groups":[{"itemIds":["a"]}]}'));
+  const result = await suggestSorting({ apiKey: RAW_KEY, model: MODEL, items, promptText: 'x' });
+  assert.equal(result.name, 'KI-Sortierung');
+  assert.equal(result.description, '');
+  assert.deepEqual(result.groups, [
+    { id: 'ai-g-1', title: 'Gruppe 1', rationale: '', itemIds: ['a'] },
+    { id: 'ai-g-rest', title: 'Weitere Medien', rationale: 'Automatisch ergänzt', itemIds: ['b'] }
+  ]);
+});
+
+test('error messages of the Gemini service', async () => {
+  await assert.rejects(suggestSorting({ apiKey: RAW_KEY, model: MODEL, items: [], promptText: '' }),
+    { message: 'Dein Katalog enthält noch keine Medien zum Sortieren.' });
+  await assert.rejects(testGeminiConnection({ apiKey: '', model: MODEL }),
+    { message: 'Kein Gemini API-Key hinterlegt. Bitte in den Einstellungen eintragen.' });
+  stubFetch(okResponse(''));
+  await assert.rejects(testGeminiConnection({ apiKey: RAW_KEY, model: MODEL }), { message: 'Leere Antwort von der Gemini API.' });
+  stubFetch(okResponse('kein json'));
+  await assert.rejects(testGeminiConnection({ apiKey: RAW_KEY, model: MODEL }), { message: 'Die KI-Antwort enthielt kein gültiges JSON.' });
+  stubFetch(() => jsonResponse(500, {}));
+  await assert.rejects(testGeminiConnection({ apiKey: RAW_KEY, model: MODEL }), { message: 'Gemini API Fehler: HTTP 500' });
+  stubFetch(() => jsonResponse(400, { error: { message: 'Bad model' } }));
+  await assert.rejects(testGeminiConnection({ apiKey: RAW_KEY, model: MODEL }), { message: 'Gemini API Fehler: Bad model' });
+});

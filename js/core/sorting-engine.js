@@ -1,5 +1,8 @@
 import { generateId } from '../schema.js';
+import { t, formatLabel, sortingName, sortingDescription } from '../i18n/i18n.js';
 
+// Fixed German collation in every app language (issue #24): the order of a sorting does not
+// depend on the language.
 const collator = new Intl.Collator('de', { numeric: true, sensitivity: 'base' });
 
 function stripLeadingArticle(str) {
@@ -40,24 +43,53 @@ export function sortItemsByCriteria(items, criteria = []) {
   return list;
 }
 
+// The group of an item as a language-neutral key: genre string, format value, decade number
+// (null without a year), initial letter ('#' for others) or rating 0–5 (0: unrated).
 function getGroupKey(item, groupBy) {
   switch (groupBy) {
     case 'genre':
-      return item.genre || 'Sonstiges';
+      return item.genre || 'Sonstiges'; // normalizeItem()'s stored fallback genre
     case 'format':
-      return item.format || 'Sonstiges';
+      return item.format || 'Sonstiges'; // the stored format value
     case 'decade':
-      return item.year ? `${Math.floor(item.year / 10) * 10}er` : 'Ohne Jahr';
+      return item.year ? Math.floor(item.year / 10) * 10 : null;
     case 'artistLetter': {
       const clean = stripLeadingArticle(item.artist);
       const ch = clean.charAt(0).toUpperCase();
       return /[A-ZÄÖÜ]/.test(ch) ? ch : '#';
     }
     case 'rating':
-      return item.rating > 0 ? `${'★'.repeat(item.rating)} (${item.rating}/5)` : 'Unbewertet';
+      return item.rating > 0 ? item.rating : 0;
     default:
       return null;
   }
+}
+
+function groupTitle(key, groupBy) {
+  switch (groupBy) {
+    case 'format':
+      return formatLabel(key);
+    case 'decade':
+      return key === null ? t('group.noYear') : t('group.decade', { decade: key });
+    case 'rating':
+      return key > 0 ? t('group.rating', { stars: '★'.repeat(key), rating: key }) : t('group.unrated');
+    default:
+      return key;
+  }
+}
+
+// Order of the groups: unrated first, then 5 to 1 stars; decades ascending, "no year" last;
+// everything else by collation.
+function compareGroupKeys(a, b, groupBy) {
+  if (groupBy === 'rating') {
+    if (a === 0 || b === 0) return a === 0 ? (b === 0 ? 0 : -1) : 1;
+    return b - a;
+  }
+  if (groupBy === 'decade') {
+    if (a === null || b === null) return a === null ? (b === null ? 0 : 1) : -1;
+    return a - b;
+  }
+  return collator.compare(a, b);
 }
 
 export function applySorting(catalog, sorting, filteredItems) {
@@ -82,7 +114,7 @@ export function applySorting(catalog, sorting, filteredItems) {
       groups.push({
         id: sec.id,
         title: sec.name,
-        subtitle: `${secItems.length} ${secItems.length === 1 ? 'Medium' : 'Medien'}`,
+        subtitle: t('count.media', { count: secItems.length }),
         isShelfSection: true,
         items: secItems
       });
@@ -92,8 +124,8 @@ export function applySorting(catalog, sorting, filteredItems) {
     if (unplaced.length > 0) {
       groups.push({
         id: 'shelf-unplaced',
-        title: 'Noch nicht im Regal einsortiert',
-        subtitle: 'Über „Regal bearbeiten“ einem Fach zuweisen',
+        title: t('shelf.unplaced.title'),
+        subtitle: t('shelf.unplaced.subtitle'),
         isUnplaced: true,
         items: unplaced
       });
@@ -129,8 +161,8 @@ export function applySorting(catalog, sorting, filteredItems) {
     if (unplaced.length > 0) {
       groups.push({
         id: 'ai-unplaced',
-        title: 'Neu hinzugefügt (nicht in dieser KI-Sortierung)',
-        subtitle: 'Nach dem Erstellen dieser Sortierung hinzugefügt',
+        title: t('ai.unplaced.title'),
+        subtitle: t('ai.unplaced.subtitle'),
         isUnplaced: true,
         items: unplaced
       });
@@ -146,8 +178,8 @@ export function applySorting(catalog, sorting, filteredItems) {
     return [
       {
         id: 'all',
-        title: active.name,
-        subtitle: active.description || '',
+        title: sortingName(active),
+        subtitle: sortingDescription(active),
         hideHeader: true,
         items: sortItemsByCriteria(filteredItems, criteria)
       }
@@ -161,17 +193,12 @@ export function applySorting(catalog, sorting, filteredItems) {
     buckets.get(key).push(item);
   }
 
-  const sortedKeys = [...buckets.keys()].sort((a, b) => {
-    if (groupBy === 'rating') return collator.compare(b, a);
-    if (a === 'Ohne Jahr' || a === 'Unbewertet') return 1;
-    if (b === 'Ohne Jahr' || b === 'Unbewertet') return -1;
-    return collator.compare(a, b);
-  });
+  const sortedKeys = [...buckets.keys()].sort((a, b) => compareGroupKeys(a, b, groupBy));
 
   return sortedKeys.map((key) => ({
     id: `grp-${key}`,
-    title: key,
-    subtitle: `${buckets.get(key).length} ${buckets.get(key).length === 1 ? 'Medium' : 'Medien'}`,
+    title: groupTitle(key, groupBy),
+    subtitle: t('count.media', { count: buckets.get(key).length }),
     items: sortItemsByCriteria(buckets.get(key), criteria)
   }));
 }
@@ -180,11 +207,11 @@ export function convertSortingToShelfSections(catalog, sorting) {
   const groups = applySorting(catalog, sorting, catalog.items);
   const nonEmpty = groups.filter((g) => g.items.length > 0);
   if (nonEmpty.length === 0) {
-    return [{ id: generateId('sec'), name: 'Fach 1', itemIds: [] }];
+    return [{ id: generateId('sec'), name: t('shelf.firstSection'), itemIds: [] }];
   }
   return nonEmpty.map((g, idx) => ({
     id: generateId(`sec${idx + 1}`),
-    name: g.hideHeader ? `Fach 1 – ${sorting.name}` : g.title,
+    name: g.hideHeader ? t('shelf.firstSectionOf', { name: sortingName(sorting) }) : g.title,
     itemIds: g.items.map((i) => i.id)
   }));
 }

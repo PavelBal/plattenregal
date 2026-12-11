@@ -1,6 +1,7 @@
 import { generateId } from '../schema.js';
 import { convertSortingToShelfSections } from '../core/sorting-engine.js';
 import { escapeHtml } from './catalog-view.js';
+import { t, formatLabel, sortingName } from '../i18n/i18n.js';
 
 export function setupShelfEditor({ getState, onUpdateShelf, notify }) {
   const dialog = document.getElementById('shelf-modal');
@@ -15,7 +16,7 @@ export function setupShelfEditor({ getState, onUpdateShelf, notify }) {
   function populateAdoptSelect(catalog) {
     const candidates = catalog.sortings.filter((s) => s.type !== 'shelf');
     adoptSelect.innerHTML = candidates
-      .map((s) => `<option value="${escapeHtml(s.id)}">${s.type === 'ai' ? '✦ ' : ''}${escapeHtml(s.name)}</option>`)
+      .map((s) => `<option value="${escapeHtml(s.id)}">${s.type === 'ai' ? '✦ ' : ''}${escapeHtml(sortingName(s))}</option>`)
       .join('');
   }
 
@@ -43,14 +44,14 @@ export function setupShelfEditor({ getState, onUpdateShelf, notify }) {
                 <span class="shelf-item-pos">#${idx + 1}</span>
                 <div class="shelf-item-label">
                   <strong>${escapeHtml(item.artist)}</strong> – ${escapeHtml(item.title)}
-                  <span class="pill-inline pill-${escapeHtml(item.format)}">${escapeHtml(item.format)}</span>
+                  <span class="pill-inline pill-${escapeHtml(item.format)}">${escapeHtml(formatLabel(item.format))}</span>
                 </div>
                 <div class="shelf-item-controls">
-                  <button type="button" class="btn btn-ghost btn-sm js-item-up" data-sec-id="${escapeHtml(sec.id)}" data-item-id="${escapeHtml(id)}" ${idx === 0 ? 'disabled' : ''} title="Nach oben">↑</button>
-                  <button type="button" class="btn btn-ghost btn-sm js-item-down" data-sec-id="${escapeHtml(sec.id)}" data-item-id="${escapeHtml(id)}" ${idx === sec.itemIds.length - 1 ? 'disabled' : ''} title="Nach unten">↓</button>
-                  <select class="select select-sm js-item-move-sec" data-from-sec="${escapeHtml(sec.id)}" data-item-id="${escapeHtml(id)}" aria-label="In anderes Fach verschieben">
+                  <button type="button" class="btn btn-ghost btn-sm js-item-up" data-sec-id="${escapeHtml(sec.id)}" data-item-id="${escapeHtml(id)}" ${idx === 0 ? 'disabled' : ''} title="${escapeHtml(t('shelf.editor.itemUp'))}">↑</button>
+                  <button type="button" class="btn btn-ghost btn-sm js-item-down" data-sec-id="${escapeHtml(sec.id)}" data-item-id="${escapeHtml(id)}" ${idx === sec.itemIds.length - 1 ? 'disabled' : ''} title="${escapeHtml(t('shelf.editor.itemDown'))}">↓</button>
+                  <select class="select select-sm js-item-move-sec" data-from-sec="${escapeHtml(sec.id)}" data-item-id="${escapeHtml(id)}" aria-label="${escapeHtml(t('shelf.editor.moveItem'))}">
                     ${sectionOptions}
-                    <option value="__unplaced__">Aus Regal entfernen</option>
+                    <option value="__unplaced__">${escapeHtml(t('shelf.editor.removeItem'))}</option>
                   </select>
                 </div>
               </div>
@@ -61,13 +62,13 @@ export function setupShelfEditor({ getState, onUpdateShelf, notify }) {
         return `
           <div class="shelf-sec-card" data-drop-sec="${escapeHtml(sec.id)}">
             <div class="shelf-sec-header">
-              <input type="text" class="input shelf-sec-name-input js-sec-rename" data-sec-id="${escapeHtml(sec.id)}" value="${escapeHtml(sec.name)}" aria-label="Fachname" />
-              <button type="button" class="btn btn-ghost btn-sm js-sec-up" data-sec-idx="${secIdx}" ${secIdx === 0 ? 'disabled' : ''} title="Fach nach oben">↑</button>
-              <button type="button" class="btn btn-ghost btn-sm js-sec-down" data-sec-idx="${secIdx}" ${secIdx === catalog.shelf.sections.length - 1 ? 'disabled' : ''} title="Fach nach unten">↓</button>
-              <button type="button" class="btn btn-danger btn-sm js-sec-del" data-sec-id="${escapeHtml(sec.id)}" ${catalog.shelf.sections.length <= 1 ? 'disabled' : ''} title="Fach löschen">✕</button>
+              <input type="text" class="input shelf-sec-name-input js-sec-rename" data-sec-id="${escapeHtml(sec.id)}" value="${escapeHtml(sec.name)}" aria-label="${escapeHtml(t('shelf.editor.sectionName'))}" />
+              <button type="button" class="btn btn-ghost btn-sm js-sec-up" data-sec-idx="${secIdx}" ${secIdx === 0 ? 'disabled' : ''} title="${escapeHtml(t('shelf.editor.sectionUp'))}">↑</button>
+              <button type="button" class="btn btn-ghost btn-sm js-sec-down" data-sec-idx="${secIdx}" ${secIdx === catalog.shelf.sections.length - 1 ? 'disabled' : ''} title="${escapeHtml(t('shelf.editor.sectionDown'))}">↓</button>
+              <button type="button" class="btn btn-danger btn-sm js-sec-del" data-sec-id="${escapeHtml(sec.id)}" ${catalog.shelf.sections.length <= 1 ? 'disabled' : ''} title="${escapeHtml(t('shelf.editor.sectionDelete'))}">✕</button>
             </div>
             <div class="shelf-items-dropzone" data-drop-sec="${escapeHtml(sec.id)}">
-              ${rowsHtml || '<p class="hint-text">Leer – Medium hierher ziehen oder über ein anderes Fach zuweisen.</p>'}
+              ${rowsHtml || `<p class="hint-text">${escapeHtml(t('shelf.editor.sectionEmpty'))}</p>`}
             </div>
           </div>
         `;
@@ -78,7 +79,7 @@ export function setupShelfEditor({ getState, onUpdateShelf, notify }) {
       ? `
         <div class="shelf-sec-card">
           <div class="shelf-sec-header">
-            <strong>Noch nicht im Regal einsortiert (${unplacedItems.length})</strong>
+            <strong>${escapeHtml(t('shelf.editor.unplaced', { count: unplacedItems.length }))}</strong>
           </div>
           <div class="shelf-items-dropzone">
             ${unplacedItems
@@ -87,11 +88,11 @@ export function setupShelfEditor({ getState, onUpdateShelf, notify }) {
                 <div class="shelf-item-row" draggable="true" data-item-id="${escapeHtml(item.id)}" data-sec-id="__unplaced__">
                   <div class="shelf-item-label">
                     <strong>${escapeHtml(item.artist)}</strong> – ${escapeHtml(item.title)}
-                    <span class="pill-inline pill-${escapeHtml(item.format)}">${escapeHtml(item.format)}</span>
+                    <span class="pill-inline pill-${escapeHtml(item.format)}">${escapeHtml(formatLabel(item.format))}</span>
                   </div>
                   <div class="shelf-item-controls">
                     <select class="select select-sm js-unplaced-assign" data-item-id="${escapeHtml(item.id)}">
-                      <option value="">Fach zuweisen…</option>
+                      <option value="">${escapeHtml(t('shelf.editor.assign'))}</option>
                       ${sectionOptions}
                     </select>
                   </div>
@@ -160,7 +161,7 @@ export function setupShelfEditor({ getState, onUpdateShelf, notify }) {
     container.querySelectorAll('.js-sec-del').forEach((btn) => {
       btn.addEventListener('click', () => {
         const id = btn.dataset.secId;
-        if (!confirm('Fach löschen? Die enthaltenen Medien bleiben im Katalog und werden als „nicht einsortiert“ markiert.')) return;
+        if (!confirm(t('shelf.editor.confirmDelete'))) return;
         mutateShelf((secs) => {
           const idx = secs.findIndex((s) => s.id === id);
           if (idx !== -1 && secs.length > 1) secs.splice(idx, 1);
@@ -296,11 +297,11 @@ export function setupShelfEditor({ getState, onUpdateShelf, notify }) {
     const { catalog } = getState();
     const sorting = catalog.sortings.find((s) => s.id === adoptSelect.value);
     if (!sorting) return;
-    if (!confirm(`Die aktuelle Regal-Anordnung durch „${sorting.name}“ ersetzen?`)) return;
+    if (!confirm(t('shelf.editor.confirmAdopt', { name: sortingName(sorting) }))) return;
     const newSections = convertSortingToShelfSections(catalog, sorting);
     onUpdateShelf(newSections);
     render();
-    notify(`Sortierung „${sorting.name}“ in „Mein Regal“ übernommen.`, 'success');
+    notify(t('shelf.editor.adopted', { name: sortingName(sorting) }), 'success');
   });
 
   function open() {

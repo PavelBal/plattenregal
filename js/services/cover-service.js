@@ -1,15 +1,17 @@
+import { t } from '../i18n/i18n.js';
+
 export async function compressImageFile(file, maxDim = 640, quality = 0.8) {
   const dataUrl = await new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(reader.result);
-    reader.onerror = () => reject(new Error('Bild konnte nicht gelesen werden.'));
+    reader.onerror = () => reject(new Error(t('cover.error.unreadable')));
     reader.readAsDataURL(file);
   });
 
   const img = await new Promise((resolve, reject) => {
     const el = new Image();
     el.onload = () => resolve(el);
-    el.onerror = () => reject(new Error('Ungültiges Bildformat.'));
+    el.onerror = () => reject(new Error(t('cover.error.invalidFormat')));
     el.src = dataUrl;
   });
 
@@ -68,7 +70,7 @@ export async function searchOfficialCovers(artist, title) {
       }
     }
   } catch (err) {
-    console.warn('iTunes Cover-Suche fehlgeschlagen:', err);
+    console.warn('iTunes cover search failed:', err);
   }
 
   // Fallback: MusicBrainz + Cover Art Archive if iTunes returned few/no hits
@@ -98,7 +100,7 @@ export async function searchOfficialCovers(artist, title) {
         }
       }
     } catch (err) {
-      console.warn('MusicBrainz Cover-Suche fehlgeschlagen:', err);
+      console.warn('MusicBrainz cover search failed:', err);
     }
   }
 

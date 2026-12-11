@@ -1,4 +1,5 @@
-import { generateId, SORT_FIELD_LABELS } from '../schema.js';
+import { generateId, SORT_FIELDS } from '../schema.js';
+import { t, formatLabel, ruleSortingDescription, sortFieldLabel, sortingDescription } from '../i18n/i18n.js';
 import { suggestSorting } from '../services/gemini-service.js';
 import { convertSortingToShelfSections } from '../core/sorting-engine.js';
 import { escapeHtml } from './catalog-view.js';
@@ -28,19 +29,20 @@ export function setupSortManager({
   const savedList = document.getElementById('saved-sortings-list');
 
   function populateFieldSelects() {
-    const opts = Object.entries(SORT_FIELD_LABELS)
-      .map(([val, label]) => `<option value="${val}">${label}</option>`)
+    const opts = SORT_FIELDS
+      .map((field) => `<option value="${field}">${escapeHtml(sortFieldLabel(field))}</option>`)
       .join('');
     c1Field.innerHTML = opts;
-    c2Field.innerHTML = `<option value="">– Keine –</option>${opts}`;
-    c3Field.innerHTML = `<option value="">– Keine –</option>${opts}`;
+    const none = `<option value="">${escapeHtml(t('sortManager.fieldNone'))}</option>`;
+    c2Field.innerHTML = `${none}${opts}`;
+    c3Field.innerHTML = `${none}${opts}`;
   }
   populateFieldSelects();
 
   function resetForm() {
     form.reset();
     editIdInput.value = '';
-    heading.textContent = 'Neue Regel-Sortierung erstellen';
+    heading.textContent = t('sortManager.newHeading');
     c1Field.value = 'artist';
     c1Dir.value = 'asc';
     c2Field.value = 'year';
@@ -53,22 +55,23 @@ export function setupSortManager({
     const { catalog } = getState();
     const customs = catalog.sortings.filter((s) => !s.builtin);
     if (!customs.length) {
-      savedList.innerHTML = `<p class="hint-text">Noch keine eigenen oder KI-Sortierungen gespeichert.</p>`;
+      savedList.innerHTML = `<p class="hint-text">${escapeHtml(t('sortManager.noneSaved'))}</p>`;
       return;
     }
 
     savedList.innerHTML = customs
       .map((s) => {
-        const typeLabel = s.type === 'ai' ? '✦ KI-Sortierung' : 'Regel-Sortierung';
+        const typeLabel = escapeHtml(t(s.type === 'ai' ? 'sortManager.typeAi' : 'sortManager.typeRules'));
+        const description = sortingDescription(s);
         return `
           <div class="saved-sort-row">
             <div>
               <strong>${escapeHtml(s.name)}</strong>
-              <div class="hint-text" style="margin:0;">${typeLabel}${s.description ? ` · ${escapeHtml(s.description)}` : ''}</div>
+              <div class="hint-text" style="margin:0;">${typeLabel}${description ? ` · ${escapeHtml(description)}` : ''}</div>
             </div>
             <div style="display:flex;gap:0.35rem;">
-              <button type="button" class="btn btn-secondary btn-sm js-activate-sort" data-id="${escapeHtml(s.id)}">Aktivieren</button>
-              ${s.type === 'rules' ? `<button type="button" class="btn btn-ghost btn-sm js-edit-sort" data-id="${escapeHtml(s.id)}">Bearbeiten</button>` : ''}
+              <button type="button" class="btn btn-secondary btn-sm js-activate-sort" data-id="${escapeHtml(s.id)}">${escapeHtml(t('sortManager.activate'))}</button>
+              ${s.type === 'rules' ? `<button type="button" class="btn btn-ghost btn-sm js-edit-sort" data-id="${escapeHtml(s.id)}">${escapeHtml(t('sortManager.edit'))}</button>` : ''}
               <button type="button" class="btn btn-danger btn-sm js-del-sort" data-id="${escapeHtml(s.id)}">✕</button>
             </div>
           </div>
@@ -96,14 +99,14 @@ export function setupSortManager({
         c2Dir.value = s.criteria[1]?.direction || 'asc';
         c3Field.value = s.criteria[2]?.field || '';
         c3Dir.value = s.criteria[2]?.direction || 'asc';
-        heading.textContent = `Sortierung „${s.name}“ bearbeiten`;
+        heading.textContent = t('sortManager.editHeading', { name: s.name });
         btnReset.hidden = false;
       });
     });
 
     savedList.querySelectorAll('.js-del-sort').forEach((btn) => {
       btn.addEventListener('click', () => {
-        if (!confirm('Diese gespeicherte Sortierung löschen?')) return;
+        if (!confirm(t('sortManager.confirmDelete'))) return;
         onDeleteSorting(btn.dataset.id);
         renderSavedList();
       });
@@ -121,10 +124,6 @@ export function setupSortManager({
     if (c2Field.value) criteria.push({ field: c2Field.value, direction: c2Dir.value });
     if (c3Field.value) criteria.push({ field: c3Field.value, direction: c3Dir.value });
 
-    const descParts = criteria.map(
-      (c) => `${SORT_FIELD_LABELS[c.field]} (${c.direction === 'asc' ? '↑' : '↓'})`
-    );
-
     const sorting = {
       id: editIdInput.value || generateId('sort'),
       name,
@@ -132,13 +131,13 @@ export function setupSortManager({
       builtin: false,
       groupBy: groupBySelect.value,
       criteria,
-      description: `Sortiert nach ${descParts.join(' → ')}`
+      description: ruleSortingDescription(criteria)
     };
 
     onSaveSorting(sorting, true);
     resetForm();
     renderSavedList();
-    notify(`Sortierung „${sorting.name}“ gespeichert.`, 'success');
+    notify(t('sortManager.saved', { name: sorting.name }), 'success');
   });
 
   function openSortManager() {
@@ -170,16 +169,16 @@ export function setupSortManager({
   btnRunAi.addEventListener('click', async () => {
     const { catalog, settings } = getState();
     if (!settings.geminiApiKey) {
-      notify('Bitte zuerst deinen Gemini API-Key in den Einstellungen hinterlegen.', 'error');
+      notify(t('common.needGeminiKey'), 'error');
       return;
     }
     if (!catalog.items.length) {
-      notify('Füge zuerst mindestens ein Medium hinzu.', 'error');
+      notify(t('ai.error.noItems'), 'error');
       return;
     }
 
     btnRunAi.disabled = true;
-    aiStatus.textContent = 'Gemini analysiert deine Sammlung…';
+    aiStatus.textContent = t('ai.status.running');
     aiPreview.hidden = true;
 
     try {
@@ -200,7 +199,7 @@ export function setupSortManager({
           const list = g.itemIds
             .map((id) => {
               const item = itemMap.get(id);
-              return item ? `<li>${escapeHtml(item.artist)} – ${escapeHtml(item.title)} (${escapeHtml(item.format)})</li>` : '';
+              return item ? `<li>${escapeHtml(item.artist)} – ${escapeHtml(item.title)} (${escapeHtml(formatLabel(item.format))})</li>` : '';
             })
             .join('');
           return `
@@ -214,7 +213,7 @@ export function setupSortManager({
         .join('');
 
       aiPreview.hidden = false;
-      aiStatus.textContent = `${suggestion.groups.length} Gruppen vorgeschlagen.`;
+      aiStatus.textContent = t('ai.status.done', { count: suggestion.groups.length });
     } catch (err) {
       aiStatus.textContent = err.message;
       notify(err.message, 'error');
@@ -237,13 +236,13 @@ export function setupSortManager({
     };
     onSaveSorting(sorting, true);
     aiModal.close();
-    notify(`KI-Sortierung „${sorting.name}“ gespeichert und aktiviert.`, 'success');
+    notify(t('ai.savedToast', { name: sorting.name }), 'success');
   });
 
   btnApplyAiShelf.addEventListener('click', () => {
     if (!lastAiResult) return;
     const { catalog } = getState();
-    if (!confirm('Die vorgeschlagene KI-Gruppierung direkt als neue Fächer in „Mein Regal“ übernehmen?')) return;
+    if (!confirm(t('ai.confirmApply'))) return;
 
     const tempSorting = {
       id: 'temp-ai',
@@ -255,7 +254,7 @@ export function setupSortManager({
     onUpdateShelf(newSections);
     onSelectSorting('builtin-shelf');
     aiModal.close();
-    notify('KI-Vorschlag in „Mein Regal“ übernommen.', 'success');
+    notify(t('ai.appliedToast'), 'success');
   });
 
   function openAiSort() {

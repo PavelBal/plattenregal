@@ -21,6 +21,7 @@ import { setupMediaModal } from './ui/media-modal.js';
 import { setupShelfEditor } from './ui/shelf-editor.js';
 import { setupSortManager } from './ui/sort-manager.js';
 import { setupSettingsModal } from './ui/settings-modal.js';
+import { applyTranslations, formatDateTime, sortingName, t, tHtml } from './i18n/i18n.js';
 
 const localStore = new LocalStorageAdapter();
 const driveAdapter = new GoogleDriveAdapter();
@@ -35,7 +36,7 @@ const state = {
     genre: 'all'
   },
   syncStatus: 'local', // local | ok | busy | warn
-  syncLabel: 'Lokal'
+  syncLabelKey: 'sync.local' // string catalog key of the badge label
 };
 
 // Runtime ObjectURL cache for own cover photos: itemId → { url, version }
@@ -59,7 +60,7 @@ let queuedSyncRun = null; // { interactive, promise } of a sync waiting for the 
 // dialog open. Runs when no editor dialog is open; interactive is OR-ed.
 let pendingSync = null; // { interactive }
 // The conflict shown in the dialog and the state it was decided on (Rule 3).
-let pendingConflict = null; // { remote, basis: { epoch, localStamp, remoteModifiedTime } }
+let pendingConflict = null; // { remote, reason, basis: { epoch, localStamp, remoteModifiedTime } }
 let lastAutoSyncAt = 0;
 const AUTO_SYNC_MIN_INTERVAL_MS = 60 * 1000;
 const MAX_SYNC_ATTEMPTS = 3;
@@ -76,12 +77,14 @@ if (legacyActiveSortingId !== null && storedCatalog) {
   } catch (err) {
     // Storage full or blocked: the v2 value stays in the stored catalog and is taken over on the
     // next start. The app still starts.
-    console.warn('Aktive Sortierung konnte nicht übernommen werden:', err);
+    console.warn('Could not take over the active sorting:', err);
   }
 }
 
 // Apply initial theme & view mode
 document.documentElement.dataset.theme = state.settings.theme || 'dark';
+// The static texts of index.html from the string catalog, before any module reads or wires them.
+applyTranslations(document);
 // The entered Client ID, else the optional preset (DEFAULT_GOOGLE_CLIENT_ID). The preset is used
 // here only and never copied into the settings.
 driveAdapter.init(effectiveGoogleClientId(state.settings));
@@ -138,17 +141,18 @@ function notify(message, type = 'info') {
 }
 
 // --- Sync Status Indicator ---
-function setSyncIndicator(status, label) {
+// labelKey: the badge label's string catalog key.
+function setSyncIndicator(status, labelKey) {
   // A success state ("Synchronisiert", "Drive aktiv") needs a valid token: a request that started
   // before the token expired can still succeed afterwards. The sync's toast stays; the badge shows
   // the token state ("Neu verbinden") instead.
-  if (status === 'ok' && !driveAdapter.isConnected()) [status, label] = idleSyncState();
+  if (status === 'ok' && !driveAdapter.isConnected()) [status, labelKey] = idleSyncState();
   state.syncStatus = status;
-  state.syncLabel = label;
+  state.syncLabelKey = labelKey;
   const pill = document.getElementById('btn-sync-status');
   const lbl = document.getElementById('sync-status-label');
   pill.className = `sync-pill sync-${status}`;
-  lbl.textContent = label;
+  lbl.textContent = t(labelKey);
   // The empty state's Drive button and hint show only while Drive is not connected (CSS on
   // html.drive-connected). Every token change made by the app (restored at startup, sign-in,
   // "Trennen", account switch, 401) passes through here; armTokenExpiryTimer() covers a token
@@ -226,7 +230,7 @@ function setPendingPushStamps(list) {
   try {
     localStore.saveSettings(state.settings);
   } catch (err) {
-    console.warn('Ausstehende Uploads konnten nicht gespeichert werden:', err);
+    console.warn('Could not store the pending uploads:', err);
   }
 }
 
@@ -252,12 +256,12 @@ function needsDriveReconnect() {
   );
 }
 
-// The idle badge state (connected / reconnect / disconnected / local) as [status, label].
+// The idle badge state (connected / reconnect / disconnected / local) as [status, labelKey].
 function idleSyncState() {
-  if (driveAdapter.isConnected()) return ['ok', 'Drive aktiv'];
-  if (needsDriveReconnect()) return ['warn', 'Neu verbinden'];
-  if (effectiveGoogleClientId(state.settings)) return ['local', 'Drive getrennt'];
-  return ['local', 'Lokal'];
+  if (driveAdapter.isConnected()) return ['ok', 'sync.driveActive'];
+  if (needsDriveReconnect()) return ['warn', 'sync.reconnect'];
+  if (effectiveGoogleClientId(state.settings)) return ['local', 'sync.driveDisconnected'];
+  return ['local', 'sync.local'];
 }
 
 // The only writer of the idle badge state. Busy, conflict and error states are set by the sync
@@ -383,7 +387,7 @@ function downloadCurrentCover(item) {
     try {
       const blob = await driveAdapter.downloadCover(item.coverDriveFileId);
       // Drive may answer 200 with something that is not an image: never cache or show it.
-      if (!(await isDisplayableImage(blob))) throw new Error('Das Cover von Google Drive ist kein lesbares Bild.');
+      if (!(await isDisplayableImage(blob))) throw new Error(t('drive.error.coverNotImage'));
       if (epoch !== syncEpoch) {
         coverDownloadFailures.add(key); // the new epoch's next sync fetches it again
         return null;
@@ -403,7 +407,7 @@ function downloadCurrentCover(item) {
       if (err.message === 'AUTH_EXPIRED') {
         refreshSyncBadge();
       } else if (err?.code !== 'ABORTED') {
-        console.warn(`Cover für ${item.id} konnte nicht von Drive geladen werden:`, err);
+        console.warn(`Could not download the cover of ${item.id} from Drive:`, err);
       }
       return null; // an old copy stays visible (Q36)
     } finally {
@@ -551,7 +555,7 @@ function persistCatalog({ triggerSync = true } = {}) {
   }
   if (triggerSync && state.settings.autoSync) {
     clearTimeout(syncDebounceTimer);
-    setSyncIndicator('busy', 'Synchronisiere…');
+    setSyncIndicator('busy', 'sync.syncing');
     // A full sync, not a bare push: it applies the same guards (conflict, emptied catalog).
     syncDebounceTimer = setTimeout(() => {
       syncWithDrive({ interactive: false });
@@ -567,7 +571,7 @@ function setActiveView(id) {
   try {
     localStore.saveSettings(state.settings);
   } catch (err) {
-    console.warn('Ansicht konnte nicht gespeichert werden:', err);
+    console.warn('Could not store the view:', err);
   }
 }
 
@@ -575,10 +579,6 @@ function updateSettings(patch) {
   state.settings = { ...state.settings, ...patch };
   localStore.saveSettings(state.settings);
   driveAdapter.init(effectiveGoogleClientId(state.settings));
-}
-
-function formatMediaCount(n) {
-  return n === 1 ? '1 Medium' : `${n} Medien`;
 }
 
 // Offline, DNS or blocked requests: fetch() rejects with a TypeError ("Failed to fetch",
@@ -600,15 +600,15 @@ function handleDriveError(err, { silent = false } = {}) {
   }
   if (err?.message === 'AUTH_EXPIRED') {
     refreshSyncBadge();
-    if (!silent) notify('Google-Sitzung abgelaufen. Bitte kurz neu verbinden.', 'error');
+    if (!silent) notify(t('sync.toast.sessionExpired'), 'error');
     return;
   }
   if (isNetworkError(err)) {
-    setSyncIndicator('warn', 'Offline');
-    if (!silent) notify('Keine Verbindung zu Google Drive.', 'error');
+    setSyncIndicator('warn', 'sync.offline');
+    if (!silent) notify(t('sync.toast.offline'), 'error');
     return;
   }
-  setSyncIndicator('warn', 'Sync-Fehler');
+  setSyncIndicator('warn', 'sync.error');
   notify(err?.message || String(err), 'error');
 }
 
@@ -635,7 +635,7 @@ async function uploadMissingLocalCovers(epoch = syncEpoch) {
         uploaded.push({ itemId: item.id, version, driveId });
       } catch (err) {
         if (isNetworkError(err) || err?.code === 'ABORTED') throw err;
-        console.warn('Eigenfoto konnte nicht auf Drive hochgeladen werden:', err);
+        console.warn('Could not upload an own photo to Drive:', err);
       }
     }
   } finally {
@@ -664,7 +664,7 @@ function applyUploadedCovers(uploaded, epoch) {
   try {
     localStore.saveCatalog(staged);
   } catch (err) {
-    const failure = new Error('Katalog konnte auf diesem Gerät nicht gespeichert werden.');
+    const failure = new Error(t('sync.error.catalogNotSaved'));
     failure.cause = err;
     throw failure;
   }
@@ -710,7 +710,7 @@ function recordBaseline(remoteModifiedTime, localUpdatedAt, extra = {}) {
 async function pushToDrive({ silent = false, expectedRemoteModifiedTime, decisionStamp } = {}) {
   const epoch = syncEpoch;
   let attemptStamp = null; // the entry this attempt added to pendingPushStamps
-  setSyncIndicator('busy', 'Synchronisiere…');
+  setSyncIndicator('busy', 'sync.syncing');
   try {
     await uploadMissingLocalCovers(epoch);
     // After "Trennen", an account switch or a clear the token, settings and catalog belong to
@@ -776,7 +776,7 @@ function commitPull(remote, basis, { interactive, conflict = false }) {
   });
   renderAll();
   // Fire-and-forget: changed photos are found on read (resolveCoverUrl), removed ones here.
-  pruneCoverCache(syncEpoch).catch((err) => console.warn('Cover-Cache konnte nicht bereinigt werden:', err));
+  pruneCoverCache(syncEpoch).catch((err) => console.warn('Could not prune the cover cache:', err));
   return true;
 }
 
@@ -785,7 +785,7 @@ function commitPull(remote, basis, { interactive, conflict = false }) {
 function deferSync({ interactive = false, conflict = false } = {}) {
   pendingSync = { interactive: Boolean(pendingSync?.interactive || interactive) };
   if (conflict) {
-    setSyncIndicator('warn', 'Abgleich nötig');
+    setSyncIndicator('warn', 'sync.conflict');
   } else {
     refreshSyncBadge();
   }
@@ -807,16 +807,16 @@ function flushPendingSync() {
 
 // Final success states of a sync or a conflict choice.
 function reportPulled() {
-  setSyncIndicator('ok', 'Synchronisiert');
-  notify(`Katalog von Google Drive aktualisiert (${formatMediaCount(state.catalog.items.length)}).`, 'success');
+  setSyncIndicator('ok', 'sync.synced');
+  notify(t('sync.toast.pulled', { items: t('count.media', { count: state.catalog.items.length }) }), 'success');
 }
 
 function reportPushed({ created = false, toast = true } = {}) {
-  setSyncIndicator('ok', 'Synchronisiert');
+  setSyncIndicator('ok', 'sync.synced');
   if (created) {
-    notify('Ordner /Plattenregal/catalog.json auf Google Drive angelegt.', 'success');
+    notify(t('sync.toast.created'), 'success');
   } else if (toast) {
-    notify('Katalog auf Google Drive gespeichert.', 'success');
+    notify(t('sync.toast.pushed'), 'success');
   }
 }
 
@@ -828,14 +828,14 @@ function showConflict(remotePayload, reason, basis, { interactive }) {
     // Currently unreachable: needsRemoteCatalog() downloads the catalog for every conflict
     // decision (unit-tested). Nothing can be shown, and deciding again would decide the same,
     // so stop with an error badge instead of requesting a sync that could loop.
-    setSyncIndicator('warn', 'Sync-Fehler');
+    setSyncIndicator('warn', 'sync.error');
     return;
   }
   if (isEditorOpen()) {
     deferSync({ interactive, conflict: true });
     return;
   }
-  setSyncIndicator('warn', 'Abgleich nötig');
+  setSyncIndicator('warn', 'sync.conflict');
   openConflictModal(remotePayload, reason, basis);
 }
 
@@ -889,13 +889,13 @@ function syncWithDrive({ interactive = false } = {}) {
 async function runSync({ interactive, pass }) {
   if (!driveAdapter.isConnected()) {
     refreshSyncBadge();
-    if (interactive) notify('Bitte zuerst mit Google Drive verbinden.', 'error');
+    if (interactive) notify(t('sync.toast.notConnected'), 'error');
     return undefined;
   }
   const automatic = !interactive;
   const epoch = syncEpoch;
   const stale = () => epoch !== syncEpoch;
-  setSyncIndicator('busy', 'Prüfe Drive…');
+  setSyncIndicator('busy', 'sync.checking');
   try {
     const remote = await driveAdapter.getRemoteState(state.settings);
     if (stale()) return undefined;
@@ -968,8 +968,8 @@ async function runSync({ interactive, pass }) {
         );
       // falls through
       case 'noop':
-        setSyncIndicator('ok', 'Synchronisiert');
-        if (interactive) notify('Bereits auf dem neuesten Stand.', 'success');
+        setSyncIndicator('ok', 'sync.synced');
+        if (interactive) notify(t('sync.toast.upToDate'), 'success');
         return undefined;
       case 'pull':
         if (commitPull(remotePayload, basis, { interactive })) reportPulled();
@@ -1063,7 +1063,7 @@ function connectDriveFromEmptyState() {
     connectDrive({ prompt: '' });
   } else {
     settingsModal.open({ focusClientId: true });
-    notify('Für Google Drive zuerst eine OAuth Client-ID eintragen oder einen Konfig-Code einfügen.', 'info');
+    notify(t('sync.toast.needClientId'), 'info');
   }
 }
 
@@ -1095,28 +1095,13 @@ function onAppResume() {
   }
 }
 
-const conflictReasonEl = document.getElementById('conflict-reason');
-const CONFLICT_REMOTE_CHANGED_HTML = conflictReasonEl.innerHTML; // static text from index.html
-
 // reason: 'remote-changed' | 'local-emptied' | 'no-baseline' (see conflictReason()).
 // basis: the epoch, local updatedAt and Drive modifiedTime the conflict was decided on (Rule 3).
 function openConflictModal(remotePayload, reason, basis) {
-  pendingConflict = { remote: remotePayload, basis };
+  pendingConflict = { remote: remotePayload, reason, basis };
   const dialog = document.getElementById('conflict-modal');
-  const summary = document.getElementById('conflict-summary');
-  const localDate = new Date(state.catalog.updatedAt).toLocaleString('de-DE');
-  const remoteDate = new Date(remotePayload.catalog.updatedAt).toLocaleString('de-DE');
-  const remoteCount = remotePayload.catalog.items.length;
+  renderConflictTexts();
 
-  if (reason === 'local-emptied') {
-    conflictReasonEl.textContent =
-      `Der Katalog auf diesem Gerät ist leer, auf Google Drive ${remoteCount === 1 ? 'liegt' : 'liegen'} ${formatMediaCount(remoteCount)}.`;
-  } else if (reason === 'no-baseline') {
-    conflictReasonEl.textContent =
-      'Dieses Gerät wurde noch nicht mit Google Drive abgeglichen, und die Kataloge unterscheiden sich.';
-  } else {
-    conflictReasonEl.innerHTML = CONFLICT_REMOTE_CHANGED_HTML;
-  }
   // The highlighted choice: the Drive version for an emptied local catalog, the upload after a
   // change on another device, none at the first connect (no-baseline: e.g. the demo collection
   // against an existing Drive catalog, where neither side is the expected one).
@@ -1128,10 +1113,6 @@ function openConflictModal(remotePayload, reason, basis) {
   btnLocal.classList.toggle('btn-primary', preferred === 'local');
   btnLocal.classList.toggle('btn-secondary', preferred !== 'local');
 
-  summary.innerHTML = `
-    <div><strong>Lokal:</strong> ${formatMediaCount(state.catalog.items.length)} (Stand: ${escapeHtml(localDate)})</div>
-    <div><strong>Google Drive:</strong> ${formatMediaCount(remoteCount)} (Stand: ${escapeHtml(remoteDate)})</div>
-  `;
   if (dialog.open) return;
   // Without a highlighted choice, keyboard focus does not pick a side either: the heading takes it.
   // Otherwise the heading is not focusable, and the dialog focuses its first button as before.
@@ -1140,6 +1121,30 @@ function openConflictModal(remotePayload, reason, basis) {
   else title.removeAttribute('tabindex');
   dialog.showModal();
   if (preferred === null) title.focus();
+}
+
+// The texts of the shown conflict: why it was decided, and both catalogs' counts and dates.
+function renderConflictTexts() {
+  if (!pendingConflict) return;
+  const { remote, reason } = pendingConflict;
+  const reasonEl = document.getElementById('conflict-reason');
+  const remoteCount = remote.catalog.items.length;
+  if (reason === 'local-emptied') {
+    reasonEl.textContent = t('conflict.localEmptied', { count: remoteCount });
+  } else if (reason === 'no-baseline') {
+    reasonEl.textContent = t('conflict.noBaseline');
+  } else {
+    reasonEl.innerHTML = tHtml('conflict.remoteChanged.html');
+  }
+  const side = (labelKey, catalog) =>
+    `<div><strong>${escapeHtml(t(labelKey))}</strong> ${escapeHtml(t('conflict.summary', {
+      items: t('count.media', { count: catalog.items.length }),
+      date: formatDateTime(catalog.updatedAt)
+    }))}</div>`;
+  document.getElementById('conflict-summary').innerHTML = `
+    ${side('conflict.local', state.catalog)}
+    ${side('conflict.remote', remote.catalog)}
+  `;
 }
 
 // Rule 3: a choice runs under the sync lock, after any running sync, and only on the basis the
@@ -1170,7 +1175,7 @@ function runConflictChoice(action) {
 // "Drive-Version übernehmen": only the Drive version the dialog showed, through the Rule-2 gate.
 document.getElementById('btn-conflict-remote').addEventListener('click', () => {
   runConflictChoice(async ({ remote, basis }) => {
-    setSyncIndicator('busy', 'Prüfe Drive…');
+    setSyncIndicator('busy', 'sync.checking');
     let meta;
     try {
       meta = await driveAdapter.getFileMetadata(remote.fileId).catch((err) => {
@@ -1187,8 +1192,8 @@ document.getElementById('btn-conflict-remote').addEventListener('click', () => {
       return;
     }
     if (commitPull(remote, basis, { interactive: true, conflict: true })) {
-      setSyncIndicator('ok', 'Synchronisiert');
-      notify('Google-Drive-Version übernommen.', 'success');
+      setSyncIndicator('ok', 'sync.synced');
+      notify(t('sync.toast.remoteTaken'), 'success');
       // Drive's photos whose earlier download failed (renders do not retry them).
       refreshOutdatedCovers();
     }
@@ -1210,7 +1215,7 @@ document.getElementById('btn-conflict-local').addEventListener('click', () => {
 });
 
 function loadDemoData() {
-  if (state.catalog.items.length > 0 && !confirm('Demo-Sammlung laden? Aktuelle Einträge werden ersetzt.')) {
+  if (state.catalog.items.length > 0 && !confirm(t('demo.confirmReplace'))) {
     return;
   }
   state.catalog = createDemoCatalog();
@@ -1218,7 +1223,7 @@ function loadDemoData() {
   setActiveView(null); // like "Lokalen Katalog leeren": start with "Mein Regal"
   persistCatalog({ triggerSync: true });
   renderAll();
-  notify('Demo-Sammlung geladen.', 'success');
+  notify(t('demo.loaded'), 'success');
 }
 
 // --- Initialize Modals ---
@@ -1266,7 +1271,7 @@ const mediaModal = setupMediaModal({
               existingDriveFileId: previousDriveCoverId
             });
           } catch (err) {
-            console.warn('Cover-Upload auf Drive verzögert:', err);
+            console.warn('Cover upload to Drive deferred:', err);
           }
         }
         // Neither cached nor on Drive: the next sync of this session uploads it from memory.
@@ -1307,10 +1312,10 @@ const mediaModal = setupMediaModal({
       if (coverChanged) coverWritesInFlight.delete(item.id);
     }
     renderAll();
-    notify(isNew ? 'Medium hinzugefügt.' : 'Änderungen gespeichert.', 'success');
+    notify(t(isNew ? 'media.added' : 'media.saved'), 'success');
     // Q38: neither stored on this device nor on Drive, the photo is gone after a reload.
     if (photoCache === 'unavailable' && !item.coverDriveFileId) {
-      notify('Foto ist nur für diese Sitzung gespeichert und noch nicht auf Google Drive – vor dem Neuladen online synchronisieren.', 'warning');
+      notify(t('media.sessionOnlyPhoto'), 'warning');
     }
   },
   onDeleteItem: async (id) => {
@@ -1331,7 +1336,7 @@ const mediaModal = setupMediaModal({
     // meanwhile sees the deletion instead of replacing it with a pull.
     persistCatalog({ triggerSync: true });
     renderAll();
-    notify('Medium gelöscht.');
+    notify(t('media.deleted'));
     forgetCoverUrl(id);
     await localStore.deleteCoverBlob(id);
     if (existing?.coverDriveFileId && driveAdapter.isConnected()) {
@@ -1407,25 +1412,25 @@ const settingsModal = setupSettingsModal({
     for (const field of DRIVE_LINK_FIELDS) unlink[field] = null;
     updateSettings(unlink);
     refreshSyncBadge();
-    notify('Google-Drive-Verbindung getrennt.');
+    notify(t('sync.toast.disconnected'));
   },
   onExportJson: () => exportCatalogJson(state.catalog),
   onExportMarkdown: () => {
     const active = getActiveSorting();
     const groups = applySorting(state.catalog, active, getFilteredItems());
-    exportActiveViewMarkdown(state.catalog, groups, active.name);
+    exportActiveViewMarkdown(state.catalog, groups, sortingName(active));
   },
   onImportJsonFile: async (file) => {
     try {
       const imported = await readImportedJsonFile(file);
-      if (!confirm(`${imported.items.length} Medien importieren und den lokalen Katalog ersetzen?`)) return;
+      if (!confirm(t('import.confirm', { count: imported.items.length }))) return;
       state.catalog = imported;
       dropStaleSessionOnlyCovers(); // kept only for an item still pending with that photo
       persistCatalog({ triggerSync: true });
       renderAll();
-      notify(`${imported.items.length} Medien importiert.`, 'success');
+      notify(t('import.done', { count: imported.items.length }), 'success');
     } catch (err) {
-      notify(`Import fehlgeschlagen: ${err.message}`, 'error');
+      notify(t('import.failed', { message: err.message }), 'error');
     }
   },
   onToggleTheme: () => {
@@ -1450,7 +1455,7 @@ const settingsModal = setupSettingsModal({
     recordBaseline(null, null); // also closes a shown conflict
     renderAll();
     refreshSyncBadge();
-    notify('Lokaler Katalog geleert.');
+    notify(t('settings.data.cleared'));
   }
 });
 
@@ -1534,7 +1539,7 @@ document.addEventListener('keydown', (e) => {
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('./sw.js').catch((err) => {
-      console.warn('Service Worker Registrierung übersprungen:', err);
+      console.warn('Service worker registration skipped:', err);
     });
   });
 }

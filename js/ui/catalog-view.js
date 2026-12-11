@@ -1,3 +1,5 @@
+import { t, formatLabel, sortingName, sortingDescription } from '../i18n/i18n.js';
+
 export function escapeHtml(str) {
   return String(str ?? '')
     .replace(/&/g, '&amp;')
@@ -17,7 +19,7 @@ export function renderSortingsBar({ catalog, activeSortingId, onSelectSorting })
       const icon = s.type === 'shelf' ? '🗄 ' : s.type === 'ai' ? '✦ ' : '';
       const activeClass = s.id === active.id ? ' active' : '';
       const typeClass = ` type-${s.type}`;
-      return `<button type="button" class="sort-pill${activeClass}${typeClass}" data-sort-id="${escapeHtml(s.id)}">${icon}${escapeHtml(s.name)}</button>`;
+      return `<button type="button" class="sort-pill${activeClass}${typeClass}" data-sort-id="${escapeHtml(s.id)}">${icon}${escapeHtml(sortingName(s))}</button>`;
     })
     .join('');
 
@@ -25,7 +27,7 @@ export function renderSortingsBar({ catalog, activeSortingId, onSelectSorting })
     btn.addEventListener('click', () => onSelectSorting(btn.dataset.sortId));
   });
 
-  descEl.textContent = active.description || '';
+  descEl.textContent = sortingDescription(active);
 }
 
 export function renderGenreFilterOptions(items, currentGenre) {
@@ -34,7 +36,7 @@ export function renderGenreFilterOptions(items, currentGenre) {
     a.localeCompare(b, 'de', { sensitivity: 'base' })
   );
 
-  select.innerHTML = `<option value="all">Alle Genres</option>` +
+  select.innerHTML = `<option value="all">${escapeHtml(t('filter.allGenres'))}</option>` +
     genres.map((g) => `<option value="${escapeHtml(g)}">${escapeHtml(g)}</option>`).join('');
 
   select.value = genres.includes(currentGenre) ? currentGenre : 'all';
@@ -63,22 +65,24 @@ export function renderCatalog({
 
   const vinylCount = catalog.items.filter((i) => i.format === 'Vinyl').length;
   const cdCount = catalog.items.filter((i) => i.format === 'CD').length;
-  stats.textContent = `${catalog.items.length} Medien (${vinylCount} Vinyl · ${cdCount} CD)`;
+  stats.textContent = t('header.stats', { count: catalog.items.length, vinyl: vinylCount, cd: cdCount });
 
   if (catalog.items.length === 0) {
+    // The sentence with the Settings button at {link}; the catalog holds text only.
+    const [beforeLink, afterLink = ''] = t('empty.settingsLine').split('{link}');
     // Onboarding for a new user or a new device. The Drive button and its hint (.js-empty-drive)
     // show only while Drive is not connected: main.js sets html.drive-connected, CSS hides them.
     root.innerHTML = `
       <div class="empty-state empty-onboarding">
-        <h3>Dein Plattenregal ist noch leer</h3>
-        <p class="empty-intro">Starte lokal mit deinem ersten Medium oder hole deine bestehende Sammlung von Google Drive.</p>
+        <h3>${escapeHtml(t('empty.title'))}</h3>
+        <p class="empty-intro">${escapeHtml(t('empty.intro'))}</p>
         <div class="empty-actions">
-          <button type="button" class="btn btn-primary" id="empty-add-btn">Lokal starten (+ Medium)</button>
-          <button type="button" class="btn btn-secondary js-empty-drive" id="empty-drive-btn">Mit Google Drive verbinden</button>
-          <button type="button" class="btn btn-ghost" id="empty-demo-btn">Demo-Sammlung laden</button>
+          <button type="button" class="btn btn-primary" id="empty-add-btn">${escapeHtml(t('empty.startLocal'))}</button>
+          <button type="button" class="btn btn-secondary js-empty-drive" id="empty-drive-btn">${escapeHtml(t('empty.connectDrive'))}</button>
+          <button type="button" class="btn btn-ghost" id="empty-demo-btn">${escapeHtml(t('common.loadDemo'))}</button>
         </div>
-        <p class="empty-hint js-empty-drive">Schon eine Sammlung auf Google Drive? Dann zuerst verbinden, nicht die Demo laden.</p>
-        <p class="empty-settings-line">Gemini-API-Key oder Konfig-Code: in den <button type="button" class="btn-link" id="empty-settings-btn">Einstellungen</button>.</p>
+        <p class="empty-hint js-empty-drive">${escapeHtml(t('empty.driveHint'))}</p>
+        <p class="empty-settings-line">${escapeHtml(beforeLink)}<button type="button" class="btn-link" id="empty-settings-btn">${escapeHtml(t('header.settings'))}</button>${escapeHtml(afterLink)}</p>
       </div>
     `;
     root.querySelector('#empty-add-btn')?.addEventListener('click', onOpenAdd);
@@ -93,8 +97,8 @@ export function renderCatalog({
   if (totalVisible === 0) {
     root.innerHTML = `
       <div class="empty-state">
-        <h3>Keine Treffer für deine Filter</h3>
-        <p>Passe Suchbegriff, Format oder Genre an.</p>
+        <h3>${escapeHtml(t('empty.noHits'))}</h3>
+        <p>${escapeHtml(t('empty.noHitsHint'))}</p>
       </div>
     `;
     return;
@@ -119,7 +123,7 @@ export function renderCatalog({
         return `
           <div class="catalog-group">
             ${headerHtml}
-            <p class="hint-text">Dieses Fach ist aktuell leer. <button type="button" class="btn btn-ghost btn-sm js-open-shelf">Regal bearbeiten</button></p>
+            <p class="hint-text">${escapeHtml(t('catalog.sectionEmpty'))} <button type="button" class="btn btn-ghost btn-sm js-open-shelf">${escapeHtml(t('toolbar.editShelf'))}</button></p>
           </div>
         `;
       }
@@ -181,7 +185,7 @@ function renderGridCard(item, idx, showShelfIndex) {
             <span>${escapeHtml(item.artist)}</span>
           </div>
         </div>
-        <span class="media-badge badge-${escapeHtml(item.format)}">${escapeHtml(item.format)}</span>
+        <span class="media-badge badge-${escapeHtml(item.format)}">${escapeHtml(formatLabel(item.format))}</span>
         ${showShelfIndex ? `<span class="shelf-pos-badge">#${idx + 1}</span>` : ''}
       </div>
       <div class="media-card-body">
@@ -209,7 +213,7 @@ function renderListRow(item, idx, showShelfIndex) {
       <div class="row-genre" style="font-size:0.82rem;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
         ${escapeHtml(item.genre)}
       </div>
-      <div><span class="pill-inline pill-${escapeHtml(item.format)}">${escapeHtml(item.format)}</span></div>
+      <div><span class="pill-inline pill-${escapeHtml(item.format)}">${escapeHtml(formatLabel(item.format))}</span></div>
       <div class="row-year" style="font-size:0.82rem;color:var(--text-muted);text-align:right;">${item.year || '–'}</div>
     </article>
   `;

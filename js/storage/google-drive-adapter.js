@@ -1,4 +1,5 @@
 import { migrateCatalog } from '../schema.js';
+import { t } from '../i18n/i18n.js';
 
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 const FOLDER_NAME = 'Plattenregal';
@@ -22,7 +23,7 @@ function requestError(code, message) {
 // metadata; the caller decides again with a fresh sync instead of using a downloaded catalog.
 export class SyncConflictError extends Error {
   constructor({ fileId, modifiedTime }) {
-    super('Die Datenbank auf Google Drive wurde zwischenzeitlich von einem anderen Gerät geändert.');
+    super(t('drive.error.conflict'));
     this.name = 'SyncConflictError';
     this.fileId = fileId;
     this.modifiedTime = modifiedTime;
@@ -127,10 +128,10 @@ export class GoogleDriveAdapter {
   // the consent screen when Google needs it; 'select_account' lets the user pick another account.
   async signIn({ prompt = '', loginHint = '' } = {}) {
     if (!this.clientId) {
-      throw new Error('Bitte zuerst eine Google OAuth Client-ID in den Einstellungen eintragen.');
+      throw new Error(t('drive.error.noClientId'));
     }
     if (!this.isGisLoaded()) {
-      throw new Error('Google Identity Services Script konnte nicht geladen werden (Offline oder Adblocker?).');
+      throw new Error(t('drive.error.gisMissing'));
     }
 
     const hint = (loginHint || '').trim();
@@ -140,14 +141,14 @@ export class GoogleDriveAdapter {
         scope: DRIVE_SCOPE,
         callback: (resp) => {
           if (resp.error) {
-            reject(new Error(`Google-Anmeldung fehlgeschlagen: ${resp.error}`));
+            reject(new Error(t('drive.error.signInFailed', { error: resp.error })));
             return;
           }
           this._storeToken(resp.access_token, resp.expires_in);
           resolve(this.accessToken);
         },
         error_callback: (err) => {
-          reject(new Error(`Google-Anmeldung abgebrochen oder blockiert (${err?.type || 'unbekannt'}).`));
+          reject(new Error(t('drive.error.signInCancelled', { type: err?.type || t('drive.error.unknownType') })));
         }
       };
       const overrides = { prompt };
@@ -195,7 +196,7 @@ export class GoogleDriveAdapter {
       if (!res.ok) {
         const errText = await res.text().catch(() => '');
         if (stopped) throw new Error(stopped);
-        const err = new Error(`Google Drive API Fehler (${res.status}): ${errText.slice(0, 200)}`);
+        const err = new Error(t('drive.error.api', { status: res.status, details: errText.slice(0, 200) }));
         err.status = res.status;
         throw err;
       }
@@ -206,8 +207,8 @@ export class GoogleDriveAdapter {
       if (stopped) throw new Error(stopped);
       return body;
     } catch (err) {
-      if (stopped === 'TIMEOUT') throw requestError('TIMEOUT', 'Google Drive antwortet nicht (Zeitüberschreitung).');
-      if (stopped === 'ABORTED') throw requestError('ABORTED', 'Google-Drive-Anfrage abgebrochen.');
+      if (stopped === 'TIMEOUT') throw requestError('TIMEOUT', t('drive.error.timeout'));
+      if (stopped === 'ABORTED') throw requestError('ABORTED', t('drive.error.aborted'));
       throw err;
     } finally {
       clearTimeout(timer);

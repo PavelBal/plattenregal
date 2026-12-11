@@ -1,4 +1,5 @@
 import { migrateCatalog } from '../schema.js';
+import { t, formatDate, formatLabel } from '../i18n/i18n.js';
 
 function triggerDownload(filename, content, mimeType) {
   const blob = new Blob([content], { type: mimeType });
@@ -21,13 +22,14 @@ export function exportCatalogJson(catalog) {
   triggerDownload(`plattenregal-catalog-${todayStamp()}.json`, json, 'application/json;charset=utf-8');
 }
 
-export function exportActiveViewMarkdown(catalog, groups, sortingName) {
+// The Markdown text of the active view (pure; date: the "Stand" shown).
+export function buildMarkdown(catalog, groups, sortingName, date = new Date()) {
   const lines = [
-    `# Plattenregal – Musiksammlung`,
+    `# ${t('export.markdown.heading')}`,
     ``,
-    `- **Stand:** ${new Date().toLocaleDateString('de-DE')}`,
-    `- **Medien gesamt:** ${catalog.items.length}`,
-    `- **Aktive Sortierung:** ${sortingName}`,
+    `- **${t('export.markdown.date')}:** ${formatDate(date)}`,
+    `- **${t('export.markdown.total')}:** ${catalog.items.length}`,
+    `- **${t('export.markdown.sorting')}:** ${sortingName}`,
     ``
   ];
 
@@ -38,18 +40,22 @@ export function exportActiveViewMarkdown(catalog, groups, sortingName) {
       lines.push(`_${group.subtitle}_`);
     }
     lines.push('');
-    lines.push('| # | Interpret | Album | Format | Jahr | Genre | Zustand | Notizen |');
+    lines.push(t('export.markdown.tableHeader'));
     lines.push('|---:|---|---|---|---:|---|---|---|');
     group.items.forEach((item, idx) => {
       const esc = (v) => String(v ?? '').replace(/\|/g, '\\|').replace(/\n/g, ' ');
       lines.push(
-        `| ${idx + 1} | ${esc(item.artist)} | ${esc(item.title)} | ${esc(item.format)} | ${item.year || '–'} | ${esc(item.genre)} | ${esc(item.condition || '–')} | ${esc(item.notes)} |`
+        `| ${idx + 1} | ${esc(item.artist)} | ${esc(item.title)} | ${esc(formatLabel(item.format))} | ${item.year || '–'} | ${esc(item.genre)} | ${esc(item.condition || '–')} | ${esc(item.notes)} |`
       );
     });
     lines.push('');
   }
 
-  triggerDownload(`plattenregal-${todayStamp()}.md`, lines.join('\n'), 'text/markdown;charset=utf-8');
+  return lines.join('\n');
+}
+
+export function exportActiveViewMarkdown(catalog, groups, sortingName) {
+  triggerDownload(`plattenregal-${todayStamp()}.md`, buildMarkdown(catalog, groups, sortingName), 'text/markdown;charset=utf-8');
 }
 
 export async function readImportedJsonFile(file) {

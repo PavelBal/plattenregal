@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import { CONFIG_CODE_ERRORS, encodeConfigCode, parseConfigCode } from '../js/ui/settings-modal.js';
 import { DEFAULT_GEMINI_MODEL } from '../js/services/gemini-service.js';
+import de from '../js/i18n/de.js';
 
 const CONFIG = {
   googleClientId: '123456789012-abcdefghijklmnopqrstuvwxyz012345.apps.googleusercontent.com',
@@ -104,4 +105,10 @@ test('a huge paste is answered quickly', () => {
 test('non-ASCII values survive the round trip', () => {
   ok(encodeConfigCode({ googleClientId: 'Grüße-ß-✓', geminiApiKey: 'k' }),
     { googleClientId: 'Grüße-ß-✓', geminiApiKey: 'k', geminiModel: DEFAULT_GEMINI_MODEL });
+});
+
+test('every Konfig-Code error is a key of the string catalog', () => {
+  for (const [reason, key] of Object.entries(CONFIG_CODE_ERRORS)) {
+    assert.equal(typeof de[key], 'string', `${reason}: ${key}`);
+  }
 });
