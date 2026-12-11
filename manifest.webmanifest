@@ -1,5 +1,5 @@
 {
-  "name": "Plattenregal – CD & Vinyl Katalog",
+  "name": "Plattenregal – CD & Vinyl Catalog",
   "short_name": "Plattenregal",
   "description": "Personal music catalog for CDs and records with photo recognition, AI sorting and Google Drive sync.",
   "start_url": "./index.html",
