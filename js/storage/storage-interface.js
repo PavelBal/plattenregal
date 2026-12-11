@@ -13,7 +13,7 @@ const COVER_VERSION_HEADER = 'X-Cover-Version';
 // (drive.file access is per project), and it works only on the OAuth client's authorized
 // JavaScript origins. A fallback at sign-in only: never copied into the settings, the catalog,
 // exports or the Konfig-Code.
-export const DEFAULT_GOOGLE_CLIENT_ID = '';
+export const DEFAULT_GOOGLE_CLIENT_ID = '697663404568-djglb2c848v121bmgmbr4uff6nas1ghp.apps.googleusercontent.com';
 
 const trimmed = (value) => (typeof value === 'string' ? value.trim() : '');
 
