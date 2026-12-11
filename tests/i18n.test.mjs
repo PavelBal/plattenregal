@@ -235,7 +235,7 @@ test('English dates use the browser\'s first English locale, German dates de-DE'
     withLanguages(['de-DE', 'en-US'], () => assert.equal(formatDate(value), value.toLocaleDateString('en-US')));
     withLanguages(['fr-FR'], () => assert.equal(formatDateTime(value), value.toLocaleString('en')));
     setLanguage('de');
-    withLanguages(['en-GB'], () => assert.equal(formatDate(value), '1.12.2026'));
+    withLanguages(['en-GB'], () => assert.equal(formatDate(value), value.toLocaleDateString('de-DE')));
   } finally {
     setLanguage('de');
   }
