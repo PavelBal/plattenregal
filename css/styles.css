@@ -63,6 +63,11 @@ body {
   min-height: 100vh;
 }
 
+/* js/i18n/boot.js: hidden until main.js has applied a non-German catalog (no flash of German). */
+html.i18n-pending body {
+  visibility: hidden;
+}
+
 code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.88em;
@@ -611,6 +616,14 @@ code {
 @media (max-width: 480px) {
   .empty-state { padding: 2rem 1rem; }
   .empty-actions { flex-direction: column; align-items: stretch; }
+  /* Phones: the header fits 360 px in both languages with the longest badge label; the counts
+     under the title wrap instead. */
+  .header-inner { padding: 0.65rem 0.75rem; gap: 0.5rem; }
+  .brand { gap: 0.5rem; min-width: 0; }
+  .brand > div { min-width: 0; }
+  .header-actions { gap: 0.35rem; flex-shrink: 0; }
+  .header-actions .btn:not(.btn-icon) { padding-left: 0.6rem; padding-right: 0.6rem; }
+  .sync-pill { padding: 0.35rem 0.55rem; gap: 0.3rem; }
 }
 
 /* Modals (<dialog>) */
@@ -752,6 +765,12 @@ dialog.modal-sm { max-width: 460px; }
   font-size: 0.78rem;
   font-weight: 600;
   color: var(--text-muted);
+}
+/* A label and its control on one line (the language choice next to the theme button). */
+.field-inline {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.45rem;
 }
 
 /* Field label with a "?" help button. The button's negative margin keeps the row as tall as a
@@ -961,6 +980,13 @@ html[data-theme="light"] .help-details a { color: #92400e; }
   display: flex;
   align-items: center;
   gap: 0.3rem;
+  min-width: 0;
+  max-width: 100%;
+}
+/* Long section names shrink the section menu instead of pushing it out of a phone screen. */
+.shelf-item-controls select {
+  min-width: 0;
+  flex: 1 1 auto;
 }
 
 /* AI Preview */

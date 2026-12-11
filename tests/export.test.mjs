@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { applySorting } from '../js/core/sorting-engine.js';
 import { createDemoCatalog, normalizeItem } from '../js/schema.js';
 import { buildMarkdown } from '../js/services/export-service.js';
+import { t } from '../js/i18n/i18n.js';
 
 // Local midday: formatDate() uses the local time zone, so the date is 10.12.2026 in every zone.
 const DATE = new Date(2026, 11, 10, 12);
@@ -13,7 +14,7 @@ const HEAD = '| # | Interpret | Album | Format | Jahr | Genre | Zustand | Notize
 const RULE = '|---:|---|---|---|---:|---|---|---|';
 
 function fixture() {
-  const catalog = createDemoCatalog();
+  const catalog = createDemoCatalog(t);
   catalog.items.push(normalizeItem({
     id: 'x1', artist: 'A | B', title: 'Line\nBreak', format: 'Kassette', year: null, genre: 'Punk', notes: 'x|y'
   }));

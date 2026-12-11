@@ -21,15 +21,21 @@ import { setupMediaModal } from './ui/media-modal.js';
 import { setupShelfEditor } from './ui/shelf-editor.js';
 import { setupSortManager } from './ui/sort-manager.js';
 import { setupSettingsModal } from './ui/settings-modal.js';
-import { applyTranslations, formatDateTime, sortingName, t, tHtml } from './i18n/i18n.js';
+import {
+  LANGUAGES, applyTranslations, formatDateTime, getLanguage, initLanguage, setLanguage, sortingName, t, tHtml
+} from './i18n/i18n.js';
 
 const localStore = new LocalStorageAdapter();
 const driveAdapter = new GoogleDriveAdapter();
 
 const storedCatalog = localStore.loadCatalog();
+const initialSettings = localStore.loadSettings();
+// The UI language (this device's choice, else the browser's) before anything renders or creates
+// content: a new catalog's default sections are named in it.
+initLanguage(initialSettings.language);
 const state = {
-  settings: localStore.loadSettings(),
-  catalog: storedCatalog || createEmptyCatalog(),
+  settings: initialSettings,
+  catalog: storedCatalog || newEmptyCatalog(),
   filters: {
     search: '',
     format: 'all',
@@ -81,10 +87,18 @@ if (legacyActiveSortingId !== null && storedCatalog) {
   }
 }
 
+// A new, empty catalog whose default sections are named in the app language (content the app
+// creates is stored in the language of that moment).
+function newEmptyCatalog() {
+  return createEmptyCatalog([t('catalog.section.vinyl'), t('catalog.section.cds')]);
+}
+
 // Apply initial theme & view mode
 document.documentElement.dataset.theme = state.settings.theme || 'dark';
-// The static texts of index.html from the string catalog, before any module reads or wires them.
+// The static texts of index.html from the string catalog, before any module reads or wires them,
+// and the conflict dialog's default reason (the other nodes the code renders follow below).
 applyTranslations(document);
+renderConflictTexts();
 // The entered Client ID, else the optional preset (DEFAULT_GOOGLE_CLIENT_ID). The preset is used
 // here only and never copied into the settings.
 driveAdapter.init(effectiveGoogleClientId(state.settings));
@@ -567,11 +581,17 @@ function persistCatalog({ triggerSync = true } = {}) {
 // keeps the view in memory and is only logged: it must never stop a render, a catalog save or a
 // sync.
 function setActiveView(id) {
-  state.settings = { ...state.settings, activeSortingId: id };
+  saveDeviceSetting({ activeSortingId: id }, 'the view');
+}
+
+// Stores a per-device view setting (view, language). A failed write (storage full or blocked)
+// keeps the value in memory for this session and is only logged.
+function saveDeviceSetting(patch, what) {
+  state.settings = { ...state.settings, ...patch };
   try {
     localStore.saveSettings(state.settings);
   } catch (err) {
-    console.warn('Could not store the view:', err);
+    console.warn(`Could not store ${what}:`, err);
   }
 }
 
@@ -1124,10 +1144,14 @@ function openConflictModal(remotePayload, reason, basis) {
 }
 
 // The texts of the shown conflict: why it was decided, and both catalogs' counts and dates.
+// Without one, the dialog's default reason (startup, language switch).
 function renderConflictTexts() {
-  if (!pendingConflict) return;
-  const { remote, reason } = pendingConflict;
   const reasonEl = document.getElementById('conflict-reason');
+  if (!pendingConflict) {
+    reasonEl.innerHTML = tHtml('conflict.remoteChanged.html');
+    return;
+  }
+  const { remote, reason } = pendingConflict;
   const remoteCount = remote.catalog.items.length;
   if (reason === 'local-emptied') {
     reasonEl.textContent = t('conflict.localEmptied', { count: remoteCount });
@@ -1218,7 +1242,7 @@ function loadDemoData() {
   if (state.catalog.items.length > 0 && !confirm(t('demo.confirmReplace'))) {
     return;
   }
-  state.catalog = createDemoCatalog();
+  state.catalog = createDemoCatalog(t);
   dropStaleSessionOnlyCovers();
   setActiveView(null); // like "Lokalen Katalog leeren": start with "Mein Regal"
   persistCatalog({ triggerSync: true });
@@ -1438,6 +1462,7 @@ const settingsModal = setupSettingsModal({
     document.documentElement.dataset.theme = next;
     updateSettings({ theme: next });
   },
+  onSetLanguage: (lang) => switchLanguage(lang),
   onLoadDemo: loadDemoData,
   // Rule 1: resets this device at once, as an epoch change: every sync, choice and conflict of the
   // old epoch abandons itself and writes nothing. Without a baseline the next sync takes the
@@ -1448,7 +1473,7 @@ const settingsModal = setupSettingsModal({
     bumpSyncEpoch({ abortWrites: false });
     clearTimeout(syncDebounceTimer);
     pendingSync = null;
-    state.catalog = createEmptyCatalog();
+    state.catalog = newEmptyCatalog();
     sessionOnlyCovers.clear();
     localStore.saveCatalog(state.catalog);
     setActiveView(null); // an emptied device starts with "Mein Regal"
@@ -1458,6 +1483,33 @@ const settingsModal = setupSettingsModal({
     notify(t('settings.data.cleared'));
   }
 });
+
+// --- Language (issue #24) ---
+// The language is a per-device view setting like the theme: switching it applies at once, without
+// a reload, and changes no catalog data, no stamp and starts no sync. Only Settings can be open
+// meanwhile (every other dialog is modal); its typed, unsaved fields stay.
+function switchLanguage(lang) {
+  if (!LANGUAGES.includes(lang)) return;
+  saveDeviceSetting({ language: lang }, 'the language'); // only an explicit choice is stored
+  if (lang === getLanguage()) return;
+  setLanguage(lang);
+  // A catalog this device never saved nor synced is still the untouched new one: its default
+  // sections follow the language. A saved catalog, or one an upload has sent (confirmed, in
+  // flight or with its answer lost: pendingPushStamps), is never changed.
+  const { driveFileId, lastSyncedLocalUpdatedAt, lastRemoteModifiedTime, pendingPushStamps } = state.settings;
+  const synced = driveFileId || lastSyncedLocalUpdatedAt || lastRemoteModifiedTime || pendingPushStamps?.length > 0;
+  if (!localStore.hasStoredCatalog() && !synced && state.catalog.items.length === 0) {
+    state.catalog.shelf.sections = newEmptyCatalog().shelf.sections;
+  }
+  applyTranslations(document);
+  // The nodes the code renders (CLAUDE.md, "UI strings").
+  document.getElementById('sync-status-label').textContent = t(state.syncLabelKey);
+  renderAll();
+  renderConflictTexts();
+  mediaModal.retranslate();
+  settingsModal.retranslate();
+  sortManager.retranslate();
+}
 
 // --- Global Event Listeners ---
 document.getElementById('btn-add-media').addEventListener('click', () => mediaModal.open(null));
@@ -1547,4 +1599,6 @@ if ('serviceWorker' in navigator) {
 // Initial Render
 refreshSyncBadge();
 renderAll();
+// js/i18n/boot.js hid the page for a non-German start until the catalog was applied.
+document.documentElement.classList.remove('i18n-pending');
 maybeAutoSync();

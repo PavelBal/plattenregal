@@ -199,7 +199,7 @@ def preset_module(preset):
 
 def open_page(browser, local=None, session=None, clock=False, gis_mode='ok', preset='', **drive_opts):
     """preset: the DEFAULT_GOOGLE_CLIENT_ID the app is served with ('' or a fake value)."""
-    ctx = browser.new_context(service_workers='block')
+    ctx = browser.new_context(service_workers='block', locale='de-DE')
     ctx.set_default_timeout(5000)
     pg = ctx.new_page()
     pg.on('pageerror', lambda e: errors.append(f'pageerror: {e}'))

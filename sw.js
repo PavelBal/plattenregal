@@ -1,4 +1,4 @@
-const CACHE_NAME = 'plattenregal-shell-v10';
+const CACHE_NAME = 'plattenregal-shell-v11';
 const APP_SHELL = [
   './',
   './index.html',
@@ -11,6 +11,8 @@ const APP_SHELL = [
   './js/schema.js',
   './js/i18n/i18n.js',
   './js/i18n/de.js',
+  './js/i18n/en.js',
+  './js/i18n/boot.js',
   './js/storage/storage-interface.js',
   './js/storage/google-drive-adapter.js',
   './js/services/gemini-service.js',

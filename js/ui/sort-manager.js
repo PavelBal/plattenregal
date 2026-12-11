@@ -1,5 +1,5 @@
 import { generateId, SORT_FIELDS } from '../schema.js';
-import { t, formatLabel, ruleSortingDescription, sortFieldLabel, sortingDescription } from '../i18n/i18n.js';
+import { t, formatLabel, sortFieldLabel, sortingDescription } from '../i18n/i18n.js';
 import { suggestSorting } from '../services/gemini-service.js';
 import { convertSortingToShelfSections } from '../core/sorting-engine.js';
 import { escapeHtml } from './catalog-view.js';
@@ -39,10 +39,20 @@ export function setupSortManager({
   }
   populateFieldSelects();
 
+  // The form's heading: new, or editing the sorting with that ID.
+  function renderHeading() {
+    const editing = editIdInput.value
+      ? getState().catalog.sortings.find((s) => s.id === editIdInput.value)
+      : null;
+    heading.textContent = editing ? t('sortManager.editHeading', { name: editing.name }) : t('sortManager.newHeading');
+  }
+
+  renderHeading();
+
   function resetForm() {
     form.reset();
     editIdInput.value = '';
-    heading.textContent = t('sortManager.newHeading');
+    renderHeading();
     c1Field.value = 'artist';
     c1Dir.value = 'asc';
     c2Field.value = 'year';
@@ -99,7 +109,7 @@ export function setupSortManager({
         c2Dir.value = s.criteria[1]?.direction || 'asc';
         c3Field.value = s.criteria[2]?.field || '';
         c3Dir.value = s.criteria[2]?.direction || 'asc';
-        heading.textContent = t('sortManager.editHeading', { name: s.name });
+        renderHeading();
         btnReset.hidden = false;
       });
     });
@@ -124,6 +134,8 @@ export function setupSortManager({
     if (c2Field.value) criteria.push({ field: c2Field.value, direction: c2Dir.value });
     if (c3Field.value) criteria.push({ field: c3Field.value, direction: c3Dir.value });
 
+    // The description is generated from the criteria when shown, in the app language
+    // (sortingDescription()); none is stored.
     const sorting = {
       id: editIdInput.value || generateId('sort'),
       name,
@@ -131,7 +143,7 @@ export function setupSortManager({
       builtin: false,
       groupBy: groupBySelect.value,
       criteria,
-      description: ruleSortingDescription(criteria)
+      description: ''
     };
 
     onSaveSorting(sorting, true);
@@ -192,25 +204,7 @@ export function setupSortManager({
       lastAiResult = suggestion;
       aiResultName.value = suggestion.name;
       aiResultDesc.textContent = suggestion.description;
-
-      const itemMap = new Map(catalog.items.map((i) => [i.id, i]));
-      aiResultGroups.innerHTML = suggestion.groups
-        .map((g) => {
-          const list = g.itemIds
-            .map((id) => {
-              const item = itemMap.get(id);
-              return item ? `<li>${escapeHtml(item.artist)} – ${escapeHtml(item.title)} (${escapeHtml(formatLabel(item.format))})</li>` : '';
-            })
-            .join('');
-          return `
-            <div class="ai-group-card">
-              <h4>${escapeHtml(g.title)} (${g.itemIds.length})</h4>
-              ${g.rationale ? `<p class="hint-text" style="margin:0;">${escapeHtml(g.rationale)}</p>` : ''}
-              <ul class="ai-group-items">${list}</ul>
-            </div>
-          `;
-        })
-        .join('');
+      renderAiGroups();
 
       aiPreview.hidden = false;
       aiStatus.textContent = t('ai.status.done', { count: suggestion.groups.length });
@@ -221,6 +215,29 @@ export function setupSortManager({
       btnRunAi.disabled = false;
     }
   });
+
+  // The suggested groups with their items (format labels in the app language).
+  function renderAiGroups() {
+    const { catalog } = getState();
+    const itemMap = new Map(catalog.items.map((i) => [i.id, i]));
+    aiResultGroups.innerHTML = lastAiResult.groups
+      .map((g) => {
+        const list = g.itemIds
+          .map((id) => {
+            const item = itemMap.get(id);
+            return item ? `<li>${escapeHtml(item.artist)} – ${escapeHtml(item.title)} (${escapeHtml(formatLabel(item.format))})</li>` : '';
+          })
+          .join('');
+        return `
+          <div class="ai-group-card">
+            <h4>${escapeHtml(g.title)} (${g.itemIds.length})</h4>
+            ${g.rationale ? `<p class="hint-text" style="margin:0;">${escapeHtml(g.rationale)}</p>` : ''}
+            <ul class="ai-group-items">${list}</ul>
+          </div>
+        `;
+      })
+      .join('');
+  }
 
   btnSaveAi.addEventListener('click', () => {
     if (!lastAiResult) return;
@@ -262,5 +279,13 @@ export function setupSortManager({
     aiModal.showModal();
   }
 
-  return { openSortManager, openAiSort };
+  // After a language switch: the texts that open() does not render again. Both dialogs are modal,
+  // so neither is open while Settings switches; open() resets the form and the saved list.
+  function retranslate() {
+    populateFieldSelects();
+    renderHeading();
+    if (lastAiResult) renderAiGroups(); // a suggestion still shown; its texts are the AI's own
+  }
+
+  return { openSortManager, openAiSort, retranslate };
 }

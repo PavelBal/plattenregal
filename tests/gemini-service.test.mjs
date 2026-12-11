@@ -3,11 +3,15 @@ import assert from 'node:assert/strict';
 
 import {
   DEFAULT_GEMINI_MODEL,
+  MAX_PROMPT_GENRES,
   analyzeCoverImage,
+  collectionGenres,
   migrateGeminiModel,
   suggestSorting,
   testGeminiConnection
 } from '../js/services/gemini-service.js';
+import { setLanguage } from '../js/i18n/i18n.js';
+import en from '../js/i18n/en.js';
 
 const RAW_KEY = '  test-key-123  ';
 const KEY = 'test-key-123';
@@ -153,7 +157,8 @@ for (const model of [undefined, '', '   ']) {
   });
 }
 
-// --- Exact request texts (issue #24): the prompts move into the string catalog unchanged. ---
+// --- Exact request texts (issue #24): the prompts live in the string catalog. The confidence values
+// are high | medium | low in both languages (shown via confidenceLabel()). ---
 
 const COVER_PROMPT = `Du bist ein Musik-Archivar. Analysiere das Foto einer CD, Schallplatte (Vinyl), eines Covers, eines Labels oder Barcodes.
 Identifiziere das Album so präzise wie möglich. Antworte ausschließlich mit einem JSON-Objekt mit exakt diesen Feldern:
@@ -167,7 +172,7 @@ Identifiziere das Album so präzise wie möglich. Antworte ausschließlich mit e
   "label": "Plattenlabel falls bekannt oder sichtbar, sonst leerer String",
   "catalogNumber": "Katalognummer falls sichtbar, sonst leerer String",
   "notes": "Kurze sachliche Info (z. B. Edition, Besonderheit, Live-Album) oder leerer String",
-  "confidence": "hoch" | "mittel" | "niedrig"
+  "confidence": "high" | "medium" | "low"
 }
 Wenn etwas unklar ist, schätze plausibel oder lasse es leer (year: null). Keine Erklärtexte außerhalb des JSON.`;
 
@@ -250,4 +255,78 @@ test('error messages of the Gemini service', async () => {
   await assert.rejects(testGeminiConnection({ apiKey: RAW_KEY, model: MODEL }), { message: 'Gemini API Fehler: HTTP 500' });
   stubFetch(() => jsonResponse(400, { error: { message: 'Bad model' } }));
   await assert.rejects(testGeminiConnection({ apiKey: RAW_KEY, model: MODEL }), { message: 'Gemini API Fehler: Bad model' });
+});
+
+// --- The collection's genres and English requests (issue #24, Q57) ---
+
+const GENRE_LINE_DE = (genres) => `Genres, die schon in der Sammlung vorkommen: ${JSON.stringify(genres)}
+Wenn eines davon passt, verwende es für "genre" genau so geschrieben; sonst nenne ein passendes Genre (wie in den Beispielen oben).`;
+
+test('collectionGenres(): each genre once, most frequent first, ties alphabetical', () => {
+  const list = [{ genre: 'Rock' }, { genre: 'jazz' }, { genre: ' Rock ' }, { genre: 'Ambient' }, { genre: '' }, {}, { genre: 'Ärger' }, { genre: 'Jazz' }];
+  assert.deepEqual(collectionGenres(list), ['Rock', 'Ambient', 'Ärger', 'jazz', 'Jazz']);
+  assert.deepEqual(collectionGenres([]), []);
+});
+
+test('analyzeCoverImage sends the collection\'s genres and takes their spelling', async () => {
+  const calls = stubFetch(okResponse('{"artist":"A","title":"X","genre":"hip-hop "}'));
+  const info = await analyzeCoverImage({ apiKey: RAW_KEY, model: MODEL, base64: 'AAAA', existingGenres: ['Hip-Hop', 'Jazz'] });
+  assert.equal(JSON.parse(calls[0].options.body).contents[0].parts[0].text, `${COVER_PROMPT}\n${GENRE_LINE_DE(['Hip-Hop', 'Jazz'])}`);
+  assert.equal(info.genre, 'Hip-Hop');
+  // A new genre stays as answered; no genres, no genre line.
+  stubFetch(okResponse('{"genre":"Shoegaze"}'));
+  assert.equal((await analyzeCoverImage({ apiKey: RAW_KEY, model: MODEL, base64: 'AAAA', existingGenres: ['Jazz'] })).genre, 'Shoegaze');
+  const plain = stubFetch(okResponse('{"genre":"Jazz"}'));
+  await analyzeCoverImage({ apiKey: RAW_KEY, model: MODEL, base64: 'AAAA', existingGenres: [] });
+  assert.equal(JSON.parse(plain[0].options.body).contents[0].parts[0].text, COVER_PROMPT);
+  // The empty-genre fills are not suggested, but their spelling is still taken.
+  const fills = stubFetch(okResponse('{"genre":"sonstiges"}'));
+  const filled = await analyzeCoverImage({ apiKey: RAW_KEY, model: MODEL, base64: 'AAAA', existingGenres: ['Sonstiges', 'Jazz', 'Other'] });
+  assert.equal(JSON.parse(fills[0].options.body).contents[0].parts[0].text, `${COVER_PROMPT}\n${GENRE_LINE_DE(['Jazz'])}`);
+  assert.equal(filled.genre, 'Sonstiges');
+  const onlyFills = stubFetch(okResponse('{"genre":"Jazz"}'));
+  await analyzeCoverImage({ apiKey: RAW_KEY, model: MODEL, base64: 'AAAA', existingGenres: ['Other'] });
+  assert.equal(JSON.parse(onlyFills[0].options.body).contents[0].parts[0].text, COVER_PROMPT);
+  // At most MAX_PROMPT_GENRES are sent; the spelling of any of them is taken.
+  const many = Array.from({ length: MAX_PROMPT_GENRES + 5 }, (_, i) => `Genre ${i}`);
+  const capped = stubFetch(okResponse(`{"genre":"genre ${MAX_PROMPT_GENRES + 2}"}`));
+  const last = await analyzeCoverImage({ apiKey: RAW_KEY, model: MODEL, base64: 'AAAA', existingGenres: many });
+  assert.equal(JSON.parse(capped[0].options.body).contents[0].parts[0].text,
+    `${COVER_PROMPT}\n${GENRE_LINE_DE(many.slice(0, MAX_PROMPT_GENRES))}`);
+  assert.equal(last.genre, `Genre ${MAX_PROMPT_GENRES + 2}`);
+});
+
+test('English: the prompts, the genre line and the fallbacks follow the app language', async () => {
+  try {
+    setLanguage('en');
+    const cover = stubFetch(okResponse('{"genre":"rock","confidence":"high"}'));
+    const info = await analyzeCoverImage({ apiKey: RAW_KEY, model: MODEL, base64: 'AAAA', existingGenres: ['Rock'] });
+    const coverText = JSON.parse(cover[0].options.body).contents[0].parts[0].text;
+    assert.equal(coverText, `${en['gemini.prompt.cover']}\n${en['gemini.prompt.coverGenres'].replace('{genres}', '["Rock"]')}`);
+    assert.match(coverText, /^You are a music archivist\./);
+    assert.match(coverText, /"format": "Vinyl" \| "CD" \| "Kassette" \| "Sonstiges"/); // stored values stay
+    assert.match(coverText, /"confidence": "high" \| "medium" \| "low"/);
+    assert.match(coverText, /otherwise name the genre in English\.$/);
+    assert.equal(info.genre, 'Rock');
+
+    const sorting = stubFetch(okResponse('{"groups":[{"itemIds":["a"]}]}'));
+    const result = await suggestSorting({ apiKey: RAW_KEY, model: MODEL, items, promptText: '' });
+    const sortText = JSON.parse(sorting[0].options.body).contents[0].parts[0].text;
+    assert.equal(sortText, en['gemini.prompt.sorting']
+      .replace('{goal}', en['gemini.prompt.defaultGoal']).replace('{items}', JSON.stringify(compact)));
+    assert.match(sortText, /Write the name, the description, the group titles and the rationales in English\./);
+    assert.equal(sortText.split('\n').pop(), JSON.stringify(compact)); // the item list stays the last line
+    assert.equal(result.name, 'AI sorting');
+    assert.deepEqual(result.groups, [
+      { id: 'ai-g-1', title: 'Group 1', rationale: '', itemIds: ['a'] },
+      { id: 'ai-g-rest', title: 'More items', rationale: 'Added automatically', itemIds: ['b'] }
+    ]);
+
+    const ping = stubFetch(okResponse('{"ok":true}'));
+    await testGeminiConnection({ apiKey: RAW_KEY, model: MODEL });
+    assert.equal(JSON.parse(ping[0].options.body).contents[0].parts[0].text, 'Answer with {"ok": true}');
+    await assert.rejects(testGeminiConnection({ apiKey: '', model: MODEL }), { message: en['gemini.error.noKey'] });
+  } finally {
+    setLanguage('de');
+  }
 });

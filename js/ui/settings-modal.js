@@ -1,5 +1,5 @@
 import { DEFAULT_GEMINI_MODEL, migrateGeminiModel, testGeminiConnection } from '../services/gemini-service.js';
-import { t, formatDateTime } from '../i18n/i18n.js';
+import { t, formatDateTime, getLanguage } from '../i18n/i18n.js';
 
 const CONFIG_CODE_PREFIX = 'PLATTENREGAL_CFG:';
 // Whitespace (including no-break spaces and line breaks) and invisible characters that messengers,
@@ -98,6 +98,7 @@ export function setupSettingsModal({
   onExportMarkdown,
   onImportJsonFile,
   onToggleTheme,
+  onSetLanguage,
   onLoadDemo,
   onClearLocal,
   notify
@@ -114,24 +115,16 @@ export function setupSettingsModal({
   const btnConnect = document.getElementById('btn-gdrive-connect');
   const btnSyncNow = document.getElementById('btn-gdrive-sync-now');
   const btnDisconnect = document.getElementById('btn-gdrive-disconnect');
+  const languageSelect = document.getElementById('setting-language');
   const clientIdPlaceholder = clientIdInput.placeholder;
 
-  function refreshView() {
-    // clientIdSource: 'entered' | 'preset' | null (googleClientIdSource()).
-    const { settings, driveConnected, driveNeedsReconnect, clientIdSource } = getState();
+  // The Drive texts: Client ID placeholder, connect button and status line. Never touches the
+  // fields' values. clientIdSource: 'entered' | 'preset' | null (googleClientIdSource()).
+  function renderDriveTexts() {
+    const { settings, driveConnected, clientIdSource } = getState();
     // The field shows only the Client ID entered here; a preset shows as placeholder.
-    clientIdInput.value = settings.googleClientId || '';
-    const presetActive = clientIdSource === 'preset';
-    clientIdInput.placeholder = presetActive ? t('settings.drive.presetPlaceholder') : clientIdPlaceholder;
-    autoSyncCheck.checked = Boolean(settings.autoSync);
-    geminiKeyInput.value = settings.geminiApiKey || '';
-    geminiModelInput.value = settings.geminiModel || DEFAULT_GEMINI_MODEL;
-
+    clientIdInput.placeholder = clientIdSource === 'preset' ? t('settings.drive.presetPlaceholder') : clientIdPlaceholder;
     btnConnect.textContent = t(driveConnected ? 'settings.drive.reconnect' : 'settings.drive.connect');
-    btnSyncNow.hidden = !driveConnected;
-    // "Trennen" also in the reconnect state, so a device can be unlinked without signing in again.
-    btnDisconnect.hidden = !(driveConnected || driveNeedsReconnect);
-
     if (driveConnected) {
       const last = settings.lastRemoteModifiedTime
         ? formatDateTime(settings.lastRemoteModifiedTime)
@@ -139,11 +132,25 @@ export function setupSettingsModal({
       gdriveDetail.textContent = t('settings.drive.status.connected', { last });
     } else if (clientIdSource === 'entered') {
       gdriveDetail.textContent = t('settings.drive.status.entered');
-    } else if (presetActive) {
+    } else if (clientIdSource === 'preset') {
       gdriveDetail.textContent = t('settings.drive.status.preset');
     } else {
       gdriveDetail.textContent = t('settings.drive.status.none');
     }
+  }
+
+  function refreshView() {
+    const { settings, driveConnected, driveNeedsReconnect } = getState();
+    clientIdInput.value = settings.googleClientId || '';
+    autoSyncCheck.checked = Boolean(settings.autoSync);
+    geminiKeyInput.value = settings.geminiApiKey || '';
+    geminiModelInput.value = settings.geminiModel || DEFAULT_GEMINI_MODEL;
+    languageSelect.value = getLanguage();
+
+    btnSyncNow.hidden = !driveConnected;
+    // "Trennen" also in the reconnect state, so a device can be unlinked without signing in again.
+    btnDisconnect.hidden = !(driveConnected || driveNeedsReconnect);
+    renderDriveTexts();
   }
 
   function saveFormSettings() {
@@ -237,7 +244,7 @@ export function setupSettingsModal({
     notify(message, 'success');
   });
 
-  setupHelpGuides(getState);
+  const helpGuides = setupHelpGuides(getState);
 
   document.getElementById('btn-export-json').addEventListener('click', onExportJson);
   document.getElementById('btn-export-md').addEventListener('click', onExportMarkdown);
@@ -251,6 +258,8 @@ export function setupSettingsModal({
   });
 
   document.getElementById('btn-toggle-theme').addEventListener('click', onToggleTheme);
+  // Applies at once, like the theme: no reload, no catalog change, no sync.
+  languageSelect.addEventListener('change', () => onSetLanguage(languageSelect.value));
   document.getElementById('btn-load-demo').addEventListener('click', () => {
     onLoadDemo();
     dialog.close();
@@ -273,7 +282,18 @@ export function setupSettingsModal({
     }
   }
 
-  return { open, refreshView };
+  // After a language switch (applyTranslations() has re-set the static texts): the texts this
+  // module renders. Typed, unsaved fields stay as they are (no refreshView()); the results of the
+  // Gemini test and the Konfig-Code are cleared, as they are on open().
+  function retranslate() {
+    languageSelect.value = getLanguage();
+    renderDriveTexts();
+    geminiTestRes.textContent = '';
+    configCodeRes.textContent = '';
+    helpGuides.retranslate();
+  }
+
+  return { open, refreshView, retranslate };
 }
 
 // Step-by-step guides behind the "?" buttons (#help-modal, static texts in index.html). Not an
@@ -288,8 +308,12 @@ function setupHelpGuides(getState) {
   };
   let opener = null;
 
-  // The website a Cloud Console key is restricted to: the origin this app runs on.
-  for (const el of dialog.querySelectorAll('.help-origin')) el.textContent = location.origin;
+  // The website a Cloud Console key is restricted to: the origin this app runs on. Filled again
+  // after each language switch, which re-sets the blocks holding these spans.
+  function fillOrigins() {
+    for (const el of dialog.querySelectorAll('.help-origin')) el.textContent = location.origin;
+  }
+  fillOrigins();
 
   function show(topic) {
     for (const [name, ids] of Object.entries(guides)) {
@@ -321,4 +345,6 @@ function setupHelpGuides(getState) {
     if (opener?.isConnected) opener.focus();
     opener = null;
   });
+
+  return { retranslate: fillOrigins };
 }

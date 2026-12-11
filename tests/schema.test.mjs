@@ -7,6 +7,7 @@ import {
   SCHEMA_VERSION, migrateCatalog, normalizeItem, createEmptyCatalog, createDemoCatalog, isCoverCurrent, hasOwnCover,
   isCoverPending, isOwnPendingCopy
 } from '../js/schema.js';
+import { setLanguage, t } from '../js/i18n/i18n.js';
 
 const V2_CATALOG = {
   schemaVersion: 2,
@@ -54,7 +55,7 @@ test('a v3 catalog that still carries activeSortingId (old client, import) loses
 });
 
 test('new, demo and fallback catalogs carry no activeSortingId', () => {
-  for (const catalog of [createEmptyCatalog(), createDemoCatalog(), migrateCatalog(null), migrateCatalog([])]) {
+  for (const catalog of [createEmptyCatalog(), createDemoCatalog(t), migrateCatalog(null), migrateCatalog([])]) {
     assert.equal('activeSortingId' in catalog, false);
     assert.equal(catalog.schemaVersion, 4);
   }
@@ -106,7 +107,7 @@ test('normalizeItem: a missing, empty or non-string coverUpdatedAt becomes null'
 });
 
 test('new and demo catalogs carry coverUpdatedAt null on every item', () => {
-  for (const item of createDemoCatalog().items) assert.equal(item.coverUpdatedAt, null);
+  for (const item of createDemoCatalog(t).items) assert.equal(item.coverUpdatedAt, null);
 });
 
 test('isCoverCurrent: truth table of item version against cached version', () => {
@@ -181,4 +182,83 @@ test('migrateCatalog() ignores groupings and sort fields named like object proto
   assert.deepEqual(custom.map((s) => s.groupBy), ['none', 'none', 'none', 'genre']);
   for (const s of custom.slice(0, 3)) assert.deepEqual(s.criteria, [{ field: 'year', direction: 'desc' }]);
   assert.deepEqual(custom[3].criteria, []);
+});
+
+// --- Language (issue #24): loading and migrating never depend on it ---
+
+test('migrateCatalog() and normalizeItem() give the same result in German and English', (ctx) => {
+  // A fixed clock: the fallback timestamps (items without addedAt/updatedAt, a catalog without
+  // updatedAt) must not differ between the two calls. Restored when the test ends.
+  ctx.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-01T09:30:00.000Z') });
+  const t0 = '2026-11-01T10:00:00.000Z';
+  const inputs = [
+    V2_CATALOG,
+    V3_CATALOG,
+    // No shelf sections: the fallback sections; empty fields: the item fallbacks.
+    { updatedAt: t0, revision: 3, items: [{ id: 'x1', artist: '', title: ' ', genre: '', format: 'Tonband', addedAt: t0, updatedAt: t0 },
+      { id: 'x2', artist: 'B', title: 'C', format: 'CD', addedAt: t0, updatedAt: t0 }] },
+    // Sections without names, sortings without names, titles or rationales.
+    { updatedAt: t0, revision: 1, items: [{ id: 'y1', artist: 'A', title: 'B', addedAt: t0, updatedAt: t0 }],
+      shelf: { sections: [{ id: 's1', itemIds: ['y1'] }, { id: 's2', name: '', itemIds: [] }] },
+      sortings: [
+        { id: 'ai-1', type: 'ai', createdAt: t0, groups: [{ id: 'g1', itemIds: ['y1'] }, { itemIds: [] }] },
+        { id: 'r-1', type: 'rules', criteria: [{ field: 'year', direction: 'desc' }] },
+        { id: 'r-2', type: 'rules', name: 'Eigene', description: 'Sortiert nach Erscheinungsjahr (↓)', criteria: [] }
+      ] },
+    [{ id: 'z1', artist: 'Array', title: 'Export', addedAt: t0, updatedAt: t0 }]
+  ];
+  try {
+    for (const input of inputs) {
+      setLanguage('de');
+      const german = migrateCatalog(structuredClone(input));
+      setLanguage('en');
+      const english = migrateCatalog(structuredClone(input));
+      assert.deepEqual(english, german);
+    }
+    const raw = { id: 'n1', artist: '', title: '', genre: '', addedAt: t0, updatedAt: t0 };
+    setLanguage('de');
+    const german = normalizeItem(raw);
+    setLanguage('en');
+    assert.deepEqual(normalizeItem(raw), german);
+    assert.deepEqual([german.artist, german.title, german.genre], ['Unbekannter Interpret', 'Unbekanntes Album', 'Sonstiges']);
+    const emptyEn = migrateCatalog(null);
+    setLanguage('de');
+    const emptyDe = migrateCatalog(null);
+    assert.deepEqual(emptyEn, emptyDe);
+    assert.deepEqual(emptyDe.shelf.sections.map((s) => s.name), ['Fach 1 – Vinyl', 'Fach 2 – CDs']);
+    assert.deepEqual(createEmptyCatalog().shelf.sections.map((s) => s.name), ['Fach 1 – Vinyl', 'Fach 2 – CDs']);
+  } finally {
+    setLanguage('de');
+  }
+});
+
+test('the demo collection is created in the app language and otherwise the same', () => {
+  try {
+    setLanguage('de');
+    const german = createDemoCatalog(t);
+    setLanguage('en');
+    const english = createDemoCatalog(t);
+    // German: the texts the demo always had.
+    assert.deepEqual(german.shelf.sections.map((s) => s.name), ['Fach 1 – Vinyl (Wohnzimmer links)', 'Fach 2 – CDs (Sideboard)']);
+    assert.deepEqual(german.items.map((i) => i.notes), ['2LP Gatefold Pressung', 'Erstauflage Jewelcase',
+      '180g Pressung, extrem sauberer Klang', '2LP inkl. Artwork-Beilage', 'Reissue 180g Mono', 'Digipak mit Booklet']);
+    assert.deepEqual(german.items.map((i) => i.tags), [['Favorit', 'Abend'], ['Klassiker', 'Energie'], ['Entspannung', 'Fokus'],
+      ['Abend', 'Atmosphäre'], ['Klassiker', 'Abend'], ['Favorit']]);
+    assert.equal(german.items[2].genre, 'Neoklassik / Ambient');
+    // English.
+    assert.deepEqual(english.shelf.sections.map((s) => s.name), ['Section 1 – Vinyl (living room, left)', 'Section 2 – CDs (sideboard)']);
+    assert.deepEqual(english.items.map((i) => i.tags), [['Favorite', 'Evening'], ['Classic', 'Energy'], ['Relaxation', 'Focus'],
+      ['Evening', 'Atmosphere'], ['Classic', 'Evening'], ['Favorite']]);
+    assert.equal(english.items[2].genre, 'Neoclassical / Ambient');
+    // Everything else is equal.
+    const strip = (c) => ({
+      ...c,
+      updatedAt: null,
+      items: c.items.map((i) => ({ ...i, notes: null, tags: null, genre: i.id === 'demo-3' ? null : i.genre, addedAt: null, updatedAt: null })),
+      shelf: { sections: c.shelf.sections.map((s) => ({ ...s, name: null })) }
+    });
+    assert.deepEqual(strip(english), strip(german));
+  } finally {
+    setLanguage('de');
+  }
 });

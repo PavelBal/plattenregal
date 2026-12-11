@@ -1,7 +1,7 @@
 import { FORMAT_OPTIONS, generateId, normalizeItem } from '../schema.js';
-import { t } from '../i18n/i18n.js';
+import { t, confidenceLabel } from '../i18n/i18n.js';
 import { compressImageFile, searchOfficialCovers } from '../services/cover-service.js';
-import { analyzeCoverImage } from '../services/gemini-service.js';
+import { analyzeCoverImage, collectionGenres } from '../services/gemini-service.js';
 import { escapeHtml } from './catalog-view.js';
 
 export function setupMediaModal({
@@ -42,6 +42,14 @@ export function setupMediaModal({
       btnRemoveCover.hidden = true;
     }
   }
+
+  // The nodes this editor renders, before it is first opened and after a language switch (the
+  // editor is closed then: Settings, where the language is chosen, is modal).
+  function retranslate() {
+    titleEl.textContent = t('media.titleNew');
+    renderPreview(null);
+  }
+  retranslate();
 
   function populateShelfSelect(catalog, itemId) {
     let currentSecId = '';
@@ -134,7 +142,7 @@ export function setupMediaModal({
 
   btnAiAnalyze.addEventListener('click', async () => {
     if (!draftCoverState.pendingPhoto) return;
-    const { settings } = getState();
+    const { settings, catalog } = getState();
     if (!settings.geminiApiKey) {
       notify(t('common.needGeminiKey'), 'error');
       return;
@@ -147,7 +155,8 @@ export function setupMediaModal({
         apiKey: settings.geminiApiKey,
         model: settings.geminiModel,
         base64: draftCoverState.pendingPhoto.base64,
-        mimeType: draftCoverState.pendingPhoto.mimeType
+        mimeType: draftCoverState.pendingPhoto.mimeType,
+        existingGenres: collectionGenres(catalog.items)
       });
 
       if (info.artist) document.getElementById('field-artist').value = info.artist;
@@ -166,7 +175,7 @@ export function setupMediaModal({
         document.getElementById('field-notes').value = info.notes;
       }
 
-      aiStatus.textContent = t('media.status.recognized', { confidence: info.confidence || t('media.confidenceDefault') });
+      aiStatus.textContent = t('media.status.recognized', { confidence: confidenceLabel(info.confidence) });
       notify(t('media.recognizedToast'), 'success');
     } catch (err) {
       aiStatus.textContent = err.message;
@@ -266,7 +275,9 @@ export function setupMediaModal({
       format: document.getElementById('field-format').value,
       year: document.getElementById('field-year').value,
       rating: document.getElementById('field-rating').value,
-      genre: document.getElementById('field-genre').value,
+      // An empty genre is stored in the app language of this moment ("Sonstiges" / "Other", Q56);
+      // normalizeItem()'s own fallback stays German for loading and migrating.
+      genre: document.getElementById('field-genre').value.trim() || t('media.genreEmpty'),
       subgenres: document.getElementById('field-subgenres').value,
       label: document.getElementById('field-label').value,
       catalogNumber: document.getElementById('field-catalog-number').value,
@@ -298,5 +309,5 @@ export function setupMediaModal({
     renderPreview(src);
   }
 
-  return { open, showArrivedCover };
+  return { open, showArrivedCover, retranslate };
 }
