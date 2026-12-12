@@ -3,7 +3,7 @@
 // Browser globals (localStorage, sessionStorage, window.google, fetch) are stubbed per test.
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { GoogleDriveAdapter, SyncConflictError } from '../js/storage/google-drive-adapter.js';
+import { DRIVE_SCOPE, GoogleDriveAdapter, SyncConflictError } from '../js/storage/google-drive-adapter.js';
 
 const TOKEN_KEY = 'plattenregal_gdrive_token';
 
@@ -174,6 +174,60 @@ test('signOut() clears the stored token and revokes it', () => {
   assert.equal(adapter.isConnected(), false);
   assert.equal(localStorage.getItem(TOKEN_KEY), null);
   assert.deepEqual(gis.revoked, ['tok-stored']);
+});
+
+// --- Automatic reconnect by redirect (issue #30) ---
+
+test('DRIVE_SCOPE is drive.file, the scope signIn() asks for', async () => {
+  assert.equal(DRIVE_SCOPE, 'https://www.googleapis.com/auth/drive.file');
+  const adapter = new GoogleDriveAdapter();
+  adapter.init('client-123');
+  await adapter.signIn();
+  assert.equal(gis.init[0].scope, DRIVE_SCOPE);
+});
+
+test('adoptToken() stores a redirect token exactly like signIn() does', async () => {
+  const viaPopup = new GoogleDriveAdapter();
+  viaPopup.init('client-123');
+  await viaPopup.signIn();
+  const popupEntry = JSON.parse(localStorage.getItem(TOKEN_KEY));
+  localStorage.clear();
+  installGis();
+
+  const viaRedirect = new GoogleDriveAdapter();
+  const before = Date.now();
+  viaRedirect.adoptToken('tok-redirect', 3599);
+  const entry = JSON.parse(localStorage.getItem(TOKEN_KEY));
+  assert.deepEqual(Object.keys(entry), Object.keys(popupEntry));
+  assert.equal(entry.accessToken, 'tok-redirect');
+  assert.ok(entry.expiresAt >= before + 3539 * 1000 && entry.expiresAt <= Date.now() + 3539 * 1000);
+  assert.ok(viaRedirect.isConnected());
+  assert.equal(gis.requests.length, 0, 'no requestAccessToken call');
+  assert.equal(sessionStorage.getItem(TOKEN_KEY), null);
+  assert.equal(new GoogleDriveAdapter().accessToken, 'tok-redirect', 'restored after a relaunch');
+});
+
+test('forgetToken() drops the token locally without revoking it', () => {
+  seedToken(localStorage, { accessToken: 'tok-other-account' });
+  const adapter = new GoogleDriveAdapter();
+  adapter.forgetToken();
+  assert.equal(adapter.isConnected(), false);
+  assert.equal(localStorage.getItem(TOKEN_KEY), null);
+  assert.deepEqual(gis.revoked, []);
+});
+
+test('hasRequestsInFlight() is true only while a Drive request runs', async () => {
+  seedToken(localStorage);
+  const adapter = new GoogleDriveAdapter();
+  assert.equal(adapter.hasRequestsInFlight(), false);
+  let answer;
+  fetchImpl = () => new Promise((resolve) => { answer = resolve; });
+  const running = adapter.getFileMetadata('file-1');
+  await Promise.resolve();
+  assert.equal(adapter.hasRequestsInFlight(), true);
+  answer(new Response('{"id":"file-1"}', { status: 200 }));
+  await running;
+  assert.equal(adapter.hasRequestsInFlight(), false);
 });
 
 test('a 401 from Drive clears the stored token and reports AUTH_EXPIRED', async () => {

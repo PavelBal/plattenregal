@@ -1,7 +1,7 @@
 import { migrateCatalog } from '../schema.js';
 import { t } from '../i18n/i18n.js';
 
-const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 const FOLDER_NAME = 'Plattenregal';
 const COVERS_SUBFOLDER = 'covers';
 const CATALOG_FILENAME = 'catalog.json';
@@ -104,6 +104,22 @@ export class GoogleDriveAdapter {
     this.tokenExpiresAt = 0;
     if (onlyIfOwn && this._readStoredAccessToken() !== own) return;
     this._removeStoredToken();
+  }
+
+  // A token from the automatic reconnect's redirect (js/core/drive-redirect.js), stored like one
+  // from signIn(): only here and in plattenregal_gdrive_token.
+  adoptToken(accessToken, expiresInSec) {
+    this._storeToken(accessToken, expiresInSec);
+  }
+
+  // Drops the token on this device without revoking it (a redirect token for another account:
+  // revoking would sign that account out of this app everywhere).
+  forgetToken() {
+    this._clearToken();
+  }
+
+  hasRequestsInFlight() {
+    return this._inFlight.size > 0;
   }
 
   isGisLoaded() {

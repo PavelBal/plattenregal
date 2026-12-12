@@ -146,3 +146,25 @@ test('hasStoredCatalog() tells whether this device ever saved a catalog', () => 
   store.set('plattenregal_catalog_v2', '{"items":[]}');
   assert.equal(adapter.hasStoredCatalog(), true);
 });
+
+// --- Automatic reconnect by redirect (issue #30): the marker is device-local ---
+
+test('the automatic reconnect marker is null by default and kept as stored', () => {
+  assert.equal(DEFAULT_SETTINGS.driveAutoReconnect, null);
+  assert.equal(loadWith(undefined).driveAutoReconnect, null);
+  assert.equal(loadWith({ autoSync: true }).driveAutoReconnect, null, 'settings from older versions: not armed');
+  const marker = { clientKey: 'c0123abcd', blocked: false, strikes: 1, lastTripAt: 5, pending: { state: 'ab', startedAt: 5 } };
+  assert.deepEqual(loadWith({ driveAutoReconnect: marker }).driveAutoReconnect, marker);
+});
+
+test('the Konfig-Code carries no automatic reconnect marker, and importing one keeps this device\'s', () => {
+  const marker = { clientKey: 'c0123abcd', blocked: false, strikes: 0, lastTripAt: 0, pending: { state: 'cd', startedAt: 1 } };
+  const settings = { ...DEFAULT_SETTINGS, googleClientId: FAKE_ENTERED, geminiApiKey: 'k-1', driveAutoReconnect: marker };
+  const payload = configCodePayload(settings);
+  assert.equal('driveAutoReconnect' in payload, false);
+  assert.ok(!JSON.stringify(payload).includes('pending'), 'no pending trip in the code');
+  const parsed = parseConfigCode(encodeConfigCode({ ...payload, driveAutoReconnect: marker }));
+  assert.equal(parsed.ok, true);
+  assert.equal('driveAutoReconnect' in parsed.config, false);
+  assert.equal('driveAutoReconnect' in configImportPatch(parsed.config), false);
+});
