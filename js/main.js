@@ -1252,6 +1252,25 @@ async function maybeAutoReconnect() {
   }
 }
 
+// The startup attempt. Google Identity Services loads as an async script and often arrives after
+// the first render: when only that blocks the trip, it is tried once more as soon as the script has
+// loaded (or failed); every other condition is checked again then.
+function startupAutoReconnect() {
+  const script = document.getElementById('gis-script');
+  if (autoTripBlocker() !== 'no-gis' || !script) {
+    maybeAutoReconnect();
+    return;
+  }
+  let retried = false;
+  const retry = () => {
+    if (retried) return;
+    retried = true;
+    maybeAutoReconnect();
+  };
+  script.addEventListener('load', retry, { once: true });
+  script.addEventListener('error', retry, { once: true });
+}
+
 // The page is inert while it leaves, so no draft can start that the page load would drop. If this
 // document is still here TRIP_LEAVE_TIMEOUT_MS later (timer, or a return to the foreground after
 // that), the trip is given up (Q69): the navigation is stopped, the page usable again and this
@@ -1829,5 +1848,5 @@ document.documentElement.classList.remove('i18n-pending');
 if (authReturn.outcome === 'success') {
   finishRedirectConnect();
 } else if (!maybeAutoSync()) {
-  maybeAutoReconnect();
+  startupAutoReconnect();
 }
