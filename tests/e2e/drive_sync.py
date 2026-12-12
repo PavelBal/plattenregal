@@ -3305,6 +3305,33 @@ try:
             check((pushed_item(d, 'l0') or {}).get('coverDriveFileId') == d.cover_ids.get('l0', 'no upload'), 'pushed with its Drive ID')
             check(g.trips == [] and label(pg) == 'Synchronisiert', f'no trip, synced ({label(pg)})')
 
+        with scenario('145. automatic reconnect (#30): a catalog that could not be stored blocks the trip until a save succeeds'):
+            local = catalog(U0, 2, 'l')
+            d = FakeDrive(remote=local, modified=M0)
+            g = GoogleGrant()
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: {**BASELINE, 'driveAutoReconnect': ARMED_MARKER}, TOKEN_KEY: EXPIRED,
+                                       CATALOG_KEY: local}, google=g, init=FAIL_CATALOG_WRITES + START_OFFLINE)
+            check(wait_label(pg, 'Neu verbinden') and g.probes == 0, f'offline at startup: no trip ({label(pg)})')
+            pg.evaluate('window.__failCatalogWrites = 1')
+            stored = local_stamp(pg)
+            pg.click('#btn-open-settings')  # a JSON import whose save fails: it lives only in memory
+            pg.set_input_files('#import-json-input', files=[{
+                'name': 'backup.json', 'mimeType': 'application/json',
+                'buffer': json.dumps(catalog(U1, 3, 'i')).encode('utf-8')}])
+            check(wait_py(pg, lambda: pg.evaluate('window.__failCatalogWrites') == 0), 'the catalog save failed')
+            pg.evaluate("document.getElementById('settings-modal').close()")
+            wait_js(pg, "!document.getElementById('settings-modal').open")
+            check(local_stamp(pg) == stored, 'the imported catalog lives only in memory')
+            pg.evaluate('window.__online = true')
+            shown = pg.evaluate("""() => { document.dispatchEvent(new Event('visibilitychange'));
+              return document.getElementById('sync-status-label').textContent; }""")
+            check(shown == 'Neu verbinden' and g.probes == 0 and g.trips == [], f'online again: no trip ({shown})')
+            import_catalog(pg, catalog(U1, 3, 'i'))  # the same import again: this save succeeds
+            shown = pg.evaluate("""() => { document.dispatchEvent(new Event('visibilitychange'));
+              return document.getElementById('sync-status-label').textContent; }""")
+            check(shown == 'Verbinde…', f'now the trip starts ({shown})')
+            check(wait_py(pg, lambda: len(g.trips) == 1), f'one trip ({len(g.trips)})')
+
         b.close()
 except Exception as exc:
     failures.append(f'exception: {exc}')

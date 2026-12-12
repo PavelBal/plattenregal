@@ -1754,26 +1754,75 @@ try:
         check(resume(pg) != CONNECTING and no_trip(pg, g), 'no trip while a tap sign-in may still answer')
         ctx.close()
 
-        print('47. the page is still here after leaving: back to "Neu verbinden", counted as unreturned')
-        for how in ['return to the app', 'timeout']:
-            g = FakeGoogle(mode='stay')
-            ctx, pg, log = open_page(b, local={SETTINGS_KEY: ARMED, TOKEN_KEY: EXPIRED}, google=g, clock=how == 'timeout')
-            check(poll(pg, lambda: len(g.trips) == 1), f'{how}: trip requested')
-            st = pg.evaluate("({ inert: document.body.inert, label: document.getElementById('sync-status-label').textContent })")
-            check(st == {'inert': True, 'label': CONNECTING}, f'{how}: the page is inert while it leaves ({st})')
-            if how == 'timeout':
-                pg.clock.run_for(16 * 1000)
-                poll_label(pg, 'Neu verbinden')
-                label_after = badge(pg)['label']
-            else:
-                label_after = resume(pg)
-            st = pg.evaluate("({ inert: document.body.inert, href: location.href })")
-            check(label_after == 'Neu verbinden' and st == {'inert': False, 'href': f'{base}/index.html'},
-                  f'{how}: given up, usable again ({label_after}, {st})')
+        print('47. the page is still here after leaving (Q69): inert, given up after 60 s, only this opening skipped')
+        # 'stay' answers the navigation with 204, so the app document stays alive (a held navigation
+        # would block Playwright's evaluate and clock until it ends).
+        def leaving_state(pg):
+            return pg.evaluate("""() => ({ inert: document.body.inert,
+              label: document.getElementById('sync-status-label').textContent, href: location.href })""")
+
+        def trip_and_give_up(pg, g, n):
+            check(poll(pg, lambda: len(g.trips) == n), f'trip {n} requested')
+            st = leaving_state(pg)
+            check(st['inert'] and st['label'] == CONNECTING, f'trip {n}: the page is inert while it leaves ({st})')
             m = marker(pg)
-            check(m['strikes'] == 1 and m['blocked'] and m['pending'] is None, f'{how}: counted as unreturned ({m})')
-            check(resume(pg) != CONNECTING and len(g.trips) == 1, f'{how}: no second trip')
-            ctx.close()
+            check(m['pending'] is not None, f'trip {n}: pending while leaving ({m})')
+            pg.keyboard.press('n')
+            check(not pg.evaluate("document.getElementById('media-modal').open"), f'trip {n}: the "n" shortcut does nothing')
+            pg.clock.run_for(30 * 1000)
+            label_mid = resume(pg)
+            st = leaving_state(pg)
+            check(label_mid == CONNECTING and st['inert'] and marker(pg)['pending'] is not None,
+                  f'trip {n}: a return to the app after 30 s does not give up ({label_mid}, {st})')
+            pg.clock.run_for(31 * 1000)
+            poll_label(pg, 'Neu verbinden')
+            st = leaving_state(pg)
+            check(st == {'inert': False, 'label': 'Neu verbinden', 'href': f'{base}/index.html'},
+                  f'trip {n}: given up after 60 s, usable again ({st})')
+            check(pg.locator('.media-card').count() == pg.evaluate(
+                "JSON.parse(localStorage.getItem('plattenregal_catalog_v2') || '{\"items\":[]}').items.length"),
+                f'trip {n}: the catalog is rendered again')
+            check(resume(pg) != CONNECTING and len(g.trips) == n, f'trip {n}: no second trip in this opening')
+
+        g = FakeGoogle(mode='stay')
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: ARMED, TOKEN_KEY: EXPIRED}, google=g, clock=True)
+        trip_and_give_up(pg, g, 1)
+        m = marker(pg)
+        check(m['strikes'] == 1 and not m['blocked'] and m['pending'] is None and m['lastTripAt'] > 0,
+              f'one strike, not blocked, trip time kept ({m})')
+        state = g.trips[0]['state']
+        late = urlencode({'access_token': 'tok-late', 'token_type': 'Bearer', 'expires_in': '3599',
+                          'scope': DRIVE_SCOPE, 'state': state})
+        pg.goto(f'{base}/#{late}', wait_until='load')  # the answer arrives after the give-up
+        wait_started(pg)
+        check(ls(pg, TOKEN_KEY) is None and address(pg)['hash'] == '' and is_reconnect(badge(pg)),
+              f'the late answer is not adopted, address cleared ({badge(pg)})')
+        check(marker(pg) == m, f'and changes nothing ({marker(pg)})')
+        tap_badge_and_sync(pg)
+        check(gis(pg)['requests'] == [{'prompt': '', 'login_hint': HINT}], f'a tap reconnects by popup ({gis(pg)["requests"]})')
+        m = marker(pg)
+        check(m['strikes'] == 1 and not m['blocked'], f'the tap keeps the count ({m})')
+        expire_stored_token(pg)
+        patch_marker(pg, lastTripAt=0)
+        reopen(pg)
+        trip_and_give_up(pg, g, 2)  # the next opening tries again
+        m = marker(pg)
+        check(m['strikes'] == 2 and not m['blocked'], f'two give-ups in a row ({m})')
+        patch_marker(pg, lastTripAt=0)
+        reopen(pg)
+        check(no_trip(pg, g, trips=2), 'off: no trip on the next opening')
+        tap_badge_and_sync(pg)
+        expire_stored_token(pg)
+        reopen(pg)
+        check(no_trip(pg, g, trips=2), 'a tap does not re-arm after two in a row')
+        ctx.close()
+
+        print('48. Google Identity Services not loaded: no trip (leaving could cut the script the tap needs)')
+        g = FakeGoogle()
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: ARMED, TOKEN_KEY: EXPIRED}, google=g, init='window.google = undefined;')
+        check(no_trip(pg, g) and is_reconnect(badge(pg)), 'no trip without GIS')
+        check(resume(pg) != CONNECTING and no_trip(pg, g), 'not on a return either')
+        ctx.close()
 
         b.close()
 except Exception as exc:
