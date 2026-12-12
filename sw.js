@@ -1,4 +1,4 @@
-const CACHE_NAME = 'plattenregal-shell-v11';
+const CACHE_NAME = 'plattenregal-shell-v12';
 const APP_SHELL = [
   './',
   './index.html',
@@ -20,6 +20,7 @@ const APP_SHELL = [
   './js/services/export-service.js',
   './js/core/sorting-engine.js',
   './js/core/sync-decision.js',
+  './js/core/drive-redirect.js',
   './js/ui/catalog-view.js',
   './js/ui/media-modal.js',
   './js/ui/shelf-editor.js',
