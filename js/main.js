@@ -84,6 +84,8 @@ const coverWritesInFlight = new Set();
 // The last save of the live catalog failed (storage full or blocked): the catalog lives only in
 // memory, so an automatic reconnect trip (a page load) must wait (CLAUDE.md invariant 6).
 let catalogSaveFailed = false;
+// JSON imports between the file choice and their end (the read and the confirm() can outlast Settings).
+let importsInFlight = 0;
 let syncDebounceTimer = null;
 let syncLock = Promise.resolve(); // serializes syncs and the conflict dialog's choices
 let queuedSyncRun = null; // { interactive, promise } of a sync waiting for the lock
@@ -1196,9 +1198,10 @@ function autoTripBlocker() {
     dialogOpen: isAnyDialogOpen(),
     typing: Boolean(document.activeElement?.matches?.(TEXT_FIELDS)),
     // Anything the page load would lose or cut off: a running sync or Drive request, a cover
-    // write, a photo that lives only in memory, a catalog that could not be stored.
+    // write, a photo that lives only in memory, a catalog that could not be stored, an import.
     busy: (state.syncStatus === 'busy' && !ownBadge) || driveAdapter.hasRequestsInFlight() ||
-      Boolean(queuedSyncRun) || coverWritesInFlight.size > 0 || sessionOnlyCovers.size > 0 || catalogSaveFailed
+      Boolean(queuedSyncRun) || coverWritesInFlight.size > 0 || sessionOnlyCovers.size > 0 || catalogSaveFailed ||
+      importsInFlight > 0
   });
 }
 
@@ -1683,6 +1686,7 @@ const settingsModal = setupSettingsModal({
     exportActiveViewMarkdown(state.catalog, groups, sortingName(active));
   },
   onImportJsonFile: async (file) => {
+    importsInFlight++;
     try {
       const imported = await readImportedJsonFile(file);
       if (!confirm(t('import.confirm', { count: imported.items.length }))) return;
@@ -1693,6 +1697,8 @@ const settingsModal = setupSettingsModal({
       notify(t('import.done', { count: imported.items.length }), 'success');
     } catch (err) {
       notify(t('import.failed', { message: err.message }), 'error');
+    } finally {
+      importsInFlight--;
     }
   },
   onToggleTheme: () => {
