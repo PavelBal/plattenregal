@@ -16,6 +16,7 @@ import {
 import {
   PROBE_TIMEOUT_MS,
   PROBE_URL,
+  abandoned,
   armed,
   autoReconnectBlocker,
   blocked,
@@ -1169,7 +1170,8 @@ async function finishConnect({ previousHint, switchingAccount = false, viaRedire
 // --- Automatic reconnect by redirect (CLAUDE.md invariant 6, js/core/drive-redirect.js) ---
 let autoTripRunning = false; // the reachability probe is running
 let leavingTimer = null; // set while the page is leaving for Google
-const TRIP_LEAVE_TIMEOUT_MS = 15 * 1000;
+let leavingSince = 0;
+const TRIP_LEAVE_TIMEOUT_MS = 60 * 1000; // Q69
 const TEXT_FIELDS = 'textarea, [contenteditable=""], [contenteditable="true"], input:not([type]), ' +
   'input[type="text"], input[type="search"], input[type="email"], input[type="url"], input[type="number"], ' +
   'input[type="password"], input[type="tel"]';
@@ -1187,6 +1189,7 @@ function autoTripBlocker() {
     now: Date.now(),
     connected: driveAdapter.isConnected(),
     signingIn: connecting,
+    gisLoaded: driveAdapter.isGisLoaded(),
     spent: autoTripSpent,
     online: navigator.onLine,
     visible: document.visibilityState === 'visible',
@@ -1250,10 +1253,12 @@ async function maybeAutoReconnect() {
 }
 
 // The page is inert while it leaves, so no draft can start that the page load would drop. If this
-// document is still here after a while or comes back to the foreground, the trip did not leave:
-// the navigation is stopped and the trip counts as unreturned.
+// document is still here TRIP_LEAVE_TIMEOUT_MS later (timer, or a return to the foreground after
+// that), the trip is given up (Q69): the navigation is stopped, the page usable again and this
+// opening skipped; the give-up counts towards the strike limit (abandoned()).
 function leaveForTrip(url) {
   document.body.inert = true;
+  leavingSince = Date.now();
   leavingTimer = setTimeout(abandonTrip, TRIP_LEAVE_TIMEOUT_MS);
   location.replace(url);
 }
@@ -1265,8 +1270,9 @@ function abandonTrip() {
   window.stop(); // a late answer must not replace the page after the trip was given up
   document.body.inert = false;
   const marker = normalizeMarker(state.settings.driveAutoReconnect);
-  if (marker?.pending) saveAutoReconnect(unreturned(marker));
+  if (marker?.pending) saveAutoReconnect(abandoned(marker));
   if (state.syncLabelKey === 'sync.connecting') refreshSyncBadge();
+  renderAll(); // window.stop() also aborted cover images that were still loading
 }
 
 // A trip came back with a token: the account check runs under the sync lock, so a sync started
@@ -1743,7 +1749,11 @@ document.getElementById('btn-sync-status').addEventListener('click', () => {
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return;
-  abandonTrip(); // still here after leaving for Google
+  if (leavingTimer) {
+    // Still here after leaving for Google: give up only once the trip had its full time.
+    if (Date.now() - leavingSince < TRIP_LEAVE_TIMEOUT_MS) return;
+    abandonTrip();
+  }
   onAppResume();
 });
 
@@ -1792,7 +1802,7 @@ document.getElementById('btn-view-list').addEventListener('click', () => {
 
 // Keyboard shortcuts
 document.addEventListener('keydown', (e) => {
-  if (e.target.matches('input, textarea, select') || document.querySelector('dialog[open]')) return;
+  if (e.target.matches('input, textarea, select') || document.querySelector('dialog[open]') || leavingTimer) return;
   if (e.key === '/') {
     e.preventDefault();
     document.getElementById('search-input').focus();
