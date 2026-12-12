@@ -7,7 +7,7 @@
 # All tokens and IDs are fake. Prints "E2E PASS" and exits 0 on success.
 import sys, os, re, json, base64, threading, http.server, functools, socketserver, time, zlib, struct
 from contextlib import contextmanager
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import urlparse, parse_qs, urlencode
 from playwright.sync_api import sync_playwright, Error as PlaywrightError
 
 root = sys.argv[1]
@@ -334,14 +334,45 @@ def preset_module(preset):
     return out
 
 
-def open_page(browser, drive, local, settle=True, init=None, clock=False, preset='', covers=None):
+class GoogleGrant:
+    """accounts.google.com for the automatic reconnect (issue #30): the reachability probe answers
+    and every trip comes straight back with a token (see FakeGoogle in drive_auth.py)."""
+
+    def __init__(self):
+        self.trips = []
+
+    def handle(self, route):
+        req = route.request
+        u = urlparse(req.url)
+        if u.path == '/gsi/client' and req.resource_type == 'fetch':
+            return route.fulfill(status=200, headers={'Content-Type': 'text/javascript'}, body='')
+        if u.path == '/o/oauth2/v2/auth' and req.resource_type == 'document':
+            q = {k: v[0] for k, v in parse_qs(u.query).items()}
+            self.trips.append(q)
+            answer = urlencode({'access_token': 'tok-redirect', 'token_type': 'Bearer', 'expires_in': '3599',
+                                'scope': 'https://www.googleapis.com/auth/drive.file', 'state': q.get('state', '')})
+            return route.fulfill(status=302, headers={'Location': f"{q.get('redirect_uri', '')}#{answer}"})
+        return route.abort()
+
+
+def client_key(client_id):
+    """js/core/drive-redirect.js clientKey(): FNV-1a (32 bit) over the trimmed ID."""
+    h = 0x811c9dc5
+    for ch in client_id.strip():
+        h = ((h ^ ord(ch)) * 0x01000193) & 0xffffffff
+    return f'c{h:08x}'
+
+
+def open_page(browser, drive, local, settle=True, init=None, clock=False, preset='', covers=None, google=None):
     """clock=True installs Playwright's fake clock, which replaces the window.__nowOffset shim;
     such scenarios move time with pg.clock.run_for() instead. preset: the DEFAULT_GOOGLE_CLIENT_ID
     the app is served with.
     covers: {item ID: (content, version or None)} stored in the cover cache before the app
     starts (version None: a legacy entry without the X-Cover-Version header). The seeding page
     (icons/icon.svg) runs the init scripts too, so covers= cannot be combined with an init that
-    breaks the Cache API (NO_CACHE_API)."""
+    breaks the Cache API (NO_CACHE_API).
+    google: a GoogleGrant for accounts.google.com (otherwise every request there is blocked); the
+    caller waits for the trip (settle is ignored)."""
     ctx = browser.new_context(service_workers='block', locale='de-DE')
     contexts.append(ctx)
     ctx.set_default_timeout(5000)
@@ -357,6 +388,8 @@ def open_page(browser, drive, local, settle=True, init=None, clock=False, preset
             return route.continue_()
         if url.startswith('https://www.googleapis.com/'):
             return drive.handle(route)
+        if google and url.startswith('https://accounts.google.com/'):
+            return google.handle(route)
         if url.startswith('https://covers.example/'):  # official covers in the tests
             return route.fulfill(status=200, headers={'Content-Type': 'image/png', 'Access-Control-Allow-Origin': '*'},
                                  body=photo('official'))
@@ -378,6 +411,8 @@ def open_page(browser, drive, local, settle=True, init=None, clock=False, preset
         for item_id, (content, version) in covers.items():
             put_cover(pg, item_id, content, version)
     pg.goto(f'{base}/index.html', wait_until='load')
+    if google:
+        return ctx, pg
     pg.wait_for_function("document.getElementById('sync-status-label').textContent !== ''")
     if settle:
         wait_idle(pg)
@@ -3216,6 +3251,30 @@ try:
               return name(await (await fetch(img.getAttribute('src'))).text());
             }"""
             check(wait_py(pg, lambda: pg.evaluate(preview) == new_photo), f'and so does the editor ({pg.evaluate(preview)})')
+
+        with scenario('143. automatic reconnect (#30): a local edit and a pending upload stamp survive the trip; the edit is pushed'):
+            # This device uploaded U2, the answer was lost (U2 pending, Drive holds it as M1), then
+            # edited again; the token expired. The next opening reconnects by redirect, and the sync
+            # adopts its own upload and pushes the newer edit without a dialog.
+            newer = catalog('2026-12-06T08:00:00.000Z', 3, 'l')
+            d = FakeDrive(remote=catalog(U2, 2, 'l'), modified=M1)
+            armed = {**BASELINE, 'pendingPushStamps': [U2],
+                     'driveAutoReconnect': {'clientKey': client_key('test-client.example'), 'blocked': False,
+                                            'strikes': 0, 'lastTripAt': 0, 'pending': None}}
+            g = GoogleGrant()
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: armed, TOKEN_KEY: EXPIRED, CATALOG_KEY: newer}, google=g)
+            check(wait_py(pg, lambda: len(g.trips) == 1), f'one trip ({len(g.trips)})')
+            pg.wait_for_url(lambda u: u.split('#')[0] == f'{base}/')
+            pg.wait_for_load_state('load')
+            check(wait_py(pg, lambda: len(d.uploaded) == 1), f'the newer catalog is uploaded ({len(d.uploaded)})')
+            wait_idle(pg)
+            check(not conflict_open(pg), 'no conflict dialog')
+            check(d.remote.get('updatedAt') == newer['updatedAt'], f'Drive holds the newer edit ({d.remote.get("updatedAt")})')
+            check(len(d.remote.get('items', [])) == 3 and cards(pg) == 3, 'the local edit is kept, nothing pulled')
+            check(baseline(pg) == (d.modified, newer['updatedAt']), f'baseline recorded ({baseline(pg)})')
+            check(setting(pg, 'pendingPushStamps') == [], f'the stamp was settled by the adopt ({setting(pg, "pendingPushStamps")})')
+            check(label(pg) == 'Synchronisiert', f'badge ({label(pg)})')
+            check(d.kinds('download') and not d.failed, 'Drive catalog read once the token was back')
 
         b.close()
 except Exception as exc:
