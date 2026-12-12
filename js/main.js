@@ -80,6 +80,9 @@ const sessionOnlyCovers = new Map();
 // Items whose own photo the editor is saving or removing right now: a download or the prune
 // neither overwrites nor deletes their cache entry.
 const coverWritesInFlight = new Set();
+// The last save of the live catalog failed (storage full or blocked): the catalog lives only in
+// memory, so an automatic reconnect trip (a page load) must wait (CLAUDE.md invariant 6).
+let catalogSaveFailed = false;
 let syncDebounceTimer = null;
 let syncLock = Promise.resolve(); // serializes syncs and the conflict dialog's choices
 let queuedSyncRun = null; // { interactive, promise } of a sync waiting for the lock
@@ -615,10 +618,21 @@ function renderAll() {
 }
 
 // --- Persistence & Google Drive Sync ---
+// Every save of the live catalog (or of a staged copy that becomes it) goes through here.
+function storeCatalog(catalog) {
+  try {
+    localStore.saveCatalog(catalog);
+  } catch (err) {
+    catalogSaveFailed = true;
+    throw err;
+  }
+  catalogSaveFailed = false;
+}
+
 function persistCatalog({ triggerSync = true } = {}) {
   state.catalog.updatedAt = new Date().toISOString();
   state.catalog.revision = (state.catalog.revision || 0) + 1;
-  localStore.saveCatalog(state.catalog);
+  storeCatalog(state.catalog);
 
   if (!driveAdapter.isConnected()) {
     // The edit is saved locally; if the token is gone, the badge shows that it is not reaching Drive.
@@ -642,14 +656,16 @@ function setActiveView(id) {
   saveDeviceSetting({ activeSortingId: id }, 'the view');
 }
 
-// Stores a per-device view setting (view, language). A failed write (storage full or blocked)
-// keeps the value in memory for this session and is only logged.
+// Stores a per-device setting (view, language, reconnect marker). A failed write (storage full or
+// blocked) keeps the value in memory for this session and is only logged. Returns whether it was stored.
 function saveDeviceSetting(patch, what) {
   state.settings = { ...state.settings, ...patch };
   try {
     localStore.saveSettings(state.settings);
+    return true;
   } catch (err) {
     console.warn(`Could not store ${what}:`, err);
+    return false;
   }
 }
 
@@ -740,7 +756,7 @@ function applyUploadedCovers(uploaded, epoch) {
     items: state.catalog.items.map((i) => (ids.has(i.id) ? { ...i, coverDriveFileId: ids.get(i.id) } : i))
   };
   try {
-    localStore.saveCatalog(staged);
+    storeCatalog(staged);
   } catch (err) {
     const failure = new Error(t('sync.error.catalogNotSaved'));
     failure.cause = err;
@@ -846,7 +862,7 @@ function commitPull(remote, basis, { interactive, conflict = false }) {
   clearTimeout(syncDebounceTimer);
   state.catalog = remote.catalog;
   dropStaleSessionOnlyCovers();
-  localStore.saveCatalog(state.catalog);
+  storeCatalog(state.catalog);
   recordBaseline(remote.modifiedTime, remote.catalog.updatedAt, {
     driveFileId: remote.fileId,
     driveFolderId: remote.folderId,
@@ -1120,12 +1136,6 @@ async function finishConnect({ previousHint, switchingAccount = false, viaRedire
     handleDriveError(new Error('AUTH_EXPIRED'), { silent: viaRedirect });
     return false;
   }
-  if (viaRedirect && email && email.toLowerCase() !== previousHint.toLowerCase()) {
-    driveAdapter.forgetToken();
-    saveAutoReconnect(blocked(state.settings.driveAutoReconnect));
-    refreshSyncBadge();
-    return false;
-  }
   // Another account's file and folder IDs would fail with 404: forget them before syncing.
   // Reset when the account differs, or cannot be confirmed as the same one: IDs without a
   // stored hint (settings from older versions) or an account picker without a known email.
@@ -1138,6 +1148,12 @@ async function finishConnect({ previousHint, switchingAccount = false, viaRedire
     (email && previousHint && email.toLowerCase() !== previousHint.toLowerCase()) ||
     (email && !previousHint && hasLinkIds) ||
     (switchingAccount && (!email || !previousHint));
+  if (viaRedirect && accountChanged) {
+    driveAdapter.forgetToken();
+    saveAutoReconnect(blocked(state.settings.driveAutoReconnect));
+    refreshSyncBadge();
+    return false;
+  }
   const patch = {
     driveAccountHint: email || (switchingAccount ? '' : previousHint),
     driveAutoReconnect: armed(state.settings.driveAutoReconnect, effectiveGoogleClientId(state.settings))
@@ -1150,18 +1166,16 @@ async function finishConnect({ previousHint, switchingAccount = false, viaRedire
   return true;
 }
 
-// --- Automatic reconnect by redirect (issue #30, js/core/drive-redirect.js) ---
-// Without a valid token, an armed device leaves for Google's OAuth endpoint (prompt=none, the
-// known account as login_hint) and comes back with a token in the URL fragment. Never
-// requestAccessToken(): that needs a tap. Only at startup and on a return to the foreground,
-// when nothing else is going on, at most once per app session and five minutes apart.
+// --- Automatic reconnect by redirect (CLAUDE.md invariant 6, js/core/drive-redirect.js) ---
 let autoTripRunning = false; // the reachability probe is running
+let leavingTimer = null; // set while the page is leaving for Google
+const TRIP_LEAVE_TIMEOUT_MS = 15 * 1000;
 const TEXT_FIELDS = 'textarea, [contenteditable=""], [contenteditable="true"], input:not([type]), ' +
   'input[type="text"], input[type="search"], input[type="email"], input[type="url"], input[type="number"], ' +
   'input[type="password"], input[type="tel"]';
 
 function saveAutoReconnect(marker) {
-  saveDeviceSetting({ driveAutoReconnect: marker }, 'the automatic reconnect state');
+  return saveDeviceSetting({ driveAutoReconnect: marker }, 'the automatic reconnect state');
 }
 
 function autoTripBlocker() {
@@ -1178,14 +1192,14 @@ function autoTripBlocker() {
     visible: document.visibilityState === 'visible',
     dialogOpen: isAnyDialogOpen(),
     typing: Boolean(document.activeElement?.matches?.(TEXT_FIELDS)),
-    // Pending upload stamps do not block: the sync after the return settles them.
+    // Anything the page load would lose or cut off: a running sync or Drive request, a cover
+    // write, a photo that lives only in memory, a catalog that could not be stored.
     busy: (state.syncStatus === 'busy' && !ownBadge) || driveAdapter.hasRequestsInFlight() ||
-      Boolean(queuedSyncRun) || coverWritesInFlight.size > 0
+      Boolean(queuedSyncRun) || coverWritesInFlight.size > 0 || sessionOnlyCovers.size > 0 || catalogSaveFailed
   });
 }
 
 // Whether Google's sign-in server answers at all (navigator.onLine is true on flaky networks).
-// No cookies, no referrer; an opaque answer counts.
 async function probeAuthServer() {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
@@ -1202,7 +1216,7 @@ async function probeAuthServer() {
 }
 
 async function maybeAutoReconnect() {
-  if (autoTripRunning || autoTripBlocker()) return false;
+  if (autoTripRunning || leavingTimer || autoTripBlocker()) return false;
   autoTripRunning = true;
   setSyncIndicator('busy', 'sync.connecting');
   const restoreBadge = () => {
@@ -1214,18 +1228,15 @@ async function maybeAutoReconnect() {
       restoreBadge();
       return false;
     }
+    const previous = state.settings.driveAutoReconnect;
     const tripState = newState(crypto.getRandomValues(new Uint8Array(16)));
-    const marker = started(state.settings.driveAutoReconnect, tripState, Date.now());
-    try {
-      localStore.saveSettings({ ...state.settings, driveAutoReconnect: marker });
-    } catch (err) {
-      console.warn('Could not store the automatic reconnect trip, staying here:', err);
+    if (!saveAutoReconnect(started(previous, tripState, Date.now()))) {
+      state.settings = { ...state.settings, driveAutoReconnect: previous }; // no trip without its stored state
       restoreBadge();
       return false;
     }
-    state.settings = { ...state.settings, driveAutoReconnect: marker };
     autoTripSpent = true;
-    location.replace(buildAuthUrl({
+    leaveForTrip(buildAuthUrl({
       clientId: effectiveGoogleClientId(state.settings),
       redirectUri: redirectUriFor(location.href),
       scope: DRIVE_SCOPE,
@@ -1236,6 +1247,26 @@ async function maybeAutoReconnect() {
   } finally {
     autoTripRunning = false;
   }
+}
+
+// The page is inert while it leaves, so no draft can start that the page load would drop. If this
+// document is still here after a while or comes back to the foreground, the trip did not leave:
+// the navigation is stopped and the trip counts as unreturned.
+function leaveForTrip(url) {
+  document.body.inert = true;
+  leavingTimer = setTimeout(abandonTrip, TRIP_LEAVE_TIMEOUT_MS);
+  location.replace(url);
+}
+
+function abandonTrip() {
+  if (!leavingTimer) return;
+  clearTimeout(leavingTimer);
+  leavingTimer = null;
+  window.stop(); // a late answer must not replace the page after the trip was given up
+  document.body.inert = false;
+  const marker = normalizeMarker(state.settings.driveAutoReconnect);
+  if (marker?.pending) saveAutoReconnect(unreturned(marker));
+  if (state.syncLabelKey === 'sync.connecting') refreshSyncBadge();
 }
 
 // A trip came back with a token: the account check runs under the sync lock, so a sync started
@@ -1249,18 +1280,6 @@ async function finishRedirectConnect() {
     linked = await finishConnect({ previousHint, viaRedirect: true });
   });
   if (linked && !maybeAutoSync()) refreshSyncBadge();
-}
-
-// Back from Google by the browser's back button (the page comes from the back/forward cache): the
-// trip did not return.
-function onPageRestored() {
-  autoTripRunning = false;
-  const stored = normalizeMarker(localStore.loadSettings().driveAutoReconnect);
-  if (stored?.pending) {
-    autoTripSpent = true;
-    saveAutoReconnect(unreturned(stored));
-  }
-  if (state.syncStatus !== 'busy' || state.syncLabelKey === 'sync.connecting') refreshSyncBadge();
 }
 
 // "Mit Google Drive verbinden" in the empty state, decided at tap time. With a Client ID (entered
@@ -1669,7 +1688,7 @@ const settingsModal = setupSettingsModal({
     pendingSync = null;
     state.catalog = newEmptyCatalog();
     sessionOnlyCovers.clear();
-    localStore.saveCatalog(state.catalog);
+    storeCatalog(state.catalog);
     setActiveView(null); // an emptied device starts with "Mein Regal"
     recordBaseline(null, null); // also closes a shown conflict
     renderAll();
@@ -1723,11 +1742,9 @@ document.getElementById('btn-sync-status').addEventListener('click', () => {
 });
 
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') onAppResume();
-});
-
-window.addEventListener('pageshow', (event) => {
-  if (event.persisted) onPageRestored();
+  if (document.visibilityState !== 'visible') return;
+  abandonTrip(); // still here after leaving for Google
+  onAppResume();
 });
 
 // A pending fresh sync (Rule 2) runs when the last editor dialog closes.
