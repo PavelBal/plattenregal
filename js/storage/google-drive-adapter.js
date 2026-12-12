@@ -36,6 +36,7 @@ export class GoogleDriveAdapter {
     this.tokenClient = null;
     this.accessToken = null;
     this.tokenExpiresAt = 0;
+    this._tokenGeneration = 0; // counts the tokens this adapter received (sign-in or redirect)
     this._inFlight = new Set(); // { controller, write, abort(code) } per running request
     this._restoreToken();
   }
@@ -83,9 +84,14 @@ export class GoogleDriveAdapter {
     }
   }
 
-  _storeToken(token, expiresInSec) {
+  _storeToken(token, expiresInSec, { persist = true } = {}) {
     this.accessToken = token;
     this.tokenExpiresAt = Date.now() + Math.max(60, (Number(expiresInSec) || 3500) - 60) * 1000;
+    this._tokenGeneration++;
+    if (persist) this._persistToken();
+  }
+
+  _persistToken() {
     try {
       globalThis.localStorage?.setItem(TOKEN_STORAGE_KEY, JSON.stringify({
         accessToken: this.accessToken,
@@ -106,16 +112,33 @@ export class GoogleDriveAdapter {
     this._removeStoredToken();
   }
 
-  // A token from the automatic reconnect's redirect (js/core/drive-redirect.js), stored like one
-  // from signIn(): only here and in plattenregal_gdrive_token.
+  // A token from the automatic reconnect's redirect (CLAUDE.md invariant 6): held in memory only
+  // until its account check passes (keepToken()), so a reload or an abandoned check never leaves an
+  // unchecked token behind. Returns its generation for keepToken() and forgetToken().
   adoptToken(accessToken, expiresInSec) {
-    this._storeToken(accessToken, expiresInSec);
+    this._storeToken(accessToken, expiresInSec, { persist: false });
+    return this._tokenGeneration;
   }
 
-  // Drops the token on this device without revoking it (a redirect token for another account:
-  // revoking would sign that account out of this app everywhere).
-  forgetToken() {
-    this._clearToken();
+  // The adopted token passed its check: stored like one from signIn() (plattenregal_gdrive_token),
+  // unless a newer token replaced it meanwhile.
+  keepToken(generation) {
+    if (generation !== this._tokenGeneration || !this.accessToken) return false;
+    this._persistToken();
+    return true;
+  }
+
+  // Drops the token of that generation on this device without revoking it (a redirect token for
+  // another account: revoking would sign that account out of this app everywhere). A newer token
+  // (another sign-in meanwhile) stays. Returns whether a token was dropped.
+  forgetToken(generation) {
+    if (generation !== this._tokenGeneration || !this.accessToken) return false;
+    this._clearToken({ onlyIfOwn: true });
+    return true;
+  }
+
+  tokenGeneration() {
+    return this._tokenGeneration;
   }
 
   hasRequestsInFlight() {

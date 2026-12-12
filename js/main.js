@@ -21,6 +21,7 @@ import {
   autoReconnectBlocker,
   blocked,
   buildAuthUrl,
+  clientKey,
   newState,
   normalizeMarker,
   parseAuthFragment,
@@ -130,8 +131,9 @@ function takeAuthReturn(settings) {
   const marker = normalizeMarker(settings.driveAutoReconnect);
   const result = resolveAuthReturn({ fragment, pending: marker?.pending || null, now: Date.now(), scope: DRIVE_SCOPE });
   let next = marker;
+  let tokenGeneration = 0;
   if (result.outcome === 'success') {
-    driveAdapter.adoptToken(result.accessToken, result.expiresIn);
+    tokenGeneration = driveAdapter.adoptToken(result.accessToken, result.expiresIn); // memory only until checked
     next = returned(marker);
   } else if (result.outcome === 'error') {
     console.info('Automatic Drive reconnect answered:', result.error);
@@ -148,7 +150,7 @@ function takeAuthReturn(settings) {
       console.warn('Could not store the automatic reconnect state:', err);
     }
   }
-  return result;
+  return { outcome: result.outcome, tokenGeneration };
 }
 
 // A new, empty catalog whose default sections are named in the app language (content the app
@@ -1111,6 +1113,7 @@ async function connectDrive({ prompt = '' } = {}) {
   try {
     const switchingAccount = prompt === 'select_account';
     const previousHint = state.settings.driveAccountHint || '';
+    const authorizedBy = clientKey(effectiveGoogleClientId(state.settings)); // the Client ID of this sign-in
     try {
       await driveAdapter.signIn({ prompt, loginHint: switchingAccount ? '' : previousHint });
     } catch (err) {
@@ -1118,7 +1121,7 @@ async function connectDrive({ prompt = '' } = {}) {
       notify(err.message, 'error');
       return;
     }
-    if (!(await finishConnect({ previousHint, switchingAccount }))) return;
+    if (!(await finishConnect({ previousHint, switchingAccount, authorizedBy }))) return;
     await syncWithDrive({ interactive: true });
   } finally {
     connecting = false;
@@ -1126,14 +1129,22 @@ async function connectDrive({ prompt = '' } = {}) {
 }
 
 // After a sign-in by tap or by the automatic redirect: reads the account email, links this device
-// to the account and arms the automatic reconnect for the Client ID used. Returns false when the
-// token is not to be used: the epoch changed meanwhile ("Trennen" or a clear), a 401, or (redirect
-// only) a known email other than the stored hint: that token is dropped and the trip stays off
-// until a tap succeeds, never a silent account switch.
-async function finishConnect({ previousHint, switchingAccount = false, viaRedirect = false }) {
+// to the account and arms the automatic reconnect, if the Client ID that authorized the sign-in
+// (authorizedBy, its clientKey()) is still the effective one. Returns false when the token is not
+// to be used: the epoch changed meanwhile ("Trennen" or a clear), a 401, or (redirect only) a known
+// email other than the stored hint: that token is dropped and the trip stays off until a tap
+// succeeds, never a silent account switch. A redirect token (tokenGeneration) is stored only once
+// the check confirmed its account, and dropped when the check is abandoned; a newer sign-in wins.
+async function finishConnect({
+  previousHint, switchingAccount = false, viaRedirect = false, authorizedBy, tokenGeneration
+}) {
   const epoch = syncEpoch;
   const email = await driveAdapter.getAccountEmail();
-  if (epoch !== syncEpoch) return false;
+  if (viaRedirect && driveAdapter.tokenGeneration() !== tokenGeneration) return false; // a newer sign-in took over
+  if (epoch !== syncEpoch) {
+    if (viaRedirect && driveAdapter.forgetToken(tokenGeneration)) refreshSyncBadge();
+    return false;
+  }
   if (!driveAdapter.isConnected()) {
     // getAccountEmail() hit a 401
     handleDriveError(new Error('AUTH_EXPIRED'), { silent: viaRedirect });
@@ -1152,15 +1163,17 @@ async function finishConnect({ previousHint, switchingAccount = false, viaRedire
     (email && !previousHint && hasLinkIds) ||
     (switchingAccount && (!email || !previousHint));
   if (viaRedirect && accountChanged) {
-    driveAdapter.forgetToken();
+    driveAdapter.forgetToken(tokenGeneration);
     saveAutoReconnect(blocked(state.settings.driveAutoReconnect));
     refreshSyncBadge();
     return false;
   }
-  const patch = {
-    driveAccountHint: email || (switchingAccount ? '' : previousHint),
-    driveAutoReconnect: armed(state.settings.driveAutoReconnect, effectiveGoogleClientId(state.settings))
-  };
+  // Stored only when the lookup confirmed the account; with an unknown email (the lookup failed, or
+  // was cut off by a reload) the redirect token serves this session only, the link stays.
+  if (viaRedirect && email) driveAdapter.keepToken(tokenGeneration);
+  const patch = { driveAccountHint: email || (switchingAccount ? '' : previousHint) };
+  const clientId = effectiveGoogleClientId(state.settings);
+  if (clientKey(clientId) === authorizedBy) patch.driveAutoReconnect = armed(state.settings.driveAutoReconnect, clientId);
   if (accountChanged) {
     bumpSyncEpoch({ abortWrites: true });
     for (const field of DRIVE_LINK_FIELDS) patch[field] = null;
@@ -1302,11 +1315,23 @@ function abandonTrip() {
 // automatic sync.
 async function finishRedirectConnect() {
   const previousHint = state.settings.driveAccountHint || '';
+  // The trip left only for the Client ID its marker was armed for.
+  const authorizedBy = normalizeMarker(state.settings.driveAutoReconnect)?.clientKey || '';
   let linked = false;
-  await withSyncLock(async () => {
-    setSyncIndicator('busy', 'sync.checking');
-    linked = await finishConnect({ previousHint, viaRedirect: true });
-  });
+  try {
+    await withSyncLock(async () => {
+      setSyncIndicator('busy', 'sync.checking');
+      linked = await finishConnect({
+        previousHint, viaRedirect: true, authorizedBy, tokenGeneration: authReturn.tokenGeneration
+      });
+    });
+  } catch (err) {
+    // The checked link could not be stored (storage full or blocked): it stays in memory for this
+    // session, and the sync goes on while the token is valid.
+    console.warn('Could not store the Drive link after the automatic reconnect:', err);
+    linked = driveAdapter.isConnected();
+    if (!linked) refreshSyncBadge();
+  }
   if (linked && !maybeAutoSync()) refreshSyncBadge();
 }
 
