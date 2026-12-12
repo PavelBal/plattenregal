@@ -5,7 +5,7 @@
 # in-memory fake (page.route) that stores catalog.json and its modifiedTime, so "another
 # device" is simulated by changing the fake between page loads or while a request is held.
 # All tokens and IDs are fake. Prints "E2E PASS" and exits 0 on success.
-import sys, os, re, json, base64, threading, http.server, functools, socketserver, time, zlib, struct
+import sys, os, re, json, base64, threading, http.server, functools, socketserver, time, zlib, struct, subprocess
 from contextlib import contextmanager
 from urllib.parse import urlparse, parse_qs, urlencode
 from playwright.sync_api import sync_playwright, Error as PlaywrightError
@@ -340,11 +340,13 @@ class GoogleGrant:
 
     def __init__(self):
         self.trips = []
+        self.probes = 0
 
     def handle(self, route):
         req = route.request
         u = urlparse(req.url)
         if u.path == '/gsi/client' and req.resource_type == 'fetch':
+            self.probes += 1
             return route.fulfill(status=200, headers={'Content-Type': 'text/javascript'}, body='')
         if u.path == '/o/oauth2/v2/auth' and req.resource_type == 'document':
             q = {k: v[0] for k, v in parse_qs(u.query).items()}
@@ -355,12 +357,20 @@ class GoogleGrant:
         return route.abort()
 
 
-def client_key(client_id):
-    """js/core/drive-redirect.js clientKey(): FNV-1a (32 bit) over the trimmed ID."""
-    h = 0x811c9dc5
-    for ch in client_id.strip():
-        h = ((h ^ ord(ch)) * 0x01000193) & 0xffffffff
-    return f'c{h:08x}'
+def module_client_key(client_id):
+    """clientKey() of js/core/drive-redirect.js for the armed fixtures, computed by the module itself."""
+    script = "import { clientKey } from './js/core/drive-redirect.js'; console.log(JSON.stringify(clientKey(process.argv[1])));"
+    out = subprocess.run(['node', '--input-type=module', '-e', script, client_id], cwd=root, capture_output=True, text=True, check=True)
+    return json.loads(out.stdout)
+
+
+ARMED_MARKER = {'clientKey': module_client_key('test-client.example'), 'blocked': False, 'strikes': 0,
+                'lastTripAt': 0, 'pending': None}
+# navigator.onLine follows window.__online; this init script starts the page offline.
+START_OFFLINE = """
+Object.defineProperty(Navigator.prototype, 'onLine', { configurable: true, get() { return window.__online !== false; } });
+window.__online = false;
+"""
 
 
 def open_page(browser, drive, local, settle=True, init=None, clock=False, preset='', covers=None, google=None):
@@ -3258,9 +3268,7 @@ try:
             # adopts its own upload and pushes the newer edit without a dialog.
             newer = catalog('2026-12-06T08:00:00.000Z', 3, 'l')
             d = FakeDrive(remote=catalog(U2, 2, 'l'), modified=M1)
-            armed = {**BASELINE, 'pendingPushStamps': [U2],
-                     'driveAutoReconnect': {'clientKey': client_key('test-client.example'), 'blocked': False,
-                                            'strikes': 0, 'lastTripAt': 0, 'pending': None}}
+            armed = {**BASELINE, 'pendingPushStamps': [U2], 'driveAutoReconnect': ARMED_MARKER}
             g = GoogleGrant()
             ctx, pg = open_page(b, d, {SETTINGS_KEY: armed, TOKEN_KEY: EXPIRED, CATALOG_KEY: newer}, google=g)
             check(wait_py(pg, lambda: len(g.trips) == 1), f'one trip ({len(g.trips)})')
@@ -3275,6 +3283,27 @@ try:
             check(setting(pg, 'pendingPushStamps') == [], f'the stamp was settled by the adopt ({setting(pg, "pendingPushStamps")})')
             check(label(pg) == 'Synchronisiert', f'badge ({label(pg)})')
             check(d.kinds('download') and not d.failed, 'Drive catalog read once the token was back')
+
+        with scenario('144. automatic reconnect (#30): a photo that lives only in memory blocks the trip; a tap reconnect uploads it'):
+            local = catalog(U0, 2, 'l')
+            d = FakeDrive(remote=local, modified=M0)
+            g = GoogleGrant()
+            ctx, pg = open_page(b, d, {SETTINGS_KEY: {**BASELINE, 'driveAutoReconnect': ARMED_MARKER}, TOKEN_KEY: EXPIRED,
+                                       CATALOG_KEY: local}, google=g, init=NO_CACHE_API + START_OFFLINE)
+            check(wait_label(pg, 'Neu verbinden') and g.probes == 0, f'offline at startup: no trip ({label(pg)})')
+            set_photo_and_save(pg, 'l0')
+            wait_js(pg, "!document.getElementById('media-modal').open")
+            check(wait_toast(pg, SESSION_ONLY), f'the photo lives only in memory ({toasts(pg)})')
+            pg.evaluate('window.__online = true')
+            shown = pg.evaluate("""() => { document.dispatchEvent(new Event('visibilitychange'));
+              return document.getElementById('sync-status-label').textContent; }""")
+            check(shown == 'Neu verbinden' and g.probes == 0 and g.trips == [], f'online again: still no trip ({shown})')
+            pg.click('#btn-sync-status')  # a tap reconnects by popup and syncs
+            check(wait_py(pg, lambda: len(d.cover_ok_bodies) == 1 and len(d.uploaded) == 1),
+                  f'the photo and the catalog are uploaded ({len(d.cover_ok_bodies)}, {len(d.uploaded)})')
+            wait_idle(pg)
+            check((pushed_item(d, 'l0') or {}).get('coverDriveFileId') == d.cover_ids.get('l0', 'no upload'), 'pushed with its Drive ID')
+            check(g.trips == [] and label(pg) == 'Synchronisiert', f'no trip, synced ({label(pg)})')
 
         b.close()
 except Exception as exc:
