@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   AUTH_ENDPOINT,
+  abandoned,
   BLOCKING_ERRORS,
   MAX_UNRETURNED_TRIPS,
   MISSING_SCOPE,
@@ -217,6 +218,26 @@ test('armed: a tap or redirect re-arms; two unreturned trips in a row stay off u
   assert.equal(armed(marker({ pending: { state: STATE, startedAt: 1 } }), CLIENT).pending, null);
 });
 
+test('abandoned (Q69): only this opening is skipped; two in a row with unreturned trips switch it off', () => {
+  const s = started(marker(), STATE, NOW);
+  const once = abandoned(s);
+  assert.deepEqual(once, marker({ strikes: 1, lastTripAt: NOW }), 'pending cleared, trip time kept, not blocked');
+  assert.equal(isArmed(once, CLIENT), true, 'the next opening may try again');
+  const twice = abandoned(started(once, STATE, NOW + 1));
+  assert.equal(twice.strikes, 2);
+  assert.equal(isArmed(twice, CLIENT), false, 'give-up then give-up: off');
+  assert.equal(isArmed(armed(twice, CLIENT), CLIENT), false, 'a tap does not re-arm');
+  assert.equal(isArmed(armed(null, CLIENT), CLIENT), true, '"Trennen" plus connect does');
+  assert.equal(isArmed(armed(twice, 'new-client'), 'new-client'), true, 'so does another Client ID');
+  const thenUnreturned = unreturned(started(once, STATE, NOW + 1));
+  assert.equal(isArmed(armed(thenUnreturned, CLIENT), CLIENT), false, 'give-up then unreturned: off');
+  const unreturnedThenGiveUp = abandoned(started(armed(unreturned(s), CLIENT), STATE, NOW + 1));
+  assert.equal(isArmed(armed(unreturnedThenGiveUp, CLIENT), CLIENT), false, 'unreturned then give-up: off');
+  const thenReturned = returned(started(once, STATE, NOW + 1), { error: 'temporarily_unavailable' });
+  assert.equal(thenReturned.strikes, 0, 'give-up then a returned trip: the count starts again');
+  assert.equal(abandoned(null), null);
+});
+
 test('newState: 32 lowercase hex characters from 16 bytes', () => {
   const bytes = Uint8Array.from({ length: 16 }, (_, i) => i * 17);
   assert.equal(newState(bytes), '00112233445566778899aabbccddeeff');
@@ -226,7 +247,7 @@ test('newState: 32 lowercase hex characters from 16 bytes', () => {
 
 const ready = (extra = {}) => ({
   marker: marker(), clientId: CLIENT, accountHint: 'user@example.com', now: NOW, connected: false, signingIn: false,
-  spent: false, online: true, visible: true, dialogOpen: false, typing: false, busy: false, ...extra
+  gisLoaded: true, spent: false, online: true, visible: true, dialogOpen: false, typing: false, busy: false, ...extra
 });
 
 test('autoReconnectBlocker: null only when every condition holds', () => {
@@ -241,6 +262,7 @@ test('autoReconnectBlocker: null only when every condition holds', () => {
     [{ accountHint: '  ' }, 'no-hint'],
     [{ connected: true }, 'connected'],
     [{ signingIn: true }, 'signing-in'],
+    [{ gisLoaded: false }, 'no-gis'],
     [{ spent: true }, 'spent'],
     [{ marker: marker({ lastTripAt: NOW - TRIP_MIN_INTERVAL_MS + 1 }) }, 'too-soon'],
     [{ marker: marker({ lastTripAt: NOW + 60 * 1000 }) }, 'too-soon'],

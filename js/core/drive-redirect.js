@@ -13,7 +13,7 @@ export const TRIP_MIN_INTERVAL_MS = 5 * 60 * 1000;
 export const PENDING_MAX_AGE_MS = 10 * 60 * 1000;
 // A small backwards clock step must not turn a returned trip into a foreign answer.
 const CLOCK_SKEW_MS = 60 * 1000;
-// Unreturned trips in a row after which a tap no longer re-arms (Q65).
+// Unreturned or given-up trips in a row after which a tap no longer re-arms (Q65, Q69).
 export const MAX_UNRETURNED_TRIPS = 2;
 // Answers that need the user (Q66): off until a tap succeeds. Other errors only end this session's try.
 export const BLOCKING_ERRORS = Object.freeze(['login_required', 'interaction_required', 'consent_required', 'access_denied']);
@@ -146,6 +146,13 @@ export function unreturned(marker) {
   return m && { ...m, pending: null, strikes: m.strikes + 1, blocked: true };
 }
 
+// The page was still there long after leaving (Q69): only this opening is skipped, but it counts
+// towards the limit like an unreturned trip.
+export function abandoned(marker) {
+  const m = normalizeMarker(marker);
+  return m && { ...m, pending: null, strikes: m.strikes + 1 };
+}
+
 // Off until a tap succeeds (the trip returned a token for another account).
 export function blocked(marker) {
   const m = normalizeMarker(marker);
@@ -166,6 +173,7 @@ export function autoReconnectBlocker(input) {
   if (!(input.accountHint || '').trim()) return 'no-hint';
   if (input.connected) return 'connected';
   if (input.signingIn) return 'signing-in';
+  if (!input.gisLoaded) return 'no-gis'; // the tap fallback needs the script; leaving must not cut its load
   if (input.spent) return 'spent';
   if (Math.abs(input.now - m.lastTripAt) < TRIP_MIN_INTERVAL_MS) return 'too-soon';
   if (input.online === false) return 'offline';
