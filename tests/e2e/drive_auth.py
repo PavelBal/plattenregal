@@ -1711,6 +1711,7 @@ try:
         st = ls(pg, SETTINGS_KEY)
         check(badge(pg)['label'] == 'Drive aktiv' and st['driveAccountHint'] == HINT and st['driveFileId'] == 'file-1',
               f'an unknown email keeps the link ({badge(pg)})')
+        check(ls(pg, TOKEN_KEY) is None, 'an unconfirmed token serves this session only (not stored)')
         ctx.close()
 
         print('43b. the account lookup after a granted trip answers 401: "Neu verbinden", no second trip, still armed')
@@ -1849,7 +1850,7 @@ try:
                                  wait_until='commit')
         check(poll(pg, lambda: len(g.gis_held) == 1), 'the GIS script is still loading')
         check(not pg.evaluate('Boolean(window.google?.accounts?.oauth2)'), 'GIS not there yet')
-        check(no_trip(pg, g) and is_reconnect(badge(pg)), 'no trip before GIS')
+        check(poll(pg, lambda: is_reconnect(badge(pg))) and no_trip(pg, g), 'no trip before GIS')
         g.release_gis()
         check(poll(pg, lambda: len(g.trips) == 1), 'the trip starts once GIS has loaded')
         back_from_google(pg)
@@ -1863,6 +1864,45 @@ try:
         ctx, pg, log = open_page(b, local={SETTINGS_KEY: ARMED, TOKEN_KEY: EXPIRED}, google=g, gis_mock=False)
         check(no_trip(pg, g) and is_reconnect(badge(pg)), 'no trip after the script failed')
         check(resume(pg) != CONNECTING and no_trip(pg, g), 'not on a return either')
+        ctx.close()
+
+        print('50. a reload while the account check after the return is pending: the unchecked token is not kept')
+        g = FakeGoogle()
+        held = []
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: ARMED_AUTO, TOKEN_KEY: EXPIRED}, google=g, held=held,
+                                 hold_if=lambda method, url, body: urlparse(url).path == '/drive/v3/about')
+        check(poll(pg, lambda: len(g.trips) == 1), 'trip')
+        back_from_google(pg)
+        check(poll(pg, lambda: len(held) == 1), 'the account check is pending')
+        check(badge(pg)['label'] == 'Prüfe Drive…' and ls(pg, TOKEN_KEY) is None,
+              f'the token is in memory only while it is checked ({badge(pg)})')
+        reopen(pg)
+        check(ls(pg, TOKEN_KEY) is None and is_reconnect(badge(pg)), f'after the reload: no token ({badge(pg)})')
+        check(no_trip(pg, g, trips=1), 'no second trip within five minutes')
+        check(not log, f'no Drive request with the unchecked token ({log})')
+        for answer in held:
+            try:
+                answer()
+            except Exception:
+                pass  # the page that asked is gone
+        ctx.close()
+
+        print('51. the settings cannot be stored after a passed check: the badge settles, the link holds for this session')
+        fail_settings_after_return = """
+        if (location.hash.includes('access_token')) {
+          const realSet = Storage.prototype.setItem;
+          Storage.prototype.setItem = function (key, value) {
+            if (key === 'plattenregal_settings_v1') throw new DOMException('Quota exceeded', 'QuotaExceededError');
+            return realSet.call(this, key, value);
+          };
+        }"""
+        g = FakeGoogle()
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: ARMED, TOKEN_KEY: EXPIRED}, google=g, init=fail_settings_after_return)
+        check(poll(pg, lambda: len(g.trips) == 1), 'trip')
+        back_from_google(pg)
+        wait_label(pg, 'Drive aktiv')
+        check(badge(pg)['label'] == 'Drive aktiv', f'the badge settles ({badge(pg)})')
+        check(ls(pg, TOKEN_KEY)['accessToken'] == 'tok-redirect', 'the checked token is stored')
         ctx.close()
 
         b.close()
