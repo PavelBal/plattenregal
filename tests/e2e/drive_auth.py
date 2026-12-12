@@ -50,7 +50,8 @@ CONNECTED_SETTINGS = {
 }
 AUTO_SYNC = {**CONNECTED_SETTINGS, 'autoSync': True}
 
-# window.__gisMode: 'ok' (grant a token), 'cancel' (user closes the popup), 'pending' (popup open).
+# window.__gisMode: 'ok' (grant a token), 'cancel' (user closes the popup), 'pending' (popup open),
+# 'hold' (popup open until window.__gisRelease() grants the token).
 GIS_MOCK = """
 (() => {
   window.__gis = { init: [], requests: [], revoked: [], events: [], stacks: [] };
@@ -66,6 +67,7 @@ GIS_MOCK = """
         const mode = window.__gisMode || 'ok';
         if (mode === 'ok') setTimeout(() => config.callback({ access_token: 'tok-new', expires_in: '3599' }), 0);
         if (mode === 'cancel') setTimeout(() => config.error_callback({ type: 'popup_closed' }), 0);
+        if (mode === 'hold') window.__gisRelease = () => config.callback({ access_token: 'tok-new', expires_in: '3599' });
       } };
     },
     revoke(token, done) { window.__gis.revoked.push(token); if (done) done(); }
@@ -117,6 +119,7 @@ def make_drive(status_override=None, email=HINT, fresh=False, missing_ids=(), ab
                held=None, hold_if=None, auth_fail=None):
     """fresh: the account has no Plattenregal files yet. missing_ids: IDs that answer 404.
     about_status: HTTP status of the about endpoint (account email lookup).
+    email: the account email, or a callable that gets the request's Authorization header.
     media_failures: how many catalog downloads (alt=media) answer 500 before succeeding.
     held: if a list, catalog downloads are not answered; a callable that answers is appended.
     hold_if: optional predicate (method, url, body); matching requests are held in `held` instead
@@ -159,7 +162,7 @@ def make_drive(status_override=None, email=HINT, fresh=False, missing_ids=(), ab
         if u.path == '/drive/v3/about':
             if about_status != 200:
                 return reply({'error': {'code': about_status}}, about_status)
-            return reply({'user': {'emailAddress': email}})
+            return reply({'user': {'emailAddress': email(req.headers.get('authorization', '')) if callable(email) else email}})
         if u.path == '/drive/v3/files' and req.method == 'GET':
             if fresh:
                 return reply({'files': []})
@@ -289,7 +292,7 @@ def module_client_keys(*client_ids):
 
 
 FAKE_PRESET = '000000000000-presetfake.apps.googleusercontent.com'
-CLIENT_KEYS = module_client_keys('test-client.example', FAKE_PRESET)
+CLIENT_KEYS = module_client_keys('test-client.example', FAKE_PRESET, 'other-client.example')
 
 
 def armed_marker(client='test-client.example', **extra):
@@ -1903,6 +1906,125 @@ try:
         wait_label(pg, 'Drive aktiv')
         check(badge(pg)['label'] == 'Drive aktiv', f'the badge settles ({badge(pg)})')
         check(ls(pg, TOKEN_KEY)['accessToken'] == 'tok-redirect', 'the checked token is stored')
+        ctx.close()
+
+        print('52. the Client ID changes during a sign-in: the reconnect is not armed for either ID')
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: CONNECTED_SETTINGS, TOKEN_KEY: EXPIRED}, gis_mode='hold')
+        pg.click('#btn-sync-status')  # the popup is open
+        open_settings(pg)
+        pg.fill('#setting-client-id', 'other-client.example')
+        pg.click('#btn-save-settings')
+        pg.evaluate('window.__gisRelease()')
+        wait_label(pg, 'Synchronisiert')
+        st = ls(pg, SETTINGS_KEY)
+        check(st['googleClientId'] == 'other-client.example' and st['driveAccountHint'] == HINT,
+              f'new Client ID saved, hint stored ({st.get("driveAccountHint")})')
+        check(st.get('driveAutoReconnect') is None, f'not armed ({st.get("driveAutoReconnect")})')
+        ctx.close()
+        g = FakeGoogle()
+        held = []
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: ARMED_AUTO, TOKEN_KEY: EXPIRED}, google=g, held=held,
+                                 hold_if=lambda method, url, body: urlparse(url).path == '/drive/v3/about')
+        check(poll(pg, lambda: len(g.trips) == 1), 'redirect: trip')
+        back_from_google(pg)
+        check(poll(pg, lambda: len(held) == 1), 'redirect: the account check is pending')
+        open_settings(pg)
+        pg.fill('#setting-client-id', 'other-client.example')
+        pg.click('#btn-save-settings')
+        held.pop()()
+        wait_label(pg, 'Synchronisiert')  # the check has finished: the automatic sync ran
+        m = marker(pg)
+        check(m['clientKey'] == CLIENT_KEYS['test-client.example'] and m['clientKey'] != CLIENT_KEYS['other-client.example'],
+              f'redirect: not armed for the new Client ID ({m})')
+        check(resume(pg) != CONNECTING, 'redirect: and no trip for it')
+        ctx.close()
+
+        print('53. a JSON import still reading its file blocks the trip; once it ends, a return trips')
+        hold_text = """
+        const realText = Blob.prototype.text;
+        File.prototype.text = function () {
+          return new Promise((resolve, reject) => { window.__releaseText = () => realText.call(this).then(resolve, reject); });
+        };
+        window.__online = false;"""
+        g = FakeGoogle()
+        dialogs = []
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: ARMED, TOKEN_KEY: EXPIRED}, google=g, init=hold_text)
+        pg.on('dialog', lambda d: (dialogs.append(d.message), d.dismiss()))
+        check(no_trip(pg, g), 'offline at startup: no trip')
+        open_settings(pg)
+        pg.set_input_files('#import-json-input', files=[{
+            'name': 'backup.json', 'mimeType': 'application/json', 'buffer': json.dumps(REMOTE_CATALOG).encode('utf-8')}])
+        check(poll(pg, lambda: pg.evaluate('typeof window.__releaseText === "function"')), 'the import is reading its file')
+        close_settings(pg)
+        pg.evaluate('window.__online = true')
+        check(resume(pg) != CONNECTING and no_trip(pg, g), 'no trip while the import runs')
+        pg.evaluate('window.__releaseText()')
+        check(poll(pg, lambda: len(dialogs) == 1), 'the import asks (cancelled)')
+        check(resume(pg) == CONNECTING, 'once it ended, a return trips')
+        check(poll(pg, lambda: len(g.trips) == 1), 'trip')
+        ctx.close()
+
+        print('54. the account check after the return is interrupted: "Trennen", "Leeren", a sign-in by tap')
+        def held_check(**opts):
+            g = FakeGoogle()
+            held = []
+            first = [True]
+
+            def hold_first_about(method, url, body):
+                if urlparse(url).path == '/drive/v3/about' and first[0]:
+                    first[0] = False
+                    return True
+                return False
+            ctx, pg, log = open_page(b, local={SETTINGS_KEY: ARMED, TOKEN_KEY: EXPIRED}, google=g, held=held,
+                                     hold_if=hold_first_about, **opts)
+            check(poll(pg, lambda: len(g.trips) == 1), 'trip')
+            back_from_google(pg)
+            check(poll(pg, lambda: len(held) == 1), 'the account check is pending')
+            return ctx, pg, log, held
+
+        def release(held):
+            for answer in held:
+                try:
+                    answer()
+                except Exception:
+                    pass  # the page aborted the request
+
+        print('  54a. "Trennen"')
+        ctx, pg, log, held = held_check()
+        open_settings(pg)
+        pg.click('#btn-gdrive-disconnect')
+        release(held)
+        wait_label(pg, 'Drive getrennt')
+        check(marker(pg) is None and ls(pg, TOKEN_KEY) is None and badge(pg)['label'] == 'Drive getrennt',
+              f'marker cleared, no token, badge ({badge(pg)})')
+        check([urlparse(u).path for _, u, _ in log] == ['/drive/v3/about'], f'no further request ({log})')
+        ctx.close()
+
+        print('  54b. "Lokalen Katalog leeren"')
+        ctx, pg, log, held = held_check()
+        pg.on('dialog', lambda d: d.accept())
+        open_settings(pg)
+        pg.click('#btn-clear-local')
+        release(held)
+        poll_label(pg, 'Neu verbinden')
+        check(ls(pg, TOKEN_KEY) is None and is_reconnect(badge(pg)), f'the unchecked token is dropped ({badge(pg)})')
+        check([urlparse(u).path for _, u, _ in log] == ['/drive/v3/about'], f'no further request ({log})')
+        ctx.close()
+
+        print('  54c. "Neu anmelden" by tap; the redirect token belongs to another account')
+        ctx, pg, log, held = held_check(email=lambda auth: 'other@example.com' if 'tok-redirect' in auth else HINT)
+        open_settings(pg)
+        check(pg.text_content('#btn-gdrive-connect') == 'Neu anmelden', 'connected in memory: "Neu anmelden"')
+        pg.click('#btn-gdrive-connect')
+        check(poll(pg, lambda: ls(pg, TOKEN_KEY) is not None and ls(pg, TOKEN_KEY)['accessToken'] == 'tok-new'),
+              'the popup token is stored')
+        release(held)  # the redirect check finishes after the tap took over
+        wait_label(pg, 'Synchronisiert')
+        m = marker(pg)
+        check(ls(pg, TOKEN_KEY)['accessToken'] == 'tok-new' and not m['blocked'] and m['clientKey'] == CLIENT_KEYS['test-client.example'],
+              f'the redirect check stands down: token kept, armed by the tap ({m})')
+        sync_tokens = [t for (_, u, _), t in zip(log, log.tokens) if urlparse(u).path != '/drive/v3/about']
+        check(sync_tokens and all(t == 'Bearer tok-new' for t in sync_tokens), f'the sync uses the popup token ({sync_tokens})')
         ctx.close()
 
         b.close()
