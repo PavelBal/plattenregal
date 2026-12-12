@@ -1,13 +1,7 @@
-// Automatic Drive reconnect by a full-page OAuth redirect (issue #30). Pure and DOM-free: main.js
-// reads the page, the clock and the settings and asks these functions what to do.
-//
-// The trip: location.replace() to Google's OAuth endpoint (implicit grant, prompt=none, the known
-// account as login_hint, a fresh single-use state), which sends the browser back to the app
-// directory with the token or an error in the URL fragment. It is not requestAccessToken(): no
-// popup, no tap. Its guard state lives only in this device's settings (driveAutoReconnect):
-//   null | { clientKey, blocked, strikes, lastTripAt, pending: null | { state, startedAt } }
-// Only a successful connect (tap or redirect) arms it, for the Client ID it used. clientKey is a
-// fingerprint of that Client ID, not the ID itself: the preset Client ID never reaches storage.
+// Automatic Drive reconnect by a full-page OAuth redirect (issue #30; the rules are CLAUDE.md
+// invariant 6). Pure and DOM-free: main.js reads the page, the clock and the settings and asks
+// these functions what to do. The marker (settings.driveAutoReconnect) holds a fingerprint of the
+// Client ID (clientKey()), never the ID itself.
 
 export const AUTH_ENDPOINT = 'https://accounts.google.com/o/oauth2/v2/auth';
 // The reachability probe before leaving (navigator.onLine is true on flaky networks).
@@ -25,6 +19,9 @@ export const MAX_UNRETURNED_TRIPS = 2;
 export const BLOCKING_ERRORS = Object.freeze(['login_required', 'interaction_required', 'consent_required', 'access_denied']);
 // A validated error code or this one: nothing else from the URL is ever reported or logged.
 const INVALID_RESPONSE = 'invalid_response';
+// A token without the drive.file scope (granular consent left it out): only a tap can grant it,
+// so it blocks like BLOCKING_ERRORS.
+export const MISSING_SCOPE = 'missing_scope';
 
 // A short fingerprint of a Client ID (FNV-1a, 32 bit), only to notice that the Client ID changed.
 export function clientKey(clientId) {
@@ -38,8 +35,8 @@ export function clientKey(clientId) {
   return `c${hash.toString(16).padStart(8, '0')}`;
 }
 
-export function isBlockingError(code) {
-  return BLOCKING_ERRORS.includes(code);
+function isBlockingError(code) {
+  return BLOCKING_ERRORS.includes(code) || code === MISSING_SCOPE;
 }
 
 // The redirect URI: the app directory (https://<name>.github.io/plattenregal/), without file name,
@@ -96,10 +93,9 @@ export function resolveAuthReturn({ fragment, pending, now, scope }) {
     age >= -CLOCK_SKEW_MS && age <= PENDING_MAX_AGE_MS;
   if (!matches) return { outcome: 'foreign' };
   if (fragment.error) return { outcome: 'error', error: fragment.error };
-  const scopes = fragment.scope.split(/\s+/);
-  const usable = fragment.accessToken && fragment.tokenType.toLowerCase() === 'bearer' &&
-    scopes.includes(scope) && fragment.expiresIn > 0;
+  const usable = fragment.accessToken && fragment.tokenType.toLowerCase() === 'bearer' && fragment.expiresIn > 0;
   if (!usable) return { outcome: 'error', error: INVALID_RESPONSE };
+  if (!fragment.scope.split(/\s+/).includes(scope)) return { outcome: 'error', error: MISSING_SCOPE };
   return { outcome: 'success', accessToken: fragment.accessToken, expiresIn: fragment.expiresIn };
 }
 
@@ -162,10 +158,8 @@ export function newState(bytes) {
   return Array.from(bytes.slice(0, 16), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-// Why no trip may start now, or null. input: marker, clientId (the effective one), accountHint,
-// now, connected (valid token), signingIn (a popup sign-in runs), spent (this session's trip is
-// used), online (navigator.onLine), visible, dialogOpen, typing (a text field has the focus) and
-// busy (a sync, a Drive request or a cover write runs).
+// Why no trip may start now, or null (the conditions: CLAUDE.md invariant 6). clientId is the
+// effective one; busy covers everything a page load would lose or cut off (main.js).
 export function autoReconnectBlocker(input) {
   const m = normalizeMarker(input.marker);
   if (!isArmed(m, input.clientId)) return 'not-armed';

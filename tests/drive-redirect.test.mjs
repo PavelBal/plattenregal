@@ -7,6 +7,7 @@ import {
   AUTH_ENDPOINT,
   BLOCKING_ERRORS,
   MAX_UNRETURNED_TRIPS,
+  MISSING_SCOPE,
   PENDING_MAX_AGE_MS,
   TRIP_MIN_INTERVAL_MS,
   armed,
@@ -128,13 +129,16 @@ test('resolveAuthReturn: foreign without a pending trip, with another state or a
     'foreign', 'an empty state never matches');
 });
 
-test('resolveAuthReturn: an error answer, and a token answer that fails validation, are errors', () => {
+test('resolveAuthReturn: an error answer, a token without drive.file and an invalid token answer are errors', () => {
   const pending = { state: STATE, startedAt: NOW - 1000 };
   const err = parseAuthFragment(fragment({ error: 'login_required', state: STATE }));
   assert.deepEqual(resolveAuthReturn({ fragment: err, pending, now: NOW, scope: SCOPE }), { outcome: 'error', error: 'login_required' });
+  for (const narrow of [{ scope: 'https://www.googleapis.com/auth/drive.readonly' }, { scope: '' }, { scope: 'openid email' }]) {
+    const answer = parseAuthFragment(grant(narrow));
+    assert.deepEqual(resolveAuthReturn({ fragment: answer, pending, now: NOW, scope: SCOPE }),
+      { outcome: 'error', error: MISSING_SCOPE }, JSON.stringify(narrow));
+  }
   for (const bad of [
-    { scope: 'https://www.googleapis.com/auth/drive.readonly' },
-    { scope: '' },
     { token_type: 'mac' },
     { access_token: '' },
     { expires_in: '0' },
@@ -187,6 +191,9 @@ test('reducers: started, returned, unreturned, blocked', () => {
   }
   assert.deepEqual([...BLOCKING_ERRORS].sort(),
     ['access_denied', 'consent_required', 'interaction_required', 'login_required']);
+  assert.deepEqual(returned(s, { error: MISSING_SCOPE }), marker({ lastTripAt: NOW, blocked: true }),
+    'a token without drive.file needs a tap too');
+  assert.deepEqual(returned(s, { error: 'invalid_response' }), marker({ lastTripAt: NOW }), 'other invalid answers: session only');
   assert.deepEqual(unreturned(s), marker({ strikes: 2, lastTripAt: NOW, blocked: true }), 'off until a tap succeeds');
   assert.deepEqual(blocked(marker()), marker({ blocked: true }));
   assert.equal(blocked(null), null);
