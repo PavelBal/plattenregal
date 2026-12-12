@@ -218,7 +218,7 @@
    "Lehnt Google die Anmeldung ab, muss die Person dein Google-Konto erst als Testnutzer freischalten (oder ihre App in Google Cloud auf „In Produktion“ stellen).",
    "Deine Sammlung liegt in deinem eigenen Google Drive. Die andere Person sieht sie nicht.",
    "Für Fortgeschrittene",
-   "Lege in der Google Cloud Console eine eigene OAuth-Client-ID vom Typ „Webanwendung“ an. Als autorisierten JavaScript-Ursprung trägst du <ORIGIN> ein (ohne Pfad und ohne Schrägstrich am Ende). Damit sich die App beim Öffnen automatisch neu verbinden kann, trägst du als autorisierte Weiterleitungs-URI <ORIGIN>/ ein (genau so, mit Schrägstrich am Ende). Schritt für Schritt: README, Abschnitt 2.",
+   "Lege in der Google Cloud Console eine eigene OAuth-Client-ID vom Typ „Webanwendung“ an. Als autorisierten JavaScript-Ursprung trägst du <ORIGIN> ein (ohne Pfad und ohne Schrägstrich am Ende). Damit sich die App nach Ablauf der Anmeldung selbst neu verbinden kann, trägst du als autorisierte Weiterleitungs-URI <ORIGIN>/ ein (genau so, mit Pfad und mit Schrägstrich am Ende). Schritt für Schritt: README, Abschnitt 2.",
    "Schließen",
    "== <div#toast-container>",
    "img[alt] ",
@@ -5606,7 +5606,7 @@
    "Lehnt Google die Anmeldung ab, muss die Person dein Google-Konto erst als Testnutzer freischalten (oder ihre App in Google Cloud auf „In Produktion“ stellen).",
    "Deine Sammlung liegt in deinem eigenen Google Drive. Die andere Person sieht sie nicht.",
    "Für Fortgeschrittene",
-   "Lege in der Google Cloud Console eine eigene OAuth-Client-ID vom Typ „Webanwendung“ an. Als autorisierten JavaScript-Ursprung trägst du <ORIGIN> ein (ohne Pfad und ohne Schrägstrich am Ende). Damit sich die App beim Öffnen automatisch neu verbinden kann, trägst du als autorisierte Weiterleitungs-URI <ORIGIN>/ ein (genau so, mit Schrägstrich am Ende). Schritt für Schritt: README, Abschnitt 2.",
+   "Lege in der Google Cloud Console eine eigene OAuth-Client-ID vom Typ „Webanwendung“ an. Als autorisierten JavaScript-Ursprung trägst du <ORIGIN> ein (ohne Pfad und ohne Schrägstrich am Ende). Damit sich die App nach Ablauf der Anmeldung selbst neu verbinden kann, trägst du als autorisierte Weiterleitungs-URI <ORIGIN>/ ein (genau so, mit Pfad und mit Schrägstrich am Ende). Schritt für Schritt: README, Abschnitt 2.",
    "Schließen"
   ],
   "attrs": [
@@ -13627,7 +13627,7 @@
    "Lehnt Google die Anmeldung ab, muss die Person dein Google-Konto erst als Testnutzer freischalten (oder ihre App in Google Cloud auf „In Produktion“ stellen).",
    "Deine Sammlung liegt in deinem eigenen Google Drive. Die andere Person sieht sie nicht.",
    "Für Fortgeschrittene",
-   "Lege in der Google Cloud Console eine eigene OAuth-Client-ID vom Typ „Webanwendung“ an. Als autorisierten JavaScript-Ursprung trägst du <ORIGIN> ein (ohne Pfad und ohne Schrägstrich am Ende). Damit sich die App beim Öffnen automatisch neu verbinden kann, trägst du als autorisierte Weiterleitungs-URI <ORIGIN>/ ein (genau so, mit Schrägstrich am Ende). Schritt für Schritt: README, Abschnitt 2.",
+   "Lege in der Google Cloud Console eine eigene OAuth-Client-ID vom Typ „Webanwendung“ an. Als autorisierten JavaScript-Ursprung trägst du <ORIGIN> ein (ohne Pfad und ohne Schrägstrich am Ende). Damit sich die App nach Ablauf der Anmeldung selbst neu verbinden kann, trägst du als autorisierte Weiterleitungs-URI <ORIGIN>/ ein (genau so, mit Pfad und mit Schrägstrich am Ende). Schritt für Schritt: README, Abschnitt 2.",
    "Schließen"
   ],
   "attrs": [

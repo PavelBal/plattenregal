@@ -218,7 +218,7 @@
    "If Google refuses the sign-in, the person first has to add your Google account as a test user (or set their app in Google Cloud to “In production”).",
    "Your collection is stored in your own Google Drive. The other person cannot see it.",
    "For advanced users",
-   "Create your own OAuth Client ID of the type “Web application” in the Google Cloud Console. As the authorized JavaScript origin, enter <ORIGIN> (without a path and without a trailing slash). So that the app can reconnect automatically when it opens, enter <ORIGIN>/ as the authorized redirect URI (exactly like this, with the trailing slash). Step by step: README, section 2 (in German).",
+   "Create your own OAuth Client ID of the type “Web application” in the Google Cloud Console. As the authorized JavaScript origin, enter <ORIGIN> (without a path and without a trailing slash). So that the app can reconnect by itself when the sign-in has expired, enter <ORIGIN>/ as the authorized redirect URI (exactly like this, with the path and the trailing slash). Step by step: README, section 2 (in German).",
    "Close",
    "== <div#toast-container>",
    "img[alt] ",
@@ -5606,7 +5606,7 @@
    "If Google refuses the sign-in, the person first has to add your Google account as a test user (or set their app in Google Cloud to “In production”).",
    "Your collection is stored in your own Google Drive. The other person cannot see it.",
    "For advanced users",
-   "Create your own OAuth Client ID of the type “Web application” in the Google Cloud Console. As the authorized JavaScript origin, enter <ORIGIN> (without a path and without a trailing slash). So that the app can reconnect automatically when it opens, enter <ORIGIN>/ as the authorized redirect URI (exactly like this, with the trailing slash). Step by step: README, section 2 (in German).",
+   "Create your own OAuth Client ID of the type “Web application” in the Google Cloud Console. As the authorized JavaScript origin, enter <ORIGIN> (without a path and without a trailing slash). So that the app can reconnect by itself when the sign-in has expired, enter <ORIGIN>/ as the authorized redirect URI (exactly like this, with the path and the trailing slash). Step by step: README, section 2 (in German).",
    "Close"
   ],
   "attrs": [
@@ -13619,7 +13619,7 @@
    "If Google refuses the sign-in, the person first has to add your Google account as a test user (or set their app in Google Cloud to “In production”).",
    "Your collection is stored in your own Google Drive. The other person cannot see it.",
    "For advanced users",
-   "Create your own OAuth Client ID of the type “Web application” in the Google Cloud Console. As the authorized JavaScript origin, enter <ORIGIN> (without a path and without a trailing slash). So that the app can reconnect automatically when it opens, enter <ORIGIN>/ as the authorized redirect URI (exactly like this, with the trailing slash). Step by step: README, section 2 (in German).",
+   "Create your own OAuth Client ID of the type “Web application” in the Google Cloud Console. As the authorized JavaScript origin, enter <ORIGIN> (without a path and without a trailing slash). So that the app can reconnect by itself when the sign-in has expired, enter <ORIGIN>/ as the authorized redirect URI (exactly like this, with the path and the trailing slash). Step by step: README, section 2 (in German).",
    "Close"
   ],
   "attrs": [
