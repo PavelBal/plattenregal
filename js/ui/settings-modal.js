@@ -1,5 +1,6 @@
 import { DEFAULT_GEMINI_MODEL, migrateGeminiModel, testGeminiConnection } from '../services/gemini-service.js';
 import { t, formatDateTime, getLanguage } from '../i18n/i18n.js';
+import { redirectUriFor } from '../core/drive-redirect.js';
 
 const CONFIG_CODE_PREFIX = 'PLATTENREGAL_CFG:';
 // Whitespace (including no-break spaces and line breaks) and invisible characters that messengers,
@@ -308,10 +309,12 @@ function setupHelpGuides(getState) {
   };
   let opener = null;
 
-  // The website a Cloud Console key is restricted to: the origin this app runs on. Filled again
-  // after each language switch, which re-sets the blocks holding these spans.
+  // The website a Cloud Console key is restricted to: the origin this app runs on; and the redirect
+  // URI of the automatic reconnect: this app's directory. Filled again after each language switch,
+  // which re-sets the blocks holding these spans.
   function fillOrigins() {
     for (const el of dialog.querySelectorAll('.help-origin')) el.textContent = location.origin;
+    for (const el of dialog.querySelectorAll('.help-redirect-uri')) el.textContent = redirectUriFor(location.href);
   }
   fillOrigins();
 

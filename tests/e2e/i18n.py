@@ -1177,10 +1177,10 @@ def scenario_switch_during_init_push(b):
 
 def scenario_phone_width(b):
     print('11. 360 px: header (every badge label) and the shelf editor fit in both languages')
-    labels = {'de': ['Lokal', 'Drive aktiv', 'Drive getrennt', 'Neu verbinden', 'Prüfe Drive…', 'Synchronisiere…',
-                     'Synchronisiert', 'Abgleich nötig', 'Offline', 'Sync-Fehler'],
-              'en': ['Local', 'Drive active', 'Drive off', 'Reconnect', 'Checking Drive…', 'Syncing…', 'Synced',
-                     'Needs review', 'Offline', 'Sync error']}
+    labels = {'de': ['Lokal', 'Drive aktiv', 'Drive getrennt', 'Neu verbinden', 'Verbinde…', 'Prüfe Drive…',
+                     'Synchronisiere…', 'Synchronisiert', 'Abgleich nötig', 'Offline', 'Sync-Fehler'],
+              'en': ['Local', 'Drive active', 'Drive off', 'Reconnect', 'Connecting…', 'Checking Drive…', 'Syncing…',
+                     'Synced', 'Needs review', 'Offline', 'Sync error']}
     for lang, names in labels.items():
         r = Run(b, lang=lang, viewport={'width': 360, 'height': 740})
         pg = r.pg
@@ -1213,6 +1213,7 @@ def scenario_help_after_switch(b):
           return {
             title: title.textContent, shown: !document.getElementById(section).hidden,
             origins: [...d.querySelectorAll('.help-origin')].map((e) => e.textContent),
+            redirects: [...document.getElementById(section).querySelectorAll('.help-redirect-uri')].map((e) => e.textContent),
             links: [...d.querySelectorAll('a')].map((a) => [a.protocol, a.target, a.rel]),
             preset: !document.getElementById('help-client-id-preset').hidden,
             connect: document.getElementById('help-client-id-preset-connect')?.textContent,
@@ -1224,6 +1225,7 @@ def scenario_help_after_switch(b):
         check(info['origins'] and all(o == base for o in info['origins']), f'{section}: website entries filled after the switch')
         check(all(l == ['https:', '_blank', 'noopener noreferrer'] for l in info['links']), f'{section}: links https, new tab, noopener')
         if section == 'help-client-id':
+            check(info['redirects'] == [f'{base}/'], f'{section}: redirect URI filled after the switch ({info["redirects"]})')
             check(info['preset'] and info['connect'] == ' Tap “Connect with Google”.' and info['connectShown'],
                   'preset note in English with its connect step')
         r.requests.clear()
