@@ -217,17 +217,26 @@ class FakeGoogle:
     mode: 'grant' | 'error:<code>' | 'strand' (Google's page never sends the browser back) |
     'wrong-state' (a grant with another state) | 'narrow' (a grant without drive.file) |
     'stay' (204: the browser stays on the app page, which is then still alive). probe: 'ok' | 'fail' | 'hold' (until release_probe()).
-    via: '302' (HTTP redirect) or 'page' (a 200 page that calls location.replace())."""
+    via: '302' (HTTP redirect) or 'page' (a 200 page that calls location.replace()).
+    gis: what the GIS script tag gets: 'block' (aborted, the default: open_page() injects the mock
+    before the page) or 'hold' (the first request waits for release_gis(), then every request is
+    answered with the mock as the script itself; use with open_page(gis_mock=False))."""
 
-    def __init__(self, mode='grant', probe='ok', via='302'):
-        self.mode, self.probe, self.via = mode, probe, via
+    def __init__(self, mode='grant', probe='ok', via='302', gis='block'):
+        self.mode, self.probe, self.via, self.gis = mode, probe, via, gis
         self.trips = []   # the query of each OAuth request
         self.probes = 0
         self.held = []
+        self.gis_held = []
 
     def handle(self, route):
         req = route.request
         u = urlparse(req.url)
+        if u.path == '/gsi/client' and req.resource_type == 'script' and self.gis == 'hold':
+            if not self.gis_held:
+                self.gis_held.append(route)
+                return None
+            return self._serve_gis(route)
         if u.path == '/gsi/client' and req.resource_type == 'fetch':
             self.probes += 1
             if self.probe == 'fail':
@@ -256,6 +265,13 @@ class FakeGoogle:
                                      body=f'<!doctype html><script>location.replace({json.dumps(target)});</script>')
             return route.fulfill(status=302, headers={'Location': target})
         return route.abort()
+
+    @staticmethod
+    def _serve_gis(route):
+        route.fulfill(status=200, headers={'Content-Type': 'text/javascript'}, body=GIS_MOCK)
+
+    def release_gis(self):
+        self._serve_gis(self.gis_held[0])
 
     def release_probe(self):
         held, self.held = self.held, []
@@ -296,9 +312,11 @@ def wait_started(pg, timeout=5.0):
 
 
 def open_page(browser, local=None, session=None, clock=False, gis_mode='ok', preset='', google=None, init=None,
-              **drive_opts):
+              gis_mock=True, wait_until='load', **drive_opts):
     """preset: the DEFAULT_GOOGLE_CLIENT_ID the app is served with ('' or a fake value).
-    google: a FakeGoogle for accounts.google.com (otherwise every request there is blocked)."""
+    google: a FakeGoogle for accounts.google.com (otherwise every request there is blocked).
+    gis_mock=False: no GIS mock before the page (FakeGoogle(gis='hold') serves it as the script).
+    wait_until: 'commit' while the GIS script is held (an async script delays the load event)."""
     ctx = browser.new_context(service_workers='block', locale='de-DE')
     ctx.set_default_timeout(5000)
     pg = ctx.new_page()
@@ -320,13 +338,14 @@ def open_page(browser, local=None, session=None, clock=False, gis_mode='ok', pre
 
     pg.route('**/*', router)
     pg.add_init_script(seed_script(local, session, gis_mode))
-    pg.add_init_script(GIS_MOCK)
+    if gis_mock:
+        pg.add_init_script(GIS_MOCK)
     pg.add_init_script(ONLINE_SWITCH)
     if init:
         pg.add_init_script(init)
     if clock:
         pg.clock.install()
-    pg.goto(f'{base}/index.html', wait_until='load')
+    pg.goto(f'{base}/index.html', wait_until=wait_until)
     if google:
         wait_started(pg)  # an automatic trip may leave the page meanwhile
     else:
@@ -1821,6 +1840,28 @@ try:
         g = FakeGoogle()
         ctx, pg, log = open_page(b, local={SETTINGS_KEY: ARMED, TOKEN_KEY: EXPIRED}, google=g, init='window.google = undefined;')
         check(no_trip(pg, g) and is_reconnect(badge(pg)), 'no trip without GIS')
+        check(resume(pg) != CONNECTING and no_trip(pg, g), 'not on a return either')
+        ctx.close()
+
+        print('49. GIS arrives after the first render: the startup trip waits for it, then happens once')
+        g = FakeGoogle(gis='hold')
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: ARMED, TOKEN_KEY: EXPIRED}, google=g, gis_mock=False,
+                                 wait_until='commit')
+        check(poll(pg, lambda: len(g.gis_held) == 1), 'the GIS script is still loading')
+        check(not pg.evaluate('Boolean(window.google?.accounts?.oauth2)'), 'GIS not there yet')
+        check(no_trip(pg, g) and is_reconnect(badge(pg)), 'no trip before GIS')
+        g.release_gis()
+        check(poll(pg, lambda: len(g.trips) == 1), 'the trip starts once GIS has loaded')
+        back_from_google(pg)
+        wait_label(pg, 'Drive aktiv')
+        check(badge(pg)['label'] == 'Drive aktiv' and len(g.trips) == 1 and g.probes == 1,
+              f'connected, exactly one trip ({len(g.trips)} trips, {g.probes} probes)')
+        ctx.close()
+
+        print('49b. GIS never arrives (the script fails): no trip')
+        g = FakeGoogle()
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: ARMED, TOKEN_KEY: EXPIRED}, google=g, gis_mock=False)
+        check(no_trip(pg, g) and is_reconnect(badge(pg)), 'no trip after the script failed')
         check(resume(pg) != CONNECTING and no_trip(pg, g), 'not on a return either')
         ctx.close()
 
