@@ -23,6 +23,8 @@ export default {
   'sync.driveActive': 'Drive aktiv',
   'sync.driveDisconnected': 'Drive getrennt',
   'sync.reconnect': 'Neu verbinden',
+  // Shown while the app checks that Google answers, right before the automatic reconnect leaves the app
+  'sync.connecting': 'Verbinde…',
   'sync.checking': 'Prüfe Drive…',
   'sync.syncing': 'Synchronisiere…',
   'sync.synced': 'Synchronisiert',
@@ -464,5 +466,5 @@ Medien-Katalog:
   'help.clientId.recommended.step3': 'Lehnt Google die Anmeldung ab, muss die Person dein Google-Konto erst als Testnutzer freischalten (oder ihre App in Google Cloud auf „In Produktion“ stellen).',
   'help.clientId.recommended.note': 'Deine Sammlung liegt in deinem eigenen Google Drive. Die andere Person sieht sie nicht.',
   'help.clientId.advanced.heading': 'Für Fortgeschrittene',
-  'help.clientId.advanced.text.html': 'Lege in der Google Cloud Console eine eigene OAuth-Client-ID vom Typ „Webanwendung“ an. Als autorisierten JavaScript-Ursprung trägst du <code><span class="help-origin">https://pavelbal.github.io</span></code> ein (ohne Pfad und ohne Schrägstrich am Ende). Schritt für Schritt: <a href="https://github.com/PavelBal/plattenregal#2-google-drive-sync-einrichten-oauth-20-client-id" target="_blank" rel="noopener noreferrer">README, Abschnitt 2</a>.'
+  'help.clientId.advanced.text.html': 'Lege in der Google Cloud Console eine eigene OAuth-Client-ID vom Typ „Webanwendung“ an. Als autorisierten JavaScript-Ursprung trägst du <code><span class="help-origin">https://pavelbal.github.io</span></code> ein (ohne Pfad und ohne Schrägstrich am Ende). Damit sich die App nach Ablauf der Anmeldung selbst neu verbinden kann, trägst du als autorisierte Weiterleitungs-URI <code><span class="help-redirect-uri">https://pavelbal.github.io/plattenregal/</span></code> ein (genau so, mit Pfad und mit Schrägstrich am Ende). Schritt für Schritt: <a href="https://github.com/PavelBal/plattenregal#2-google-drive-sync-einrichten-oauth-20-client-id" target="_blank" rel="noopener noreferrer">README, Abschnitt 2</a>.'
 };

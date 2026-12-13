@@ -50,6 +50,9 @@ export const DEFAULT_SETTINGS = {
   // Google account email, used only as login_hint when reconnecting. Device-local, never in
   // the Konfig-Code, the catalog or exports.
   driveAccountHint: '',
+  // Automatic reconnect marker (CLAUDE.md invariant 6), null: not armed. Device-local: not in the
+  // catalog, catalog.json, exports or the Konfig-Code.
+  driveAutoReconnect: null,
   // The sorting this device shows (schema v3). null means "Mein Regal". Device-local: not in
   // the catalog, catalog.json, exports or the Konfig-Code.
   activeSortingId: null,

@@ -9,7 +9,7 @@ Eine leichtgewichtige, serverlose **Progressive Web App (PWA)** zum Katalogisier
   - **Regel-Sortierungen:** Eigene Sortierkriterien (Gruppierung + bis zu 3 Sortierstufen) anlegen, speichern und umschalten.
   - **KI-Sortiervorschläge:** Gruppierungen von Gemini vorschlagen lassen, als Sortierung abspeichern oder direkt in „Mein Regal“ übernehmen.
   - Die aktive Sortierung gilt pro Gerät und wird nicht mit Google Drive synchronisiert.
-- **Google-Drive-Datenbank (JSON):** Speichert deine gesamte Datenbank als `catalog.json` (Schema v4) in `/Plattenregal/` auf deinem Google Drive mit Offline-Cache. Ist „Änderungen automatisch mit Google Drive synchronisieren“ an und die Google-Sitzung gültig, gleicht die App beim Start und bei der Rückkehr in die App (höchstens einmal pro Minute) automatisch ab: Änderungen eines anderen Geräts werden übernommen, eigene hochgeladen. Sie fragt nach, wenn beide Seiten geändert wurden, wenn der lokale Katalog geleert wurde, während auf Google Drive noch Medien liegen, und beim ersten Abgleich eines Geräts, wenn sich die Kataloge unterscheiden.
+- **Google-Drive-Datenbank (JSON):** Speichert deine gesamte Datenbank als `catalog.json` (Schema v4) in `/Plattenregal/` auf deinem Google Drive mit Offline-Cache. Ist „Änderungen automatisch mit Google Drive synchronisieren“ an und die Google-Sitzung gültig, gleicht die App beim Start und bei der Rückkehr in die App (höchstens einmal pro Minute) automatisch ab: Änderungen eines anderen Geräts werden übernommen, eigene hochgeladen. Sie fragt nach, wenn beide Seiten geändert wurden, wenn der lokale Katalog geleert wurde, während auf Google Drive noch Medien liegen, und beim ersten Abgleich eines Geräts, wenn sich die Kataloge unterscheiden. Ist die Google-Sitzung abgelaufen (nach etwa einer Stunde), verbindet sich die App beim Öffnen oder bei der Rückkehr in die App selbst neu, auch wenn die automatische Synchronisierung aus ist: Sie lädt kurz eine Google-Seite und kommt ohne Tippen zurück (höchstens einmal pro Öffnen, frühestens nach fünf Minuten wieder). Das klappt, sobald du dich auf dem Gerät einmal von Hand verbunden hast; geht es nicht, zeigt das Badge wie bisher „Neu verbinden“. Suchtext und Filter sind danach zurückgesetzt.
 - **Sprache:** Die App gibt es auf Deutsch und Englisch. Solange du nichts auswählst, entscheidet die Browsersprache (Englisch nur bei englischem Browser, sonst Deutsch); umschalten lässt sie sich jederzeit pro Gerät in den Einstellungen unter „Sprache / Language“.
 - **Zero-Build-Architektur:** Reines HTML, CSS und ES Modules – kein Node.js, kein Build-Step, direkt auf GitHub Pages lauffähig.
 
@@ -44,12 +44,18 @@ Die App nutzt ausschließlich den minimalen Scope `https://www.googleapis.com/au
    - **Autorisierte JavaScript-Ursprünge:** Trage deine GitHub-Pages-Domain ein (ohne Pfad und ohne Slash am Ende!):
      `https://<dein-github-name>.github.io`
      *(Für lokales Testen optional zusätzlich `http://localhost:8000`)*
+   - **Autorisierte Weiterleitungs-URIs:** Trage die Adresse der App ein, genau so, mit Pfad und mit Slash am Ende:
+     `https://<dein-github-name>.github.io/plattenregal/`
+     (heißt dein Repository anders, steht dessen Name statt `plattenregal`; die genaue Adresse zeigt die App unter ⚙ Einstellungen → „?“ neben der Client-ID)
+     *(Für lokales Testen optional zusätzlich `http://localhost:8000/`)*
+     Diese Adresse braucht das automatische Neu-Verbinden der App. Fehlt sie oder weicht sie ab, bleibt die App beim automatischen Neu-Verbinden auf einer Google-Fehlerseite stehen. Trage die Adresse dann nach, schließe die Fehlerseite, öffne die App erneut und tippe auf **Neu verbinden**. Ist das schon zweimal passiert, tippe stattdessen in den Einstellungen auf **Trennen** und verbinde neu; sonst bleibt das automatische Neu-Verbinden auf diesem Gerät aus.
 5. Kopiere die generierte **Client-ID** (`...apps.googleusercontent.com`) und trage sie in der App unter **⚙ Einstellungen → Google OAuth Client-ID** ein.
 6. Auf einem weiteren Gerät braucht die App zuerst die Client-ID: eintippen oder per **Konfig-Code einfügen** übernehmen (siehe Tipp in Abschnitt 3; mit einer voreingestellten Client-ID entfällt dieser Schritt). Danach tippst du auf der Startseite mit leerem Katalog auf **Mit Google Drive verbinden**: Nach der Anmeldung lädt die App die vorhandene `catalog.json`. Lade vorher nicht die Demo-Sammlung, sonst fragt die App beim ersten Abgleich nach, welche Version gelten soll.
 
 > **Für Maintainer: voreingestellte Client-ID.** In `js/storage/storage-interface.js` kann `DEFAULT_GOOGLE_CLIENT_ID` eine öffentliche OAuth-Web-Client-ID enthalten (in diesem Repository ist die Client-ID des Projekts für `https://pavelbal.github.io` voreingestellt; für einen Fork `''` oder die eigene eintragen). Dann klappt die Anmeldung ohne eigene Eingabe; eine in den Einstellungen eingetragene Client-ID hat Vorrang. Die Voreinstellung wird nie in den Einstellungen gespeichert, exportiert oder in den Konfig-Code übernommen. Ins Repository gehört nur die Client-ID: **kein Gemini-API-Key** (auch kein anderer API-Key), kein Client-Secret und kein Token.
 > - **Dasselbe Cloud-Projekt** wie die Client-ID, die deine bestehenden Geräte nutzen: `drive.file` gibt nur Zugriff auf Dateien, die über dieses Projekt angelegt wurden. Eine Client-ID aus einem anderen Projekt findet die vorhandene `catalog.json` nicht.
 > - **Autorisierte JavaScript-Ursprünge** des OAuth-Clients: die GitHub-Pages-Domain (z. B. `https://<dein-github-name>.github.io`). Auf anderen Domains (Forks, lokales Testen ohne Eintrag) lehnt Google die Anmeldung ab; dort trägt man eine eigene Client-ID ein.
+> - **Autorisierte Weiterleitungs-URIs** des OAuth-Clients: die App-Adresse `https://<dein-github-name>.github.io/plattenregal/` (mit Pfad und Slash am Ende), sonst scheitert das automatische Neu-Verbinden mit einer Google-Fehlerseite. Trage sie ein, bevor eine App-Version mit dieser Funktion live geht. Nach zwei Versuchen ohne Rückkehr in Folge (dazu zählt auch, wenn die App nach einer Minute vergeblichen Wartens aufgibt) bleibt das automatische Neu-Verbinden auf dem Gerät aus, bis man **Trennen** tippt und neu verbindet (oder mit einer anderen Client-ID neu verbindet).
 > - **Wer sich anmelden darf:** Im Status **Test** nur die eingetragenen **Testnutzer**. Sollen andere Google-Konten die App nutzen, trage sie als Testnutzer ein oder stelle den OAuth-Zustimmungsbildschirm auf **In Produktion**; da `drive.file` ein nicht sensibler Scope ist, verlangt Google dafür keine Prüfung des Scopes.
 
 ---
@@ -118,7 +124,8 @@ plattenregal/
     ├── schema.js                   # Schema v4, Validierung, Migration v1→…→v4
     ├── core/
     │   ├── sorting-engine.js       # Mein Regal, Regel-Sortierungen & KI-Snapshots
-    │   └── sync-decision.js        # Drive-Abgleich: Pull, Push oder Konflikt seit dem letzten Sync
+    │   ├── sync-decision.js        # Drive-Abgleich: Pull, Push oder Konflikt seit dem letzten Sync
+    │   └── drive-redirect.js       # Automatisches Neu-Verbinden per OAuth-Weiterleitung
     ├── storage/
     │   ├── storage-interface.js    # LocalStorage + Cache-API Cover-Speicher
     │   └── google-drive-adapter.js # GIS OAuth 2.0 + Drive REST API v3 + Konfliktcheck

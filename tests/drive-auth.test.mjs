@@ -3,7 +3,7 @@
 // Browser globals (localStorage, sessionStorage, window.google, fetch) are stubbed per test.
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { GoogleDriveAdapter, SyncConflictError } from '../js/storage/google-drive-adapter.js';
+import { DRIVE_SCOPE, GoogleDriveAdapter, SyncConflictError } from '../js/storage/google-drive-adapter.js';
 
 const TOKEN_KEY = 'plattenregal_gdrive_token';
 
@@ -174,6 +174,76 @@ test('signOut() clears the stored token and revokes it', () => {
   assert.equal(adapter.isConnected(), false);
   assert.equal(localStorage.getItem(TOKEN_KEY), null);
   assert.deepEqual(gis.revoked, ['tok-stored']);
+});
+
+// --- Automatic reconnect by redirect (issue #30) ---
+
+test('DRIVE_SCOPE is drive.file, the scope signIn() asks for', async () => {
+  assert.equal(DRIVE_SCOPE, 'https://www.googleapis.com/auth/drive.file');
+  const adapter = new GoogleDriveAdapter();
+  adapter.init('client-123');
+  await adapter.signIn();
+  assert.equal(gis.init[0].scope, DRIVE_SCOPE);
+});
+
+test('adoptToken() holds a redirect token in memory; keepToken() stores it exactly like signIn() does', async () => {
+  const viaPopup = new GoogleDriveAdapter();
+  viaPopup.init('client-123');
+  await viaPopup.signIn();
+  const popupEntry = JSON.parse(localStorage.getItem(TOKEN_KEY));
+  localStorage.clear();
+  installGis();
+
+  const viaRedirect = new GoogleDriveAdapter();
+  const before = Date.now();
+  const generation = viaRedirect.adoptToken('tok-redirect', 3599);
+  assert.ok(viaRedirect.isConnected());
+  assert.equal(localStorage.getItem(TOKEN_KEY), null, 'not stored before the account check');
+  assert.equal(new GoogleDriveAdapter().isConnected(), false, 'a reload before the check finds no token');
+  assert.equal(viaRedirect.keepToken(generation), true);
+  const entry = JSON.parse(localStorage.getItem(TOKEN_KEY));
+  assert.deepEqual(Object.keys(entry), Object.keys(popupEntry));
+  assert.equal(entry.accessToken, 'tok-redirect');
+  assert.ok(entry.expiresAt >= before + 3539 * 1000 && entry.expiresAt <= Date.now() + 3539 * 1000);
+  assert.equal(gis.requests.length, 0, 'no requestAccessToken call');
+  assert.equal(sessionStorage.getItem(TOKEN_KEY), null);
+  assert.equal(new GoogleDriveAdapter().accessToken, 'tok-redirect', 'restored after a relaunch');
+});
+
+test('keepToken() and forgetToken() leave a newer token alone', async () => {
+  const adapter = new GoogleDriveAdapter();
+  adapter.init('client-123');
+  const generation = adapter.adoptToken('tok-redirect', 3599);
+  await adapter.signIn(); // a popup sign-in while the redirect token's check was pending
+  assert.equal(adapter.keepToken(generation), false);
+  assert.equal(adapter.forgetToken(generation), false);
+  assert.equal(adapter.accessToken, 'tok-new');
+  assert.equal(JSON.parse(localStorage.getItem(TOKEN_KEY)).accessToken, 'tok-new');
+});
+
+test('forgetToken() drops the token of its generation locally without revoking it', () => {
+  seedToken(localStorage, { accessToken: 'tok-other-tab' });
+  const adapter = new GoogleDriveAdapter();
+  const generation = adapter.adoptToken('tok-other-account', 3599);
+  assert.equal(adapter.forgetToken(generation), true);
+  assert.equal(adapter.isConnected(), false);
+  assert.equal(JSON.parse(localStorage.getItem(TOKEN_KEY)).accessToken, 'tok-other-tab', 'a stored token of another tab stays');
+  assert.deepEqual(gis.revoked, []);
+  assert.equal(adapter.forgetToken(generation), false, 'nothing left to drop');
+});
+
+test('hasRequestsInFlight() is true only while a Drive request runs', async () => {
+  seedToken(localStorage);
+  const adapter = new GoogleDriveAdapter();
+  assert.equal(adapter.hasRequestsInFlight(), false);
+  let answer;
+  fetchImpl = () => new Promise((resolve) => { answer = resolve; });
+  const running = adapter.getFileMetadata('file-1');
+  await Promise.resolve();
+  assert.equal(adapter.hasRequestsInFlight(), true);
+  answer(new Response('{"id":"file-1"}', { status: 200 }));
+  await running;
+  assert.equal(adapter.hasRequestsInFlight(), false);
 });
 
 test('a 401 from Drive clears the stored token and reports AUTH_EXPIRED', async () => {

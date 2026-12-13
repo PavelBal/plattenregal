@@ -22,6 +22,8 @@ export default {
   'sync.driveActive': 'Drive active',
   'sync.driveDisconnected': 'Drive off',
   'sync.reconnect': 'Reconnect',
+  // Shown while the app checks that Google answers, right before the automatic reconnect leaves the app
+  'sync.connecting': 'Connecting…',
   'sync.checking': 'Checking Drive…',
   'sync.syncing': 'Syncing…',
   'sync.synced': 'Synced',
@@ -465,5 +467,5 @@ Item catalog:
   'help.clientId.recommended.step3': 'If Google refuses the sign-in, the person first has to add your Google account as a test user (or set their app in Google Cloud to “In production”).',
   'help.clientId.recommended.note': 'Your collection is stored in your own Google Drive. The other person cannot see it.',
   'help.clientId.advanced.heading': 'For advanced users',
-  'help.clientId.advanced.text.html': 'Create your own OAuth Client ID of the type “Web application” in the Google Cloud Console. As the authorized JavaScript origin, enter <code><span class="help-origin">https://pavelbal.github.io</span></code> (without a path and without a trailing slash). Step by step: <a href="https://github.com/PavelBal/plattenregal#2-google-drive-sync-einrichten-oauth-20-client-id" target="_blank" rel="noopener noreferrer">README, section 2 (in German)</a>.'
+  'help.clientId.advanced.text.html': 'Create your own OAuth Client ID of the type “Web application” in the Google Cloud Console. As the authorized JavaScript origin, enter <code><span class="help-origin">https://pavelbal.github.io</span></code> (without a path and without a trailing slash). So that the app can reconnect by itself when the sign-in has expired, enter <code><span class="help-redirect-uri">https://pavelbal.github.io/plattenregal/</span></code> as the authorized redirect URI (exactly like this, with the path and the trailing slash). Step by step: <a href="https://github.com/PavelBal/plattenregal#2-google-drive-sync-einrichten-oauth-20-client-id" target="_blank" rel="noopener noreferrer">README, section 2 (in German)</a>.'
 };

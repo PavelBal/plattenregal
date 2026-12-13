@@ -4,8 +4,8 @@
 # blocked. Google Identity Services is replaced by a recording mock (add_init_script) and the
 # Drive REST endpoints by fakes (page.route). All tokens, IDs and emails are fake values.
 # Prints "E2E PASS" and exits 0 on success.
-import sys, os, re, json, base64, threading, http.server, functools, socketserver, time
-from urllib.parse import urlparse, parse_qs
+import sys, os, re, json, base64, threading, http.server, functools, socketserver, time, subprocess
+from urllib.parse import urlparse, parse_qs, urlencode
 from playwright.sync_api import sync_playwright
 
 root = sys.argv[1]
@@ -50,7 +50,8 @@ CONNECTED_SETTINGS = {
 }
 AUTO_SYNC = {**CONNECTED_SETTINGS, 'autoSync': True}
 
-# window.__gisMode: 'ok' (grant a token), 'cancel' (user closes the popup), 'pending' (popup open).
+# window.__gisMode: 'ok' (grant a token), 'cancel' (user closes the popup), 'pending' (popup open),
+# 'hold' (popup open until window.__gisRelease() grants the token).
 GIS_MOCK = """
 (() => {
   window.__gis = { init: [], requests: [], revoked: [], events: [], stacks: [] };
@@ -66,6 +67,7 @@ GIS_MOCK = """
         const mode = window.__gisMode || 'ok';
         if (mode === 'ok') setTimeout(() => config.callback({ access_token: 'tok-new', expires_in: '3599' }), 0);
         if (mode === 'cancel') setTimeout(() => config.error_callback({ type: 'popup_closed' }), 0);
+        if (mode === 'hold') window.__gisRelease = () => config.callback({ access_token: 'tok-new', expires_in: '3599' });
       } };
     },
     revoke(token, done) { window.__gis.revoked.push(token); if (done) done(); }
@@ -77,7 +79,13 @@ GIS_MOCK = """
 })();
 """
 
+# navigator.onLine follows window.__online (true unless set to false), for the offline guard.
+ONLINE_SWITCH = """
+Object.defineProperty(Navigator.prototype, 'onLine', { configurable: true, get() { return window.__online !== false; } });
+"""
+
 errors, failures = [], []
+console_log = []  # every console message of every page (the token must never appear)
 
 
 def check(cond, msg):
@@ -108,13 +116,15 @@ class RequestLog(list):
 
 
 def make_drive(status_override=None, email=HINT, fresh=False, missing_ids=(), about_status=200, media_failures=0,
-               held=None, hold_if=None):
+               held=None, hold_if=None, auth_fail=None):
     """fresh: the account has no Plattenregal files yet. missing_ids: IDs that answer 404.
     about_status: HTTP status of the about endpoint (account email lookup).
+    email: the account email, or a callable that gets the request's Authorization header.
     media_failures: how many catalog downloads (alt=media) answer 500 before succeeding.
     held: if a list, catalog downloads are not answered; a callable that answers is appended.
     hold_if: optional predicate (method, url, body); matching requests are held in `held` instead
-    and answered normally when the callable is invoked."""
+    and answered normally when the callable is invoked.
+    auth_fail: optional one-element list; while auth_fail[0] is true every request answers 401."""
     log = RequestLog()
     media_left = [media_failures]
 
@@ -143,6 +153,8 @@ def make_drive(status_override=None, email=HINT, fresh=False, missing_ids=(), ab
 
         if status_override:
             return reply({'error': {'code': status_override}}, status_override)
+        if auth_fail and auth_fail[0]:
+            return reply({'error': {'code': 401}}, 401)
         if any(i in url or i in body for i in missing_ids):
             return reply({'error': {'code': 404, 'message': 'File not found'}}, 404)
         u = urlparse(url)
@@ -150,7 +162,7 @@ def make_drive(status_override=None, email=HINT, fresh=False, missing_ids=(), ab
         if u.path == '/drive/v3/about':
             if about_status != 200:
                 return reply({'error': {'code': about_status}}, about_status)
-            return reply({'user': {'emailAddress': email}})
+            return reply({'user': {'emailAddress': email(req.headers.get('authorization', '')) if callable(email) else email}})
         if u.path == '/drive/v3/files' and req.method == 'GET':
             if fresh:
                 return reply({'files': []})
@@ -197,12 +209,122 @@ def preset_module(preset):
     return out
 
 
-def open_page(browser, local=None, session=None, clock=False, gis_mode='ok', preset='', **drive_opts):
-    """preset: the DEFAULT_GOOGLE_CLIENT_ID the app is served with ('' or a fake value)."""
+DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file'
+
+
+class FakeGoogle:
+    """accounts.google.com for the automatic reconnect (issue #30). The reachability probe is a
+    fetch of /gsi/client (the GIS script tag, resource type 'script', stays blocked); the trip is a
+    document request to /o/oauth2/v2/auth, answered by a redirect to redirect_uri with the answer
+    in the fragment.
+    mode: 'grant' | 'error:<code>' | 'strand' (Google's page never sends the browser back) |
+    'wrong-state' (a grant with another state) | 'narrow' (a grant without drive.file) |
+    'stay' (204: the browser stays on the app page, which is then still alive). probe: 'ok' | 'fail' | 'hold' (until release_probe()).
+    via: '302' (HTTP redirect) or 'page' (a 200 page that calls location.replace()).
+    gis: what the GIS script tag gets: 'block' (aborted, the default: open_page() injects the mock
+    before the page) or 'hold' (the first request waits for release_gis(), then every request is
+    answered with the mock as the script itself; use with open_page(gis_mock=False))."""
+
+    def __init__(self, mode='grant', probe='ok', via='302', gis='block'):
+        self.mode, self.probe, self.via, self.gis = mode, probe, via, gis
+        self.trips = []   # the query of each OAuth request
+        self.probes = 0
+        self.held = []
+        self.gis_held = []
+
+    def handle(self, route):
+        req = route.request
+        u = urlparse(req.url)
+        if u.path == '/gsi/client' and req.resource_type == 'script' and self.gis == 'hold':
+            if not self.gis_held:
+                self.gis_held.append(route)
+                return None
+            return self._serve_gis(route)
+        if u.path == '/gsi/client' and req.resource_type == 'fetch':
+            self.probes += 1
+            if self.probe == 'fail':
+                return route.abort('internetdisconnected')
+            if self.probe == 'hold':
+                self.held.append(route)
+                return None
+            return route.fulfill(status=200, headers={'Content-Type': 'text/javascript'}, body='')
+        if u.path == '/o/oauth2/v2/auth' and req.resource_type == 'document':
+            q = {k: v[0] for k, v in parse_qs(u.query, keep_blank_values=True).items()}
+            self.trips.append(q)
+            if self.mode == 'stay':
+                return route.fulfill(status=204, body='')
+            if self.mode == 'strand':
+                return route.fulfill(status=200, headers={'Content-Type': 'text/html'},
+                                     body='<!doctype html><title>Google</title><p>stuck</p>')
+            state = 'f' * 32 if self.mode == 'wrong-state' else q.get('state', '')
+            if self.mode.startswith('error:'):
+                answer = {'error': self.mode[len('error:'):], 'state': state}
+            else:
+                answer = {'access_token': 'tok-redirect', 'token_type': 'Bearer', 'expires_in': '3599',
+                          'scope': 'openid' if self.mode == 'narrow' else DRIVE_SCOPE, 'state': state}
+            target = f"{q.get('redirect_uri', '')}#{urlencode(answer)}"
+            if self.via == 'page':
+                return route.fulfill(status=200, headers={'Content-Type': 'text/html'},
+                                     body=f'<!doctype html><script>location.replace({json.dumps(target)});</script>')
+            return route.fulfill(status=302, headers={'Location': target})
+        return route.abort()
+
+    @staticmethod
+    def _serve_gis(route):
+        route.fulfill(status=200, headers={'Content-Type': 'text/javascript'}, body=GIS_MOCK)
+
+    def release_gis(self):
+        self._serve_gis(self.gis_held[0])
+
+    def release_probe(self):
+        held, self.held = self.held, []
+        for route in held:
+            route.fulfill(status=200, headers={'Content-Type': 'text/javascript'}, body='')
+
+
+def module_client_keys(*client_ids):
+    """clientKey() of js/core/drive-redirect.js for the armed fixtures, computed by the module itself."""
+    script = ("import { clientKey } from './js/core/drive-redirect.js';"
+              "console.log(JSON.stringify(JSON.parse(process.argv[1]).map(clientKey)));")
+    out = subprocess.run(['node', '--input-type=module', '-e', script, json.dumps(client_ids)],
+                         cwd=root, capture_output=True, text=True, check=True)
+    return dict(zip(client_ids, json.loads(out.stdout)))
+
+
+FAKE_PRESET = '000000000000-presetfake.apps.googleusercontent.com'
+CLIENT_KEYS = module_client_keys('test-client.example', FAKE_PRESET, 'other-client.example')
+
+
+def armed_marker(client='test-client.example', **extra):
+    return {'clientKey': CLIENT_KEYS[client], 'blocked': False, 'strikes': 0, 'lastTripAt': 0, 'pending': None, **extra}
+
+
+def wait_started(pg, timeout=5.0):
+    """The app rendered its badge, or an automatic trip has left for accounts.google.com."""
+    end = time.time() + timeout
+    while time.time() < end:
+        if pg.url.startswith('https://accounts.google.com/'):
+            return
+        try:
+            if pg.evaluate("document.getElementById('sync-status-label')?.textContent || ''"):
+                return
+        except Exception:
+            pass  # the document is being replaced (a trip leaving or returning)
+        pg.wait_for_timeout(25)
+    raise AssertionError(f'the app neither rendered nor left for Google ({pg.url})')
+
+
+def open_page(browser, local=None, session=None, clock=False, gis_mode='ok', preset='', google=None, init=None,
+              gis_mock=True, wait_until='load', **drive_opts):
+    """preset: the DEFAULT_GOOGLE_CLIENT_ID the app is served with ('' or a fake value).
+    google: a FakeGoogle for accounts.google.com (otherwise every request there is blocked).
+    gis_mock=False: no GIS mock before the page (FakeGoogle(gis='hold') serves it as the script).
+    wait_until: 'commit' while the GIS script is held (an async script delays the load event)."""
     ctx = browser.new_context(service_workers='block', locale='de-DE')
     ctx.set_default_timeout(5000)
     pg = ctx.new_page()
     pg.on('pageerror', lambda e: errors.append(f'pageerror: {e}'))
+    pg.on('console', lambda m: console_log.append(m.text))
     log, drive = make_drive(**drive_opts)
 
     def router(route):
@@ -213,15 +335,24 @@ def open_page(browser, local=None, session=None, clock=False, gis_mode='ok', pre
             return route.continue_()
         if url.startswith('https://www.googleapis.com/'):
             return drive(route)
+        if google and url.startswith('https://accounts.google.com/'):
+            return google.handle(route)
         return route.abort()
 
     pg.route('**/*', router)
     pg.add_init_script(seed_script(local, session, gis_mode))
-    pg.add_init_script(GIS_MOCK)
+    if gis_mock:
+        pg.add_init_script(GIS_MOCK)
+    pg.add_init_script(ONLINE_SWITCH)
+    if init:
+        pg.add_init_script(init)
     if clock:
         pg.clock.install()
-    pg.goto(f'{base}/index.html', wait_until='load')
-    pg.wait_for_function("document.getElementById('sync-status-label').textContent !== ''")
+    pg.goto(f'{base}/index.html', wait_until=wait_until)
+    if google:
+        wait_started(pg)  # an automatic trip may leave the page meanwhile
+    else:
+        pg.wait_for_function("document.getElementById('sync-status-label').textContent !== ''")
     pg.wait_for_timeout(200)
     return ctx, pg, log
 
@@ -831,7 +962,6 @@ try:
         PULL_TOAST = 'Katalog von Google Drive aktualisiert (2 Medien).'
         PRESET_PLACEHOLDER = 'Voreingestellt – eigene Client-ID optional'
         PRESET_STATUS = 'Voreingestellte Client-ID aktiv, aktuell nicht verbunden.'
-        FAKE_PRESET = '000000000000-presetfake.apps.googleusercontent.com'
         FAKE_ENTERED = '111111111111-enteredfake.apps.googleusercontent.com'
 
         def empty_state(pg):
@@ -1230,6 +1360,8 @@ try:
         origins = pg.locator('#help-modal .help-origin').all_text_contents()
         check(len(origins) == 3 and set(origins) == {base}, f'Cloud Console origins are this app\'s origin ({origins})')
         check(base in pg.text_content('#help-client-id'), 'own Client ID: the JavaScript origin is named')
+        redirects = pg.locator('#help-modal .help-redirect-uri').all_text_contents()
+        check(redirects == [f'{base}/'], f'own Client ID: the redirect URI is this app\'s directory ({redirects})')
         check(not seen and not log, f'opening the guides sends no request ({seen})')
         check(len(ctx.pages) == 1, 'no tab opened without a tap on a link')
         check('README' not in pg.text_content('#gdrive-status-detail'),
@@ -1269,6 +1401,630 @@ try:
         wait_label(pg, 'Synchronisiert')
         check(pg.locator('.media-card').count() == 2 and not conflict_open(pg), 'Drive catalog pulled while the help is open')
         check(help_state(pg)['open'] and settings_open(pg), 'help and Settings stay open')
+        ctx.close()
+
+        # --- Automatic reconnect by redirect (issue #30, CLAUDE.md invariant 6) ---
+        ARMED = {**CONNECTED_SETTINGS, 'driveAutoReconnect': armed_marker()}
+        ARMED_AUTO = {**AUTO_SYNC, 'driveAutoReconnect': armed_marker()}
+        TRIP_KEYS = {'client_id', 'redirect_uri', 'response_type', 'scope', 'state', 'prompt', 'login_hint'}
+        CONNECTING = 'Verbinde…'
+
+        def back_from_google(pg):
+            """The app document at the redirect URI has loaded and rendered after a trip."""
+            pg.wait_for_url(lambda u: u.split('#')[0] == f'{base}/')
+            pg.wait_for_load_state('load')
+            pg.wait_for_function("document.getElementById('sync-status-label')?.textContent !== ''")
+
+        def reopen(pg):
+            """The user opens the app again (a new page load at the start URL)."""
+            pg.goto(f'{base}/index.html', wait_until='load')
+            wait_started(pg)
+
+        def no_trip(pg, g, trips=0):
+            """No trip started: a starting one shows "Verbinde…" in the same task (startup or resume)."""
+            return (pg.url.startswith(base) and badge(pg)['label'] != CONNECTING
+                    and len(g.trips) == trips and g.probes == trips)
+
+        def resume(pg):
+            """A return to the foreground; returns the badge right after it, in the same task."""
+            return pg.evaluate("""() => { document.dispatchEvent(new Event('visibilitychange'));
+              return document.getElementById('sync-status-label').textContent; }""")
+
+        def marker(pg):
+            return (ls(pg, SETTINGS_KEY) or {}).get('driveAutoReconnect')
+
+        def patch_marker(pg, **fields):
+            pg.evaluate("""([key, fields]) => {
+              const s = JSON.parse(localStorage.getItem(key));
+              s.driveAutoReconnect = { ...s.driveAutoReconnect, ...fields };
+              localStorage.setItem(key, JSON.stringify(s)); }""", [SETTINGS_KEY, fields])
+
+        def expire_stored_token(pg):
+            pg.evaluate(f"localStorage.setItem({json.dumps(TOKEN_KEY)}, {json.dumps(json.dumps(EXPIRED))})")
+
+        def address(pg):
+            return pg.evaluate("({ href: location.href, hash: location.hash, length: history.length })")
+
+        def tap_badge_and_sync(pg):
+            pg.click('#btn-sync-status')
+            wait_label(pg, 'Synchronisiert')
+
+        print('36. armed, expired token: the startup trip reconnects without a tap and syncs')
+        g = FakeGoogle(probe='hold')
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: ARMED_AUTO, TOKEN_KEY: EXPIRED}, google=g)
+        check(poll(pg, lambda: g.probes == 1), f'reachability probe before leaving ({g.probes})')
+        bd = badge(pg)
+        check(bd['label'] == CONNECTING and 'sync-busy' in bd['cls'], f'badge "Verbinde…" during the probe ({bd})')
+        check(g.trips == [], 'no trip before the probe answers')
+        history_before = pg.evaluate('history.length')
+        g.release_probe()
+        check(poll(pg, lambda: len(g.trips) == 1), 'one trip to Google')
+        back_from_google(pg)
+        wait_label(pg, 'Synchronisiert')
+        q = g.trips[0]
+        check(set(q) == TRIP_KEYS and q['client_id'] == 'test-client.example' and q['redirect_uri'] == f'{base}/'
+              and q['response_type'] == 'token' and q['scope'] == DRIVE_SCOPE and q['prompt'] == 'none'
+              and q['login_hint'] == HINT and re.fullmatch(r'[0-9a-f]{32}', q['state']), f'exact OAuth request ({q})')
+        bd = badge(pg)
+        check(bd['label'] == 'Synchronisiert' and 'sync-ok' in bd['cls'], f'connected and synced ({bd})')
+        check(pg.locator('.media-card').count() == 2 and not conflict_open(pg), 'Drive catalog pulled without a dialog')
+        adr = address(pg)
+        check(adr['href'] == f'{base}/' and adr['hash'] == '', f'the answer is gone from the address ({adr["href"]})')
+        check(adr['length'] == history_before, f'no extra history entry ({adr["length"]}, before {history_before})')
+        check(ls(pg, TOKEN_KEY)['accessToken'] == 'tok-redirect', 'the token is stored in the token key')
+        check(log.tokens and all(t == 'Bearer tok-redirect' for t in log.tokens), 'Drive requests use the redirect token')
+        check('tok-redirect' not in json.dumps(ls(pg, SETTINGS_KEY)) and 'tok-redirect' not in json.dumps(ls(pg, CATALOG_KEY)),
+              'the token is in neither the settings nor the catalog')
+        check(gis(pg)['requests'] == [], 'no requestAccessToken call')
+        m = marker(pg)
+        check(m == {**armed_marker(), 'lastTripAt': m['lastTripAt']} and m['lastTripAt'] > 0,
+              f'armed again, trip time kept, nothing pending ({m})')
+        check(q['state'] not in all_local_storage(pg), 'the state is used up')
+        check(not pg.evaluate('document.body.inert'), 'the returned page is not inert')
+        cfg = copy_config_code(pg)
+        check('tok-redirect' not in json.dumps(cfg) and 'driveAutoReconnect' not in cfg, f'Konfig-Code without token or marker ({cfg})')
+        close_settings(pg)
+        check(resume(pg) != CONNECTING and len(g.trips) == 1, 'no second trip')
+        replay = urlencode({'access_token': 'tok-replay', 'token_type': 'Bearer', 'expires_in': '3599',
+                            'scope': DRIVE_SCOPE, 'state': q['state']})
+        pg.goto(f'{base}/index.html#{replay}', wait_until='load')
+        pg.wait_for_function("document.getElementById('sync-status-label').textContent !== ''")
+        check(ls(pg, TOKEN_KEY)['accessToken'] == 'tok-redirect', 'a replayed answer is not adopted (single use)')
+        check(address(pg)['hash'] == '', 'the replayed answer is removed from the address too')
+        check(not any('tok-' in line for line in console_log), 'no token in the console')
+        ctx.close()
+
+        print('37. each error answer: badge "Neu verbinden", no second trip; blocking ones wait for a tap')
+        # 'narrow': a token without drive.file (granular consent) needs a tap like the blocking codes.
+        for code in ['login_required', 'interaction_required', 'consent_required', 'access_denied', 'narrow',
+                     'temporarily_unavailable']:
+            blocking = code != 'temporarily_unavailable'
+            g = FakeGoogle(mode='narrow' if code == 'narrow' else f'error:{code}')
+            ctx, pg, log = open_page(b, local={SETTINGS_KEY: ARMED, TOKEN_KEY: EXPIRED}, google=g)
+            check(poll(pg, lambda: len(g.trips) == 1), f'{code}: trip')
+            back_from_google(pg)
+            bd = badge(pg)
+            check(is_reconnect(bd) and pg.locator('.toast').count() == 0, f'{code}: badge reconnect, no toast ({bd})')
+            check(address(pg)['hash'] == '' and ls(pg, TOKEN_KEY) is None, f'{code}: address cleared, no token')
+            m = marker(pg)
+            check(m['blocked'] == blocking and m['strikes'] == 0 and m['pending'] is None, f'{code}: marker ({m})')
+            check(resume(pg) != CONNECTING and len(g.trips) == 1, f'{code}: no second trip in this session')
+            g.mode = 'grant'
+            patch_marker(pg, lastTripAt=0)  # the next opening, five minutes later
+            reopen(pg)
+            if blocking:
+                check(no_trip(pg, g, trips=1), f'{code}: no trip on the next opening either')
+                tap_badge_and_sync(pg)
+                gr = gis(pg)['requests']
+                check(gr == [{'prompt': '', 'login_hint': HINT}], f'{code}: the tap reconnects by popup ({gr})')
+                check(marker(pg)['blocked'] is False, f'{code}: a successful tap arms it again ({marker(pg)})')
+            else:
+                check(poll(pg, lambda: len(g.trips) == 2), f'{code}: session only, the next opening tries again')
+                back_from_google(pg)
+                wait_label(pg, 'Drive aktiv')
+                check(badge(pg)['label'] == 'Drive aktiv', f'{code}: then connected ({badge(pg)})')
+            ctx.close()
+
+        print('38. a stranded trip: no trip on the next opening until a tap; after two in a row a tap does not re-arm')
+        g = FakeGoogle(mode='strand')
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: ARMED, TOKEN_KEY: EXPIRED}, google=g)
+        check(poll(pg, lambda: len(g.trips) == 1), 'trip')
+        pg.wait_for_url(lambda u: u.startswith('https://accounts.google.com/'))
+        reopen(pg)
+        check(no_trip(pg, g, trips=1), 'the stranded trip does not repeat on the next opening')
+        check(is_reconnect(badge(pg)), f'badge reconnect ({badge(pg)})')
+        m = marker(pg)
+        check(m['strikes'] == 1 and m['blocked'] and m['pending'] is None, f'one unreturned trip, off ({m})')
+        reopen(pg)
+        check(no_trip(pg, g, trips=1), 'still no trip on a later opening')
+        tap_badge_and_sync(pg)
+        m = marker(pg)
+        check(m['strikes'] == 1 and not m['blocked'], f'the tap re-arms; the count stays ({m})')
+        expire_stored_token(pg)
+        patch_marker(pg, lastTripAt=0)
+        reopen(pg)
+        check(poll(pg, lambda: len(g.trips) == 2), 'armed again: the next opening tries')
+        pg.wait_for_url(lambda u: u.startswith('https://accounts.google.com/'))
+        reopen(pg)
+        m = marker(pg)
+        check(m['strikes'] == 2 and m['blocked'], f'two unreturned trips in a row ({m})')
+        tap_badge_and_sync(pg)
+        m = marker(pg)
+        check(m['strikes'] == 2 and not m['blocked'], f'the tap succeeds, the count stays at two ({m})')
+        expire_stored_token(pg)
+        patch_marker(pg, lastTripAt=0)
+        reopen(pg)
+        check(no_trip(pg, g, trips=2), f'after two in a row a tap does not re-arm ({len(g.trips)})')
+        open_settings(pg)
+        pg.click('#btn-gdrive-disconnect')
+        check(marker(pg) is None, '"Trennen" clears the marker')
+        pg.click('#btn-gdrive-connect')
+        wait_label(pg, 'Synchronisiert')
+        check(marker(pg) == armed_marker(), f'"Trennen" plus connect arms afresh ({marker(pg)})')
+        close_settings(pg)
+        expire_stored_token(pg)
+        g.mode = 'grant'
+        reopen(pg)
+        check(poll(pg, lambda: len(g.trips) == 3), 'the next opening reconnects automatically')
+        back_from_google(pg)
+        wait_label(pg, 'Drive aktiv')
+        check(badge(pg)['label'] == 'Drive aktiv', f'connected ({badge(pg)})')
+        ctx.close()
+
+        print('39. a return to the app: no trip while a dialog is open, a text field has the focus, offline or the probe fails')
+        g = FakeGoogle()
+        auth_fail = [False]
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: ARMED, TOKEN_KEY: valid_token()}, google=g, auth_fail=auth_fail)
+        check(no_trip(pg, g) and badge(pg)['label'] == 'Drive aktiv', 'connected: no trip at startup')
+        auth_fail[0] = True
+        pg.click('#btn-sync-status')  # Google rejects the token: it is dropped
+        wait_label(pg, 'Neu verbinden')
+        auth_fail[0] = False
+        open_settings(pg)
+        check(resume(pg) != CONNECTING and no_trip(pg, g), 'no trip while a dialog is open')
+        close_settings(pg)
+        pg.focus('#search-input')
+        check(resume(pg) != CONNECTING and no_trip(pg, g), 'no trip while the search field has the focus')
+        pg.evaluate('document.activeElement.blur(); window.__online = false')
+        check(resume(pg) != CONNECTING and no_trip(pg, g), 'no trip while offline')
+        pg.evaluate('window.__online = true')
+        g.probe = 'fail'
+        check(resume(pg) == CONNECTING, 'online again: the probe starts')
+        poll_label(pg, 'Neu verbinden')
+        m = marker(pg)
+        check(g.probes == 1 and g.trips == [] and m['lastTripAt'] == 0 and m['pending'] is None,
+              f'probe failed: no trip, nothing spent ({m})')
+        check(is_reconnect(badge(pg)), f'badge back to reconnect ({badge(pg)})')
+        g.probe = 'ok'
+        resume(pg)
+        check(poll(pg, lambda: len(g.trips) == 1), 'the next return trips')
+        back_from_google(pg)
+        wait_label(pg, 'Drive aktiv')
+        check(badge(pg)['label'] == 'Drive aktiv' and ls(pg, TOKEN_KEY)['accessToken'] == 'tok-redirect', 'reconnected')
+        ctx.close()
+
+        print('39b. the token expires while the app stays open; the return to the app trips (fake clock)')
+        g = FakeGoogle()
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: ARMED, TOKEN_KEY: valid_token(seconds=40)}, google=g, clock=True)
+        check(badge(pg)['label'] == 'Drive aktiv' and no_trip(pg, g), 'connected, no trip')
+        pg.clock.run_for(45 * 1000)
+        poll_label(pg, 'Neu verbinden')
+        check(is_reconnect(badge(pg)) and no_trip(pg, g), 'expired: "Neu verbinden", the expiry itself does not trip')
+        check(resume(pg) == CONNECTING, 'the return to the app starts a trip')
+        check(poll(pg, lambda: len(g.trips) == 1), 'trip')
+        back_from_google(pg)
+        poll_label(pg, 'Drive aktiv')
+        check(badge(pg)['label'] == 'Drive aktiv', f'reconnected ({badge(pg)})')
+        ctx.close()
+
+        print('39c. a Drive request still runs when the token expires: no trip until it ends (fake clock)')
+        g = FakeGoogle()
+        held, holds = [], [1]
+
+        def hold_first_meta(method, url, body):
+            if urlparse(url).path == '/drive/v3/files/file-1' and holds[0] > 0:
+                holds[0] -= 1
+                return True
+            return False
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: ARMED, TOKEN_KEY: valid_token(seconds=40)}, google=g, clock=True,
+                                 held=held, hold_if=hold_first_meta)
+        pg.clock.run_for(25 * 1000)  # 15 s left on the token; the metadata deadline is 20 s
+        pg.click('#btn-sync-status')
+        check(poll(pg, lambda: len(held) == 1), 'a Drive request is held')
+        pg.clock.run_for(17 * 1000)  # the token has expired, the request still runs
+        label_after = resume(pg)
+        check(label_after != CONNECTING and no_trip(pg, g), f'no trip while the request runs ({label_after})')
+        held.pop()()
+        poll_label(pg, 'Neu verbinden')
+        check(is_reconnect(badge(pg)), f'the sync ends without a token ({badge(pg)})')
+        check(resume(pg) == CONNECTING, 'afterwards the return to the app trips')
+        ctx.close()
+
+        print('40. "Trennen" disarms: no trip afterwards')
+        g = FakeGoogle()
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: ARMED, TOKEN_KEY: valid_token()}, google=g)
+        open_settings(pg)
+        pg.click('#btn-gdrive-disconnect')
+        check(marker(pg) is None, 'marker cleared')
+        close_settings(pg)
+        reopen(pg)
+        check(no_trip(pg, g), 'no trip after "Trennen"')
+        ctx.close()
+
+        print('41. a changed Client ID disarms; the preset Client ID trips without being stored')
+        g = FakeGoogle()
+        other = {**ARMED, 'googleClientId': 'other-client.example'}
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: other, TOKEN_KEY: EXPIRED}, google=g)
+        check(no_trip(pg, g) and is_reconnect(badge(pg)), 'Client ID changed: no trip')
+        ctx.close()
+        g = FakeGoogle()
+        preset_armed = {**{k: v for k, v in ARMED.items() if k != 'googleClientId'},
+                        'driveAutoReconnect': armed_marker(FAKE_PRESET)}
+        ctx, pg, log = open_page(b, preset=FAKE_PRESET, local={SETTINGS_KEY: preset_armed, TOKEN_KEY: EXPIRED}, google=g)
+        check(poll(pg, lambda: len(g.trips) == 1) and g.trips[0]['client_id'] == FAKE_PRESET, 'trip with the preset Client ID')
+        back_from_google(pg)
+        wait_label(pg, 'Drive aktiv')
+        check(badge(pg)['label'] == 'Drive aktiv', f'connected ({badge(pg)})')
+        check(FAKE_PRESET not in all_local_storage(pg), 'the preset is not in localStorage')
+        ctx.close()
+
+        print('42. an answer with another state, or without a pending trip, is ignored and removed from the address')
+        g = FakeGoogle(mode='wrong-state')
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: ARMED, TOKEN_KEY: EXPIRED}, google=g)
+        check(poll(pg, lambda: len(g.trips) == 1), 'trip')
+        back_from_google(pg)
+        check(ls(pg, TOKEN_KEY) is None and address(pg)['hash'] == '' and is_reconnect(badge(pg)),
+              f'token not adopted, address cleared ({badge(pg)})')
+        m = marker(pg)
+        check(m['strikes'] == 1 and m['blocked'] and m['pending'] is None, f'counted as unreturned ({m})')
+        check(resume(pg) != CONNECTING and len(g.trips) == 1 and not log, 'no second trip, no Drive request')
+        ctx.close()
+        g = FakeGoogle()
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: CONNECTED_SETTINGS, TOKEN_KEY: EXPIRED}, google=g)
+        # Another path than the current one each time: a fragment change alone would not load the page.
+        for path, frag in [('/', urlencode({'access_token': 'tok-foreign', 'token_type': 'Bearer', 'expires_in': '3599',
+                                            'scope': DRIVE_SCOPE, 'state': 'b' * 32})),
+                           ('/index.html', urlencode({'error': 'login_required', 'state': 'b' * 32}))]:
+            pg.goto(f'{base}{path}#{frag}', wait_until='load')
+            pg.wait_for_function("document.getElementById('sync-status-label').textContent !== ''")
+            check(ls(pg, TOKEN_KEY) is None and address(pg)['hash'] == '' and is_reconnect(badge(pg))
+                  and marker(pg) is None, f'no pending trip: ignored ({frag[:20]}…)')
+        check(no_trip(pg, g) and not log, 'no trip, no Drive request')
+        ctx.close()
+
+        print('43. the trip returns a token for another account: dropped, no account switch')
+        g = FakeGoogle()
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: ARMED_AUTO, TOKEN_KEY: EXPIRED}, google=g, email='other@example.com')
+        check(poll(pg, lambda: len(g.trips) == 1), 'trip')
+        back_from_google(pg)
+        wait_label(pg, 'Neu verbinden')
+        st = ls(pg, SETTINGS_KEY)
+        check(ls(pg, TOKEN_KEY) is None and is_reconnect(badge(pg)), f'token dropped, badge reconnect ({badge(pg)})')
+        check(st['driveAccountHint'] == HINT and st['driveFileId'] == 'file-1', 'hint and Drive IDs unchanged')
+        check([urlparse(u).path for _, u, _ in log] == ['/drive/v3/about'], f'only the account lookup ({log})')
+        check(gis(pg)['revoked'] == [], 'not revoked')
+        check(st['driveAutoReconnect']['blocked'], 'off until a tap succeeds')
+        check(resume(pg) != CONNECTING and len(g.trips) == 1, 'no second trip')
+        ctx.close()
+        g = FakeGoogle()
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: ARMED, TOKEN_KEY: EXPIRED}, google=g, about_status=500)
+        check(poll(pg, lambda: len(g.trips) == 1), 'trip (account email unreadable)')
+        back_from_google(pg)
+        wait_label(pg, 'Drive aktiv')
+        st = ls(pg, SETTINGS_KEY)
+        check(badge(pg)['label'] == 'Drive aktiv' and st['driveAccountHint'] == HINT and st['driveFileId'] == 'file-1',
+              f'an unknown email keeps the link ({badge(pg)})')
+        check(ls(pg, TOKEN_KEY) is None, 'an unconfirmed token serves this session only (not stored)')
+        ctx.close()
+
+        print('43b. the account lookup after a granted trip answers 401: "Neu verbinden", no second trip, still armed')
+        g = FakeGoogle()
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: ARMED_AUTO, TOKEN_KEY: EXPIRED}, google=g, about_status=401)
+        check(poll(pg, lambda: len(g.trips) == 1), 'trip')
+        back_from_google(pg)
+        wait_label(pg, 'Neu verbinden')
+        m = marker(pg)
+        check(ls(pg, TOKEN_KEY) is None and is_reconnect(badge(pg)) and pg.locator('.toast').count() == 0,
+              f'token dropped, badge reconnect, no toast ({badge(pg)})')
+        check(m == {**armed_marker(), 'lastTripAt': m['lastTripAt']}, f'the marker stays armed ({m})')
+        check([urlparse(u).path for _, u, _ in log] == ['/drive/v3/about'], f'no sync without a token ({log})')
+        check(resume(pg) != CONNECTING and len(g.trips) == 1, 'no second trip in this session')
+        ctx.close()
+
+        print('44. five minutes between two trips; a trip by a page that sends the browser back')
+        g = FakeGoogle()
+        recent = {**ARMED, 'driveAutoReconnect': armed_marker(lastTripAt=now_ms() - 60 * 1000)}
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: recent, TOKEN_KEY: EXPIRED}, google=g)
+        check(no_trip(pg, g), 'a trip a minute ago: none now')
+        ctx.close()
+        g = FakeGoogle(via='page', probe='hold')
+        earlier = {**ARMED, 'driveAutoReconnect': armed_marker(lastTripAt=now_ms() - 6 * 60 * 1000)}
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: earlier, TOKEN_KEY: EXPIRED}, google=g)
+        check(poll(pg, lambda: g.probes == 1), 'six minutes later: probe')
+        history_before = pg.evaluate('history.length')
+        g.release_probe()
+        check(poll(pg, lambda: len(g.trips) == 1), 'six minutes later: trip')
+        back_from_google(pg)
+        wait_label(pg, 'Drive aktiv')
+        adr = address(pg)
+        check(badge(pg)['label'] == 'Drive aktiv' and adr['hash'] == '' and adr['length'] == history_before,
+              f'connected, address clean, no extra history entry ({adr})')
+        ctx.close()
+
+        print('45. settings from before #30 are not armed; the first tap arms, the next opening reconnects')
+        g = FakeGoogle()
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: CONNECTED_SETTINGS, TOKEN_KEY: EXPIRED}, google=g)
+        check(no_trip(pg, g) and is_reconnect(badge(pg)), 'unarmed: no trip')
+        check(resume(pg) != CONNECTING and no_trip(pg, g), 'unarmed: no trip on a return either')
+        tap_badge_and_sync(pg)
+        check(marker(pg) == armed_marker(), f'the tap arms it ({marker(pg)})')
+        expire_stored_token(pg)
+        reopen(pg)
+        check(poll(pg, lambda: len(g.trips) == 1), 'the next opening reconnects automatically')
+        back_from_google(pg)
+        wait_label(pg, 'Drive aktiv')
+        check(badge(pg)['label'] == 'Drive aktiv', f'connected ({badge(pg)})')
+        ctx.close()
+
+        print('46. a tap sign-in in this session: no automatic trip next to it')
+        g = FakeGoogle()
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: ARMED, TOKEN_KEY: EXPIRED}, google=g, gis_mode='pending',
+                                 init='window.__online = false;')
+        check(no_trip(pg, g), 'offline at startup: no trip')
+        pg.click('#btn-sync-status')  # the sign-in popup stays open
+        pg.evaluate('window.__online = true')
+        # The resume also resets the sign-in flag (a popup that never answers must not block taps).
+        check(resume(pg) != CONNECTING and no_trip(pg, g), 'no trip while a tap sign-in may still answer')
+        ctx.close()
+
+        print('47. the page is still here after leaving (Q69): inert, given up after 60 s, only this opening skipped')
+        # 'stay' answers the navigation with 204, so the app document stays alive (a held navigation
+        # would block Playwright's evaluate and clock until it ends).
+        def leaving_state(pg):
+            return pg.evaluate("""() => ({ inert: document.body.inert,
+              label: document.getElementById('sync-status-label').textContent, href: location.href })""")
+
+        def trip_and_give_up(pg, g, n):
+            check(poll(pg, lambda: len(g.trips) == n), f'trip {n} requested')
+            st = leaving_state(pg)
+            check(st['inert'] and st['label'] == CONNECTING, f'trip {n}: the page is inert while it leaves ({st})')
+            m = marker(pg)
+            check(m['pending'] is not None, f'trip {n}: pending while leaving ({m})')
+            pg.keyboard.press('n')
+            check(not pg.evaluate("document.getElementById('media-modal').open"), f'trip {n}: the "n" shortcut does nothing')
+            pg.clock.run_for(30 * 1000)
+            label_mid = resume(pg)
+            st = leaving_state(pg)
+            check(label_mid == CONNECTING and st['inert'] and marker(pg)['pending'] is not None,
+                  f'trip {n}: a return to the app after 30 s does not give up ({label_mid}, {st})')
+            pg.clock.run_for(31 * 1000)
+            poll_label(pg, 'Neu verbinden')
+            st = leaving_state(pg)
+            check(st == {'inert': False, 'label': 'Neu verbinden', 'href': f'{base}/index.html'},
+                  f'trip {n}: given up after 60 s, usable again ({st})')
+            check(pg.locator('.media-card').count() == pg.evaluate(
+                "JSON.parse(localStorage.getItem('plattenregal_catalog_v2') || '{\"items\":[]}').items.length"),
+                f'trip {n}: the catalog is rendered again')
+            check(resume(pg) != CONNECTING and len(g.trips) == n, f'trip {n}: no second trip in this opening')
+
+        g = FakeGoogle(mode='stay')
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: ARMED, TOKEN_KEY: EXPIRED}, google=g, clock=True)
+        trip_and_give_up(pg, g, 1)
+        m = marker(pg)
+        check(m['strikes'] == 1 and not m['blocked'] and m['pending'] is None and m['lastTripAt'] > 0,
+              f'one strike, not blocked, trip time kept ({m})')
+        state = g.trips[0]['state']
+        late = urlencode({'access_token': 'tok-late', 'token_type': 'Bearer', 'expires_in': '3599',
+                          'scope': DRIVE_SCOPE, 'state': state})
+        pg.goto(f'{base}/#{late}', wait_until='load')  # the answer arrives after the give-up
+        wait_started(pg)
+        check(ls(pg, TOKEN_KEY) is None and address(pg)['hash'] == '' and is_reconnect(badge(pg)),
+              f'the late answer is not adopted, address cleared ({badge(pg)})')
+        check(marker(pg) == m, f'and changes nothing ({marker(pg)})')
+        tap_badge_and_sync(pg)
+        check(gis(pg)['requests'] == [{'prompt': '', 'login_hint': HINT}], f'a tap reconnects by popup ({gis(pg)["requests"]})')
+        m = marker(pg)
+        check(m['strikes'] == 1 and not m['blocked'], f'the tap keeps the count ({m})')
+        expire_stored_token(pg)
+        patch_marker(pg, lastTripAt=0)
+        reopen(pg)
+        trip_and_give_up(pg, g, 2)  # the next opening tries again
+        m = marker(pg)
+        check(m['strikes'] == 2 and not m['blocked'], f'two give-ups in a row ({m})')
+        patch_marker(pg, lastTripAt=0)
+        reopen(pg)
+        check(no_trip(pg, g, trips=2), 'off: no trip on the next opening')
+        tap_badge_and_sync(pg)
+        expire_stored_token(pg)
+        reopen(pg)
+        check(no_trip(pg, g, trips=2), 'a tap does not re-arm after two in a row')
+        ctx.close()
+
+        print('48. Google Identity Services not loaded: no trip (leaving could cut the script the tap needs)')
+        g = FakeGoogle()
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: ARMED, TOKEN_KEY: EXPIRED}, google=g, init='window.google = undefined;')
+        check(no_trip(pg, g) and is_reconnect(badge(pg)), 'no trip without GIS')
+        check(resume(pg) != CONNECTING and no_trip(pg, g), 'not on a return either')
+        ctx.close()
+
+        print('49. GIS arrives after the first render: the startup trip waits for it, then happens once')
+        g = FakeGoogle(gis='hold')
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: ARMED, TOKEN_KEY: EXPIRED}, google=g, gis_mock=False,
+                                 wait_until='commit')
+        check(poll(pg, lambda: len(g.gis_held) == 1), 'the GIS script is still loading')
+        check(not pg.evaluate('Boolean(window.google?.accounts?.oauth2)'), 'GIS not there yet')
+        check(poll(pg, lambda: is_reconnect(badge(pg))) and no_trip(pg, g), 'no trip before GIS')
+        g.release_gis()
+        check(poll(pg, lambda: len(g.trips) == 1), 'the trip starts once GIS has loaded')
+        back_from_google(pg)
+        wait_label(pg, 'Drive aktiv')
+        check(badge(pg)['label'] == 'Drive aktiv' and len(g.trips) == 1 and g.probes == 1,
+              f'connected, exactly one trip ({len(g.trips)} trips, {g.probes} probes)')
+        ctx.close()
+
+        print('49b. GIS never arrives (the script fails): no trip')
+        g = FakeGoogle()
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: ARMED, TOKEN_KEY: EXPIRED}, google=g, gis_mock=False)
+        check(no_trip(pg, g) and is_reconnect(badge(pg)), 'no trip after the script failed')
+        check(resume(pg) != CONNECTING and no_trip(pg, g), 'not on a return either')
+        ctx.close()
+
+        print('50. a reload while the account check after the return is pending: the unchecked token is not kept')
+        g = FakeGoogle()
+        held = []
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: ARMED_AUTO, TOKEN_KEY: EXPIRED}, google=g, held=held,
+                                 hold_if=lambda method, url, body: urlparse(url).path == '/drive/v3/about')
+        check(poll(pg, lambda: len(g.trips) == 1), 'trip')
+        back_from_google(pg)
+        check(poll(pg, lambda: len(held) == 1), 'the account check is pending')
+        check(badge(pg)['label'] == 'Prüfe Drive…' and ls(pg, TOKEN_KEY) is None,
+              f'the token is in memory only while it is checked ({badge(pg)})')
+        reopen(pg)
+        check(ls(pg, TOKEN_KEY) is None and is_reconnect(badge(pg)), f'after the reload: no token ({badge(pg)})')
+        check(no_trip(pg, g, trips=1), 'no second trip within five minutes')
+        check(not log, f'no Drive request with the unchecked token ({log})')
+        for answer in held:
+            try:
+                answer()
+            except Exception:
+                pass  # the page that asked is gone
+        ctx.close()
+
+        print('51. the settings cannot be stored after a passed check: the badge settles, the link holds for this session')
+        fail_settings_after_return = """
+        if (location.hash.includes('access_token')) {
+          const realSet = Storage.prototype.setItem;
+          Storage.prototype.setItem = function (key, value) {
+            if (key === 'plattenregal_settings_v1') throw new DOMException('Quota exceeded', 'QuotaExceededError');
+            return realSet.call(this, key, value);
+          };
+        }"""
+        g = FakeGoogle()
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: ARMED, TOKEN_KEY: EXPIRED}, google=g, init=fail_settings_after_return)
+        check(poll(pg, lambda: len(g.trips) == 1), 'trip')
+        back_from_google(pg)
+        wait_label(pg, 'Drive aktiv')
+        check(badge(pg)['label'] == 'Drive aktiv', f'the badge settles ({badge(pg)})')
+        check(ls(pg, TOKEN_KEY)['accessToken'] == 'tok-redirect', 'the checked token is stored')
+        ctx.close()
+
+        print('52. the Client ID changes during a sign-in: the reconnect is not armed for either ID')
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: CONNECTED_SETTINGS, TOKEN_KEY: EXPIRED}, gis_mode='hold')
+        pg.click('#btn-sync-status')  # the popup is open
+        open_settings(pg)
+        pg.fill('#setting-client-id', 'other-client.example')
+        pg.click('#btn-save-settings')
+        pg.evaluate('window.__gisRelease()')
+        wait_label(pg, 'Synchronisiert')
+        st = ls(pg, SETTINGS_KEY)
+        check(st['googleClientId'] == 'other-client.example' and st['driveAccountHint'] == HINT,
+              f'new Client ID saved, hint stored ({st.get("driveAccountHint")})')
+        check(st.get('driveAutoReconnect') is None, f'not armed ({st.get("driveAutoReconnect")})')
+        ctx.close()
+        g = FakeGoogle()
+        held = []
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: ARMED_AUTO, TOKEN_KEY: EXPIRED}, google=g, held=held,
+                                 hold_if=lambda method, url, body: urlparse(url).path == '/drive/v3/about')
+        check(poll(pg, lambda: len(g.trips) == 1), 'redirect: trip')
+        back_from_google(pg)
+        check(poll(pg, lambda: len(held) == 1), 'redirect: the account check is pending')
+        open_settings(pg)
+        pg.fill('#setting-client-id', 'other-client.example')
+        pg.click('#btn-save-settings')
+        held.pop()()
+        wait_label(pg, 'Synchronisiert')  # the check has finished: the automatic sync ran
+        m = marker(pg)
+        check(m['clientKey'] == CLIENT_KEYS['test-client.example'] and m['clientKey'] != CLIENT_KEYS['other-client.example'],
+              f'redirect: not armed for the new Client ID ({m})')
+        check(resume(pg) != CONNECTING, 'redirect: and no trip for it')
+        ctx.close()
+
+        print('53. a JSON import still reading its file blocks the trip; once it ends, a return trips')
+        hold_text = """
+        const realText = Blob.prototype.text;
+        File.prototype.text = function () {
+          return new Promise((resolve, reject) => { window.__releaseText = () => realText.call(this).then(resolve, reject); });
+        };
+        window.__online = false;"""
+        g = FakeGoogle()
+        dialogs = []
+        ctx, pg, log = open_page(b, local={SETTINGS_KEY: ARMED, TOKEN_KEY: EXPIRED}, google=g, init=hold_text)
+        pg.on('dialog', lambda d: (dialogs.append(d.message), d.dismiss()))
+        check(no_trip(pg, g), 'offline at startup: no trip')
+        open_settings(pg)
+        pg.set_input_files('#import-json-input', files=[{
+            'name': 'backup.json', 'mimeType': 'application/json', 'buffer': json.dumps(REMOTE_CATALOG).encode('utf-8')}])
+        check(poll(pg, lambda: pg.evaluate('typeof window.__releaseText === "function"')), 'the import is reading its file')
+        close_settings(pg)
+        pg.evaluate('window.__online = true')
+        check(resume(pg) != CONNECTING and no_trip(pg, g), 'no trip while the import runs')
+        pg.evaluate('window.__releaseText()')
+        check(poll(pg, lambda: len(dialogs) == 1), 'the import asks (cancelled)')
+        check(resume(pg) == CONNECTING, 'once it ended, a return trips')
+        check(poll(pg, lambda: len(g.trips) == 1), 'trip')
+        ctx.close()
+
+        print('54. the account check after the return is interrupted: "Trennen", "Leeren", a sign-in by tap')
+        def held_check(**opts):
+            g = FakeGoogle()
+            held = []
+            first = [True]
+
+            def hold_first_about(method, url, body):
+                if urlparse(url).path == '/drive/v3/about' and first[0]:
+                    first[0] = False
+                    return True
+                return False
+            ctx, pg, log = open_page(b, local={SETTINGS_KEY: ARMED, TOKEN_KEY: EXPIRED}, google=g, held=held,
+                                     hold_if=hold_first_about, **opts)
+            check(poll(pg, lambda: len(g.trips) == 1), 'trip')
+            back_from_google(pg)
+            check(poll(pg, lambda: len(held) == 1), 'the account check is pending')
+            return ctx, pg, log, held
+
+        def release(held):
+            for answer in held:
+                try:
+                    answer()
+                except Exception:
+                    pass  # the page aborted the request
+
+        print('  54a. "Trennen"')
+        ctx, pg, log, held = held_check()
+        open_settings(pg)
+        pg.click('#btn-gdrive-disconnect')
+        release(held)
+        wait_label(pg, 'Drive getrennt')
+        check(marker(pg) is None and ls(pg, TOKEN_KEY) is None and badge(pg)['label'] == 'Drive getrennt',
+              f'marker cleared, no token, badge ({badge(pg)})')
+        check([urlparse(u).path for _, u, _ in log] == ['/drive/v3/about'], f'no further request ({log})')
+        ctx.close()
+
+        print('  54b. "Lokalen Katalog leeren"')
+        ctx, pg, log, held = held_check()
+        pg.on('dialog', lambda d: d.accept())
+        open_settings(pg)
+        pg.click('#btn-clear-local')
+        release(held)
+        poll_label(pg, 'Neu verbinden')
+        check(ls(pg, TOKEN_KEY) is None and is_reconnect(badge(pg)), f'the unchecked token is dropped ({badge(pg)})')
+        check([urlparse(u).path for _, u, _ in log] == ['/drive/v3/about'], f'no further request ({log})')
+        ctx.close()
+
+        print('  54c. "Neu anmelden" by tap; the redirect token belongs to another account')
+        ctx, pg, log, held = held_check(email=lambda auth: 'other@example.com' if 'tok-redirect' in auth else HINT)
+        open_settings(pg)
+        check(pg.text_content('#btn-gdrive-connect') == 'Neu anmelden', 'connected in memory: "Neu anmelden"')
+        pg.click('#btn-gdrive-connect')
+        check(poll(pg, lambda: ls(pg, TOKEN_KEY) is not None and ls(pg, TOKEN_KEY)['accessToken'] == 'tok-new'),
+              'the popup token is stored')
+        release(held)  # the redirect check finishes after the tap took over
+        wait_label(pg, 'Synchronisiert')
+        m = marker(pg)
+        check(ls(pg, TOKEN_KEY)['accessToken'] == 'tok-new' and not m['blocked'] and m['clientKey'] == CLIENT_KEYS['test-client.example'],
+              f'the redirect check stands down: token kept, armed by the tap ({m})')
+        sync_tokens = [t for (_, u, _), t in zip(log, log.tokens) if urlparse(u).path != '/drive/v3/about']
+        check(sync_tokens and all(t == 'Bearer tok-new' for t in sync_tokens), f'the sync uses the popup token ({sync_tokens})')
         ctx.close()
 
         b.close()
